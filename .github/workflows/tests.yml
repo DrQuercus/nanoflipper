@@ -1,0 +1,70 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Python ${{ matrix.python }} (fake GROMACS, Slurm and ssh)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[test]"
+      - run: pytest -q
+      - name: JavaScript syntax
+        run: |
+          node --check nanoflipper/web/js/theme.js
+          for file in nanoflipper/web/js/*.js nanoflipper/web/js/views/*.js; do
+            [ "$file" = nanoflipper/web/js/theme.js ] || node --input-type=module --check < "$file"
+          done
+
+  gromacs:
+    name: Real GROMACS (conda-forge) on a toy bilayer
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: gromacs
+          create-args: >-
+            -c conda-forge
+            python=3.12
+            gromacs=*=nompi*
+          cache-environment: true
+      - run: gmx --version | grep -i "gromacs version"
+      - run: pip install -e ".[test]"
+      - run: pytest -q -m gromacs -rs
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t nanoflipper:ci .
+      - name: The server starts in the container
+        run: |
+          mkdir -p ci/projects && chmod 777 ci/projects
+          printf '[server]\nhost = "127.0.0.1"\nport = 39600\ndata_dir = "/var/lib/nanoflipper"\nprojects_root = "/srv/data/nanoflipper"\nviewer_dir = "/opt/nanoflipper/viewer"\n' > ci/config.toml
+          docker run -d --name nanoflipper --network host -v "$PWD/ci/config.toml:/etc/nanoflipper/config.toml:ro" -v "$PWD/ci/projects:/srv/data/nanoflipper" nanoflipper:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:39600/api/info > info.json && break || sleep 1; done
+          grep -q '"local":true' info.json
+          curl -fsS -o /dev/null http://127.0.0.1:39600/viewer-assets/molstar.js
+          docker logs nanoflipper

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nanoflipper"
+version = "0.0.1"
+description = "Browser-based molecular dynamics: build systems, run and follow GROMACS simulations on the lab's Slurm machines, with accounts and an MCP server."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "nanoflipper contributors" }]
+dependencies = [
+    "fastapi>=0.100",
+    "uvicorn>=0.23",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "httpx>=0.24"]
+
+[project.scripts]
+nanoflipper = "nanoflipper.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["nanoflipper*"]
+
+[tool.setuptools.package-data]
+nanoflipper = ["web/*", "web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gromacs: needs a real GROMACS (gmx) in the PATH"]

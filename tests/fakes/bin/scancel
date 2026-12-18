@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Fake scancel: SIGTERM to the process group of the job, as Slurm does."""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+for job_id in sys.argv[1:]:
+    path = Path(os.environ["FAKE_SLURM_DIR"]) / f"{job_id}.json"
+    if path.exists():
+        try:
+            os.killpg(json.loads(path.read_text())["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass

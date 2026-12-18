@@ -1,0 +1,31 @@
+# nanoflipper on nrrf-hpc. From the root of the repository:
+#   cp deploy/config.example.toml deploy/config.toml      (then edit it)
+#   NANOFLIPPER_UID=$(id -u nanoflipper) NANOFLIPPER_GID=$(id -g nanoflipper) docker compose -f deploy/compose.yaml up -d --build
+#   docker compose -f deploy/compose.yaml exec nanoflipper nanoflipper check
+name: nanoflipper
+services:
+  nanoflipper:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        NANOFLIPPER_UID: "${NANOFLIPPER_UID:?uid of the service account}"
+        NANOFLIPPER_GID: "${NANOFLIPPER_GID:?gid of the service account}"
+    image: nanoflipper:local
+    restart: unless-stopped
+    # Host network: CryoPlug is reached on localhost, the machines by their names, and the port is the one of
+    # [server] port in config.toml (39600).
+    network_mode: host
+    volumes:
+      - ./config.toml:/etc/nanoflipper/config.toml:ro
+      # the SSH key of the service account and its known_hosts (700 folder, 600 key, owned by the account)
+      - ./ssh:/home/nanoflipper/.ssh:ro
+      # database and secret of the server: a local disk, not the shared storage
+      - nanoflipper-data:/var/lib/nanoflipper
+      # the simulations: the SAME path as on the compute machines, job scripts carry absolute paths
+      - /srv/data/nanoflipper:/srv/data/nanoflipper
+      # folders people import GROMACS inputs from ([server] import_roots), read-only; one line per folder
+      # - /srv/data/depots:/srv/data/depots:ro
+
+volumes:
+  nanoflipper-data:

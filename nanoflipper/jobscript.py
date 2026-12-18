@@ -1,0 +1,301 @@
+"""The job of a simulation: one bash script, the same on every lane.
+
+Nothing of nanoflipper is installed on the compute machines: the server writes ``job.sh`` in the run folder (on the
+storage the machines share) and the script reports by appending lines to ``events.tsv`` there — no database, no
+network port, no Python on the node. A local lane runs the script with bash; a Slurm lane hands it to ``sbatch``
+(its ``#SBATCH`` lines are plain comments for bash).
+
+The script is resumable: a step whose final structure ``<step>.gro`` exists is skipped (GROMACS writes it only when
+the step reached its last MD step), and ``gmx mdrun -cpi`` continues a step from its checkpoint. Queuing a stopped
+simulation again therefore continues it.
+
+Every value written into the script is checked here: file and step names hold no folder and no character the shell
+reads, the run folder is quoted, and the lines of the lane (``setup``, registry, ``gmx``) come from the
+administrator's configuration, never from a user or an AI agent.
+"""
+from __future__ import annotations
+
+import re
+import shlex
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from nanoflipper.config import LaneConfig
+
+SCRIPT, EVENTS, LOG = "job.sh", "events.tsv", "job.log"
+EXIT_INCOMPLETE = 75  # a step stopped before its end (killed, time limit): the simulation can be continued
+STEP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
+SAFE_PATH_RE = re.compile(r"/[A-Za-z0-9_./+-]+")
+MINIMIZERS = {"steep", "cg", "l-bfgs", "l_bfgs"}
+MAX_STEPS = 64
+JOB_STATES = ("running", "completed", "failed", "killed")
+
+
+class SpecError(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- GROMACS inputs
+def read_mdp(text: str) -> dict[str, str]:
+    """The options of a GROMACS .mdp file (names in lower case, ``-`` written ``_``)."""
+    options: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.split(";", 1)[0].strip()
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        options[key.strip().lower().replace("-", "_")] = value.strip()
+    return options
+
+
+def describe_step(name: str, mdp_name: str, mdp_text: str) -> dict[str, Any]:
+    """What a step does, read from its .mdp: minimization or MD, number of steps, simulated time."""
+    options = read_mdp(mdp_text)
+    integrator = options.get("integrator", "md").lower()
+    kind = "minimization" if integrator in MINIMIZERS else "md"
+    try:
+        nsteps = int(float(options.get("nsteps", "0")))
+    except ValueError:
+        nsteps = 0
+    try:
+        dt = float(options.get("dt", "0.001"))
+    except ValueError:
+        dt = 0.001
+    step = {"name": name, "mdp": mdp_name, "kind": kind, "integrator": integrator, "nsteps": nsteps}
+    if kind == "md":
+        step["dt_ps"] = dt
+        step["time_ps"] = round(nsteps * dt, 6) if nsteps > 0 else None
+    return step
+
+
+def natural_key(name: str) -> list[Any]:
+    """Sorts step6.10 after step6.9."""
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
+
+
+def check_spec(spec: dict[str, Any]) -> None:
+    """Refuse anything in the description of a simulation that the script could not write safely."""
+    for key in ("structure", "topology"):
+        if not FILE_RE.fullmatch(str(spec.get(key) or "")):
+            raise SpecError(f"{key}: {spec.get(key)!r} is not a plain file name of the run folder")
+    if spec.get("index") and not FILE_RE.fullmatch(str(spec["index"])):
+        raise SpecError(f"index: {spec['index']!r} is not a plain file name of the run folder")
+    maxwarn = spec.get("maxwarn", 0)
+    if isinstance(maxwarn, bool) or not isinstance(maxwarn, int) or not 0 <= maxwarn <= 20:
+        raise SpecError("maxwarn must be an integer between 0 and 20")
+    steps = spec.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise SpecError("A simulation needs at least one step (one .mdp file)")
+    if len(steps) > MAX_STEPS:
+        raise SpecError(f"At most {MAX_STEPS} steps")
+    seen: set[str] = set()
+    structure_stem = str(spec["structure"]).rsplit(".", 1)[0]
+    for step in steps:
+        name = str(step.get("name") or "")
+        if not STEP_RE.fullmatch(name):
+            raise SpecError(f"Step name {name!r}: letters, digits, '.', '_' and '-' only")
+        if not FILE_RE.fullmatch(str(step.get("mdp") or "")):
+            raise SpecError(f"Step {name}: {step.get('mdp')!r} is not a plain file name of the run folder")
+        if name in seen:
+            raise SpecError(f"Two steps are named {name}")
+        if name == structure_stem:
+            raise SpecError(f"Step {name} would overwrite the starting structure {spec['structure']}: rename its .mdp")
+        seen.add(name)
+
+
+# ---------------------------------------------------------------- the script
+def slurm_header(lane: LaneConfig, job_name: str, run_dir: Path, resources: dict[str, Any], comment: str) -> list[str]:
+    lines = [f"#SBATCH --job-name={job_name}",
+             f"#SBATCH --output={run_dir}/{LOG}",
+             "#SBATCH --open-mode=append",
+             f"#SBATCH --cpus-per-task={int(resources['num_cpus'])}",
+             f"#SBATCH --comment={comment}"]
+    for flag, value in (("partition", resources.get("partition") or lane.partition), ("account", lane.account),
+                        ("qos", lane.qos), ("time", resources.get("time") or lane.time_limit),
+                        ("mem", resources.get("mem") or lane.mem)):
+        if value:
+            lines.append(f"#SBATCH --{flag}={value}")
+    if int(resources["num_gpus"]) > 0 and lane.gres:
+        lines.append(f"#SBATCH --gres={lane.gres}:{int(resources['num_gpus'])}")
+    lines += [f"#SBATCH {option}" for option in lane.extra_sbatch]
+    return lines
+
+
+def job_name(sim: dict[str, Any]) -> str:
+    """nf-<person>-P1S3: whose job it is, readable in squeue (the service account submits for everybody)."""
+    user = re.sub(r"[^A-Za-z0-9_-]", "_", sim.get("created_by") or "")[:24] or "local"
+    return f"nf-{user}-{sim['project_uid']}{sim['uid']}"
+
+
+BODY = r"""
+set -eo pipefail
+NF_RUN_DIR=%(run_dir)s
+cd "$NF_RUN_DIR"
+nf_event() { printf '%%s\t%%s\t%%s\t%%s\n' "$(date +%%s)" "$1" "$2" "${3:-}" >> "$NF_RUN_DIR/%(events)s"; }
+nf_end() {
+  code=$?
+  trap - EXIT TERM INT
+  if [ -n "${NF_KILLED:-}" ]; then nf_event job killed
+  elif [ "$code" -eq 0 ]; then nf_event job completed
+  else nf_event job failed "$code"
+  fi
+  exit "$code"
+}
+# A signal (stop asked in nanoflipper, scancel, time limit) is passed on to mdrun, which stops at its next
+# step and writes a checkpoint; the end is reported only once mdrun has really stopped.
+nf_stop() {
+  NF_KILLED=1
+  trap '' TERM INT
+  for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+  wait || true
+  exit 143
+}
+trap nf_end EXIT
+trap nf_stop TERM INT
+nf_event job running "$(hostname)"
+echo "== nanoflipper %(tag)s on $(hostname), $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+
+# ---- environment of the lane '%(lane)s' (registry lines, then its setup)
+%(environment)s
+set -u
+nf_gmx() { %(gmx)s "$@"; }
+NF_MDRUN_FLAGS=(%(mdrun_flags)s)
+NF_THREADS=%(threads)d
+NF_REF=%(structure)s
+NF_TOP=%(topology)s
+NF_NDX=%(index)s
+NF_MAXWARN=%(maxwarn)d
+
+# nf_step NAME MDP STRUCTURE [CHECKPOINT]: grompp then mdrun, skipped when NAME.gro exists, continued from NAME.cpt
+nf_step() {
+  local name=$1 mdp=$2 conf=$3 cpt=${4:-}
+  if [ -f "$name.gro" ]; then
+    nf_event step skipped "$name"
+    return 0
+  fi
+  nf_event step running "$name"
+  echo "== step $name"
+  if [ ! -f "$name.tpr" ]; then
+    local args=(-f "$mdp" -c "$conf" -r "$NF_REF" -p "$NF_TOP" -o "$name.tpr" -po "$name.mdout.mdp" -maxwarn "$NF_MAXWARN")
+    if [ -n "$NF_NDX" ]; then args+=(-n "$NF_NDX"); fi
+    if [ -n "$cpt" ] && [ -f "$cpt" ]; then args+=(-t "$cpt"); fi
+    nf_gmx grompp "${args[@]}"
+  fi
+  # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
+  %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+  local code=0
+  wait $! || code=$?
+  if [ "$code" -ne 0 ]; then exit "$code"; fi
+  if [ -f "$name.gro" ]; then
+    nf_event step completed "$name"
+  else
+    nf_event step incomplete "$name"
+    echo "== step $name stopped before its end: queue the simulation again to continue from $name.cpt"
+    exit %(incomplete)d
+  fi
+}
+
+%(steps)s
+echo "== all steps completed, $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+"""
+
+
+def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], registry_lines: str = "") -> str:
+    """The bash script that runs the steps of ``sim`` in ``run_dir`` on ``lane``."""
+    spec = sim["spec"]
+    check_spec(spec)
+    if not SAFE_PATH_RE.fullmatch(str(run_dir)):
+        raise SpecError(f"The run folder {run_dir} holds characters that a job script cannot carry safely")
+    tag = f"{sim['project_uid']}/{sim['uid']}"
+    q = shlex.quote
+    calls, previous, previous_cpt = [], spec["structure"], ""
+    for step in spec["steps"]:
+        call = f"nf_step {q(step['name'])} {q(step['mdp'])} {q(previous)}"
+        if previous_cpt:
+            call += f" {q(previous_cpt)}"
+        calls.append(call)
+        previous = f"{step['name']}.gro"
+        previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
+    environment = "\n".join(part for part in (registry_lines.strip("\n"), lane.setup) if part.strip()) or ":"
+    lines = ["#!/bin/bash"]
+    if lane.type == "slurm":
+        name = job_name(sim)
+        lines += slurm_header(lane, name, run_dir, resources, f"nanoflipper:{tag}:{name.split('-', 2)[1]}")
+    lines.append(f"# nanoflipper {tag}: written by the server at each launch, do not edit")
+    body = BODY % {
+        "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
+        "gmx": lane.gmx, "mdrun_flags": lane.mdrun_flags, "threads": int(resources["num_cpus"]),
+        "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
+        "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
+    }
+    return "\n".join(lines) + "\n" + body.lstrip("\n")
+
+
+# ---------------------------------------------------------------- what the job reports
+@dataclass
+class Event:
+    at: float
+    kind: str    # "launch" (written by the server), "job" or "step"
+    state: str
+    detail: str
+
+
+def mark_launch(run_dir: Path, number: int, lane: str) -> None:
+    """Written by the server before each submission: the job states that follow belong to this launch."""
+    with open(run_dir / EVENTS, "a") as fh:
+        fh.write(f"{int(time.time())}\tlaunch\t{number}\t{lane}\n")
+
+
+def read_events(run_dir: Path) -> list[Event]:
+    try:
+        text = (run_dir / EVENTS).read_text(errors="replace")
+    except (FileNotFoundError, OSError):
+        return []
+    events = []
+    for line in text.split("\n"):
+        fields = line.split("\t")
+        if len(fields) != 4:
+            continue  # a line still being written
+        try:
+            events.append(Event(float(fields[0]), fields[1], fields[2], fields[3]))
+        except ValueError:
+            continue
+    return events
+
+
+def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The state of the current launch and of each step, from the events of the run folder."""
+    last_launch = max((i for i, e in enumerate(events) if e.kind == "launch"), default=-1)
+    job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None}
+    states = {step["name"]: "pending" for step in steps}
+    times: dict[str, dict[str, float]] = {}
+    for i, event in enumerate(events):
+        if event.kind == "step" and event.detail in states:
+            if event.state in ("skipped", "completed"):
+                states[event.detail] = "completed"
+            elif event.state in ("running", "incomplete"):
+                states[event.detail] = event.state
+            if event.state == "running":
+                times.setdefault(event.detail, {}).setdefault("started_at", event.at)
+            elif event.state == "completed":
+                times.setdefault(event.detail, {})["ended_at"] = event.at
+        elif event.kind == "job" and i > last_launch and event.state in JOB_STATES:
+            job["state"] = event.state
+            if event.state == "running":
+                job["host"], job["started_at"] = event.detail, event.at
+            else:
+                job["ended_at"] = event.at
+                if event.state == "failed" and event.detail.lstrip("-").isdigit():
+                    job["exit_code"] = int(event.detail)
+    if job["state"] in ("failed", "killed"):  # the step that was running did not finish
+        for name, state in states.items():
+            if state == "running":
+                states[name] = "incomplete" if job["state"] == "killed" else "failed"
+    out_steps = [{**step, "state": states[step["name"]], **times.get(step["name"], {})} for step in steps]
+    done = sum(1 for s in out_steps if s["state"] == "completed")
+    return {"job": job, "steps": out_steps, "progress": done / len(out_steps) if out_steps else 0.0,
+            "current": next((s["name"] for s in out_steps if s["state"] == "running"), None),
+            "stopped_at": next((s["name"] for s in out_steps if s["state"] in ("incomplete", "failed")), None)}

@@ -1,0 +1,425 @@
+"""The core without the web server: inputs, the job script, local and Slurm lanes, the scheduler."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from nanoflipper import jobscript
+from nanoflipper.config import ConfigError, LaneConfig, parse_config
+from nanoflipper.manager import ManagerError
+from nanoflipper.scheduler import Scheduler
+
+from conftest import new_simulation, run_until
+
+SLURM_LANE = {"name": "rfhpc6", "type": "slurm", "ssh": "nanoflipper@rfhpc6", "partition": "gpu", "max_jobs": 2,
+              "mem": "32G", "cpus": 8, "poll_seconds": 0, "setup": "export NF_TEST_SETUP=1"}
+
+
+def gmx_calls(tmp_path: Path) -> list[dict]:
+    path = tmp_path / "gmx_calls.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def wait_for_call(tmp_path: Path, wanted, timeout: float = 10.0) -> None:
+    """Until the fake gmx has been called in the way ``wanted`` tells."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if any(wanted(call) for call in gmx_calls(tmp_path)):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"gmx was not called as expected: {gmx_calls(tmp_path)}")
+
+
+# ------------------------------------------------------------------ inputs
+def test_steps_are_detected_in_natural_order(make_manager, inputs):
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    steps = sim["spec"]["steps"]
+    assert [s["name"] for s in steps] == ["step1_em", "step2_nvt", "step10_npt"]
+    assert [s["kind"] for s in steps] == ["minimization", "md", "md"]
+    assert steps[1]["time_ps"] == 10.0 and steps[2]["time_ps"] == 100.0
+    assert sim["spec"]["structure"] == "conf.gro" and sim["spec"]["index"] == "index.ndx"
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert (run_dir / "toppar" / "forcefield.itp").is_file()  # the whole folder is copied: topologies include files
+    assert sim["status"] == "building" and sim["resources"] == {"num_gpus": 0, "num_cpus": 8}
+
+
+def test_inputs_outside_the_allowed_folders_are_refused(make_manager, inputs, tmp_path):
+    manager = make_manager()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    with pytest.raises(ManagerError) as exc:
+        new_simulation(manager, elsewhere)
+    assert exc.value.status == 403
+    with pytest.raises(ManagerError):
+        new_simulation(manager, inputs / ".." / ".." / "elsewhere")
+
+
+def test_links_leading_outside_are_not_copied(make_manager, inputs, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private")
+    (inputs / "leak.txt").symlink_to(secret)
+    (inputs / "linked_folder").symlink_to(tmp_path)
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert not (run_dir / "leak.txt").exists() and not (run_dir / "linked_folder").exists()
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"structure": "../conf.gro"}, "file names"),
+    ({"steps": ["step1_em.mdp; rm -rf ~"]}, "file names"),
+    ({"steps": ["missing.mdp"]}, "is not in"),
+    ({"maxwarn": 99}, "maxwarn"),
+    ({"lane": "nowhere"}, "Unknown lane"),
+    ({"resources": {"num_gpus": -1}}, "num_gpus"),
+    ({"resources": {"time": "1h; reboot"}}, "time"),
+    ({"title": ""}, "title"),
+])
+def test_bad_requests_are_refused_with_a_reason(make_manager, inputs, change, message):
+    manager = make_manager()
+    with pytest.raises(ManagerError, match=message):
+        new_simulation(manager, inputs, **change)
+
+
+def test_a_step_that_would_be_skipped_is_refused(make_manager, inputs):
+    (inputs / "step2_nvt.gro").write_text("left from an earlier run\n")
+    with pytest.raises(ManagerError, match="already exists"):
+        new_simulation(make_manager(), inputs, structure="conf.gro")
+
+
+def test_endless_steps_are_refused(make_manager, inputs):
+    (inputs / "step2_nvt.mdp").write_text("integrator = md\nnsteps = -1\n")
+    with pytest.raises(ManagerError, match="never ends"):
+        new_simulation(make_manager(), inputs)
+
+
+# -------------------------------------------------------------- the script
+def test_the_script_passes_bash_syntax_and_quotes_what_it_writes(make_manager, inputs):
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs, resources={"num_gpus": 1, "time": "02:00:00"})
+    run_dir = Path(manager.describe(sim)["folder"])
+    manager.write_script(sim, run_dir)
+    text = (run_dir / "job.sh").read_text()
+    assert subprocess.run(["bash", "-n", str(run_dir / "job.sh")]).returncode == 0
+    for line in ("#SBATCH --job-name=nf-alice-P1S1", "#SBATCH --partition=gpu", "#SBATCH --gres=gpu:1",
+                 "#SBATCH --time=02:00:00", "#SBATCH --mem=32G", "#SBATCH --cpus-per-task=8",
+                 f"#SBATCH --output={run_dir}/job.log", "export NF_TEST_SETUP=1",
+                 "nf_step step1_em step1_em.mdp conf.gro", "nf_step step2_nvt step2_nvt.mdp step1_em.gro",
+                 "nf_step step10_npt step10_npt.mdp step2_nvt.gro step2_nvt.cpt"):
+        assert line in text, line
+    assert text.index("export NF_TEST_SETUP=1") < text.index("set -u")  # the registry's lines run before `set -u`
+
+
+def test_names_the_shell_would_read_never_reach_the_script():
+    spec = {"structure": "conf.gro", "topology": "topol.top", "index": "", "maxwarn": 0,
+            "steps": [{"name": "em", "mdp": "em.mdp", "kind": "minimization"}]}
+    jobscript.check_spec(spec)
+    for key, value in (("structure", "$(id).gro"), ("topology", "a b.top"), ("index", "x/../y.ndx")):
+        with pytest.raises(jobscript.SpecError):
+            jobscript.check_spec({**spec, key: value})
+    for name in ("em; id", "../em", "", "-em"):
+        with pytest.raises(jobscript.SpecError):
+            jobscript.check_spec({**spec, "steps": [{"name": name, "mdp": "em.mdp"}]})
+    with pytest.raises(jobscript.SpecError, match="overwrite"):
+        jobscript.check_spec({**spec, "steps": [{"name": "conf", "mdp": "conf.mdp"}]})
+    lane = LaneConfig(name="local")
+    sim = {"project_uid": "P1", "uid": "S1", "spec": spec, "created_by": "alice"}
+    with pytest.raises(jobscript.SpecError, match="run folder"):
+        jobscript.render(sim, Path("/data/my runs/P1/S1"), lane, {"num_cpus": 1, "num_gpus": 0})
+
+
+def test_mdp_reading():
+    options = jobscript.read_mdp("; a comment\nIntegrator = SD ; stochastic\nref-t = 310 310\nnsteps=100\n\ndefine = -DPOSRES\n")
+    assert options == {"integrator": "SD", "ref_t": "310 310", "nsteps": "100", "define": "-DPOSRES"}
+    assert jobscript.describe_step("em", "em.mdp", "integrator = l-bfgs\nnsteps = 10")["kind"] == "minimization"
+
+
+# ----------------------------------------------------------- the local lane
+def test_a_simulation_runs_its_steps_in_order_on_the_local_lane(make_manager, inputs, tmp_path):
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
+    assert [s["state"] for s in sim["steps"]] == ["completed"] * 3
+    calls = [c["args"] for c in gmx_calls(tmp_path)]
+    assert [c[0] for c in calls] == ["grompp", "mdrun"] * 3
+    first, _, _, _, third, _ = calls
+    assert first[first.index("-c") + 1] == "conf.gro" and "-t" not in first       # nothing to continue from
+    assert third[third.index("-c") + 1] == "step2_nvt.gro" and third[third.index("-t") + 1] == "step2_nvt.cpt"
+    assert third[third.index("-r") + 1] == "conf.gro" and third[third.index("-n") + 1] == "index.ndx"
+    log = manager.log_tail("P1", sim["uid"])["text"]
+    assert "== step step10_npt" in log and "all steps completed" in log
+    assert manager.describe(sim)["progress"] == 1.0
+    with pytest.raises(ManagerError, match="completed"):
+        manager.queue("P1", sim["uid"])
+
+
+def test_a_failing_step_fails_the_simulation_and_names_the_step(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_FAIL", "step2_nvt")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "failed" and "step2_nvt" in sim["error"] and "exit code 1" in sim["error"]
+    assert [s["state"] for s in sim["steps"]] == ["completed", "failed", "pending"]
+    assert "domain decomposition" in manager.log_tail("P1", sim["uid"])["text"]
+
+
+def test_grompp_warnings_fail_the_step(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_GROMPP_FAIL", "step1_em")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "failed" and [s["state"] for s in sim["steps"]] == ["failed", "pending", "pending"]
+
+
+def test_a_step_stopped_early_is_continued_from_its_checkpoint(make_manager, inputs, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_GMX_STOP", "step2_nvt")  # as at the time limit: checkpoint written, no final structure
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "failed" and "queue it again to continue" in sim["message"]
+    assert [s["state"] for s in sim["steps"]] == ["completed", "incomplete", "pending"]
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed" and sim["launches"] == 2
+    calls = [c["args"] for c in gmx_calls(tmp_path)]
+    assert [(c[0], c[c.index("-deffnm") + 1] if "-deffnm" in c else c[c.index("-o") + 1]) for c in calls] == [
+        ("grompp", "step1_em.tpr"), ("mdrun", "step1_em"), ("grompp", "step2_nvt.tpr"), ("mdrun", "step2_nvt"),
+        ("mdrun", "step2_nvt"),                       # second launch: step 1 skipped, step 2 continued without grompp
+        ("grompp", "step10_npt.tpr"), ("mdrun", "step10_npt")]
+
+
+def test_killing_a_running_simulation_stops_it_and_it_can_continue(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    sim = run_until(manager, "P1", sim["uid"], ("running",), scheduler=scheduler)
+    end = time.time() + 10  # the job reports that it runs, then its first step
+    while time.time() < end and sim["message"] != "Running step1_em":
+        scheduler.tick()
+        sim = manager.simulation("P1", sim["uid"])
+        time.sleep(0.02)
+    assert sim["message"] == "Running step1_em" and sim["host"]
+    manager.kill("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("killed", "failed", "completed"), scheduler=scheduler)
+    assert sim["status"] == "killed" and sim["steps"][0]["state"] == "incomplete"
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "0.05")
+    manager.queue("P1", sim["uid"])
+    assert run_until(manager, "P1", sim["uid"], ("completed", "failed"), scheduler=scheduler)["status"] == "completed"
+
+
+def test_a_signal_received_by_the_script_alone_reaches_mdrun(make_manager, inputs, monkeypatch, tmp_path):
+    """Slurm at a time limit, or a signal that arrives between two commands: bash passes it on and waits for mdrun."""
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    sim = run_until(manager, "P1", sim["uid"], ("running",), scheduler=scheduler)
+    wait_for_call(tmp_path, lambda call: call["args"][0] == "mdrun")
+    time.sleep(0.3)  # mdrun has installed its own handler
+    os.kill(sim["pid"], signal.SIGTERM)  # the script only, not its process group
+    started = time.time()
+    sim = run_until(manager, "P1", sim["uid"], ("killed", "failed", "completed"), scheduler=scheduler)
+    assert sim["status"] == "killed" and time.time() - started < 10
+    assert "by its lane" in sim["message"] and sim["steps"][0]["state"] == "incomplete"
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert not (run_dir / "step1_em.gro").exists() and (run_dir / "step1_em.cpt").exists()
+
+
+@pytest.mark.parametrize("lanes", [None, [SLURM_LANE]], ids=["local", "slurm"])
+def test_a_restarted_server_finds_its_running_jobs_again(make_manager, inputs, monkeypatch, lanes):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "1")
+    manager = make_manager(lanes)
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    run_until(manager, "P1", sim["uid"], ("running",))
+    restarted = make_manager(lanes)  # a new server on the same database: it did not start the job itself
+    assert restarted.simulation("P1", sim["uid"])["status"] == "running"
+    sim = run_until(restarted, "P1", sim["uid"], ("completed", "failed", "killed"))
+    assert sim["status"] == "completed" and sim["launches"] == 1
+    assert [step["state"] for step in sim["steps"]] == ["completed"] * 3
+
+
+def test_queued_simulations_wait_for_a_slot_and_a_gpu(make_manager, inputs, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    manager = make_manager([{"name": "local", "type": "local", "max_jobs": 2, "gpus": [0, 1]}])
+    sims = [new_simulation(manager, inputs, resources={"num_gpus": 2 if i == 0 else 1}) for i in range(2)]
+    for sim in sims:
+        manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    first = run_until(manager, "P1", "S1", ("running",), scheduler=scheduler)
+    assert first["gpus"] == [0, 1]
+    second = manager.simulation("P1", "S2")
+    assert second["status"] == "queued" and "free GPU" in second["message"]
+    wait_for_call(tmp_path, lambda call: call["gpus"] == "0,1")  # "running" is reported before the first call of gmx
+    manager.kill("P1", "S1")
+    run_until(manager, "P1", "S1", ("killed",), scheduler=scheduler)
+    second = run_until(manager, "P1", "S2", ("running",), scheduler=scheduler)
+    assert second["gpus"] == [0]
+    wait_for_call(tmp_path, lambda call: call["gpus"] == "0")
+    manager.kill("P1", "S2")
+    run_until(manager, "P1", "S2", ("killed",), scheduler=scheduler)
+
+
+def test_the_quota_holds_back_the_simulations_of_one_person(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    manager = make_manager([{"name": "local", "type": "local", "max_jobs": 5}], quotas={"max_running_per_user": 1})
+    for owner in ("alice", "alice", "bob"):
+        manager.queue("P1", new_simulation(manager, inputs, created_by=owner)["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    run_until(manager, "P1", "S3", ("running",), scheduler=scheduler)
+    run_until(manager, "P1", "S1", ("running",), scheduler=scheduler)
+    waiting = manager.simulation("P1", "S2")
+    assert waiting["status"] == "queued" and "quota" in waiting["message"]
+    for uid in ("S1", "S3"):
+        manager.kill("P1", uid)
+    manager.kill("P1", "S2")  # still queued: simply removed from the queue
+    assert manager.simulation("P1", "S2")["status"] == "killed"
+    for uid in ("S1", "S3"):
+        run_until(manager, "P1", uid, ("killed",), scheduler=scheduler)
+
+
+# ---------------------------------------------------------- the Slurm lane
+def test_a_simulation_runs_through_slurm_over_ssh(make_manager, inputs, tmp_path, fakes):
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs, resources={"num_gpus": 1})
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
+    assert sim["cluster_job_id"] == "1001" and sim["pid"] is None
+    submitted = json.loads((fakes / "1001.json").read_text())
+    assert submitted["options"]["job-name"] == "nf-alice-P1S1" and submitted["options"]["gres"] == "gpu:1"
+    assert submitted["options"]["comment"] == "nanoflipper:P1/S1:alice"
+    ssh = (tmp_path / "ssh.log").read_text().splitlines()
+    assert all(line.startswith("nanoflipper@rfhpc6\t") for line in ssh)
+    assert any("sbatch --parsable" in line for line in ssh) and any("squeue" in line for line in ssh)
+
+
+def test_a_pending_slurm_job_is_shown_as_waiting_then_cancelled(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_SLURM_PENDING", "30")
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    deadline = time.time() + 10
+    while time.time() < deadline and "Slurm queue" not in manager.simulation("P1", "S1")["message"]:
+        scheduler.tick()
+        time.sleep(0.05)
+    sim = manager.simulation("P1", "S1")
+    assert sim["status"] == "launched" and sim["message"] == "Waiting in the Slurm queue of rfhpc6 (job 1001)"
+    manager.kill("P1", "S1")
+    monkeypatch.setattr("nanoflipper.scheduler.LAUNCH_GRACE", 0.0)
+    monkeypatch.setattr("nanoflipper.scheduler.REPORT_GRACE", 0.2)
+    sim = run_until(manager, "P1", "S1", ("killed", "failed"), scheduler=scheduler)
+    assert sim["status"] == "killed"
+
+
+def test_a_job_slurm_ended_without_a_report_fails_with_slurm_reason(make_manager, inputs, monkeypatch, fakes):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    monkeypatch.setenv("FAKE_SACCT", "OUT_OF_MEMORY|0:125")
+    monkeypatch.setattr("nanoflipper.scheduler.LAUNCH_GRACE", 0.0)
+    monkeypatch.setattr("nanoflipper.scheduler.REPORT_GRACE", 0.2)
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    run_until(manager, "P1", "S1", ("running",), scheduler=scheduler)
+    import os, signal
+    os.killpg(json.loads((fakes / "1001.json").read_text())["pid"], signal.SIGKILL)  # no chance to report
+    sim = run_until(manager, "P1", "S1", ("failed", "killed", "completed"), scheduler=scheduler)
+    assert sim["status"] == "failed" and "OUT_OF_MEMORY, exit code 0:125" in sim["error"]
+
+
+def test_slurm_not_answering_does_not_fail_the_running_jobs(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "1.0")
+    monkeypatch.setattr("nanoflipper.scheduler.LAUNCH_GRACE", 0.0)
+    monkeypatch.setattr("nanoflipper.scheduler.REPORT_GRACE", 0.0)
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    run_until(manager, "P1", "S1", ("running",), scheduler=scheduler)
+    monkeypatch.setenv("FAKE_SQUEUE_FAIL", "1")
+    assert run_until(manager, "P1", "S1", ("completed", "failed"), scheduler=scheduler)["status"] == "completed"
+
+
+def test_a_refused_submission_fails_with_what_sbatch_said(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_SBATCH_FAIL", "1")
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("failed", "completed"))
+    assert "Invalid partition name" in sim["error"]
+
+
+def test_lane_test_and_overview(make_manager):
+    manager = make_manager([SLURM_LANE, {"name": "local", "type": "local"}])
+    result = manager.lanes["rfhpc6"].test()
+    assert result["ok"] and "slurm 99.0-fake" in result["output"] and "2099.1-fake" in result["output"]
+    overview = manager.lanes["rfhpc6"].overview()
+    assert overview["available"] and overview["partitions"][0]["gres"] == ["gpu:a40:4"]
+    assert manager.lanes["local"].test()["ok"]
+
+
+# ------------------------------------------------------------ the registry
+def test_the_registry_lines_are_read_at_launch_and_written_before_the_setup(make_manager, inputs, tmp_path):
+    registry = tmp_path / "registre-labo"
+    registry.write_text("#!/bin/bash\necho \"export GROMACS=gmx  # $1 $2 $3\"\n")
+    registry.chmod(0o755)
+    lane = {**SLURM_LANE, "registry": ["gromacs"], "gmx": "$GROMACS", "machine": "rfhpc6"}
+    manager = make_manager([lane], registry={"command": f"{registry} env {{machine}} {{tools}}"})
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
+    script = (Path(manager.describe(sim)["folder"]) / "job.sh").read_text()
+    assert "export GROMACS=gmx  # env rfhpc6 gromacs" in script and 'nf_gmx() { $GROMACS "$@"; }' in script
+
+
+def test_a_silent_registry_fails_the_launch(make_manager, inputs):
+    lane = {**SLURM_LANE, "registry": ["gromacs"]}
+    manager = make_manager([lane], registry={"command": "false {machine} {tools}"})
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("failed", "completed"))
+    assert sim["status"] == "failed" and "registry gave no lines" in sim["error"]
+
+
+# ------------------------------------------------------------------ config
+@pytest.mark.parametrize("lane, message", [
+    ({"name": "bad name"}, "name"),
+    ({"name": "a", "type": "pbs"}, "type"),
+    ({"name": "a", "type": "slurm", "ssh": "-oProxyCommand=id host"}, "ssh"),
+    ({"name": "a", "type": "slurm", "partition": "gpu; id"}, "partition"),
+    ({"name": "a", "type": "slurm", "time_limit": "forever"}, "time_limit"),
+    ({"name": "a", "type": "slurm", "extra_sbatch": ["wrap=id"]}, "extra_sbatch"),
+    ({"name": "a", "gmx": "gmx\nid"}, "single line"),
+    ({"name": "a", "unknown": 1}, "unknown key"),
+    ({"name": "a", "registry": ["gromacs"]}, r"\[registry\] command"),
+])
+def test_lane_settings_are_checked(lane, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_config({"lanes": [lane]})
+
+
+def test_projects_root_must_be_safe_to_write_in_scripts(tmp_path, fakes):
+    from nanoflipper.manager import Manager
+
+    from conftest import make_config
+
+    with pytest.raises(ConfigError, match="projects_root"):
+        Manager(make_config(tmp_path, server={"projects_root": str(tmp_path / "my projects")}))

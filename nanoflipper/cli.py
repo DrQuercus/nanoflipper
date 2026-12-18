@@ -1,0 +1,130 @@
+"""Command-line interface: ``nanoflipper init | start | check | lanes | fetch-viewer | rescue-password``."""
+from __future__ import annotations
+
+import argparse
+import getpass
+import io
+import shutil
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+from nanoflipper import __version__
+from nanoflipper.config import DEFAULT_CONFIG_PATH, EXAMPLE_CONFIG, MOLSTAR_VERSION, ConfigError, load_config
+
+
+def cmd_init(args: argparse.Namespace) -> None:
+    path = Path(args.config).expanduser() if args.config else DEFAULT_CONFIG_PATH
+    if path.exists() and not args.force:
+        sys.exit(f"{path} already exists (use --force to overwrite)")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(EXAMPLE_CONFIG)
+    print(f"Wrote {path}\nEdit it (lanes, [auth]), then: nanoflipper check && nanoflipper start")
+
+
+def cmd_start(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    from nanoflipper.server.app import create_app
+
+    config = load_config(args.config)
+    if args.host:
+        config.host = args.host
+    if args.port:
+        config.port = args.port
+    app = create_app(config)
+    print(f"nanoflipper {__version__}: http://{config.host}:{config.port}  (auth: {config.auth.mode}, "
+          f"lanes: {', '.join(lane.name for lane in config.lanes)})")
+    uvicorn.run(app, host=config.host, port=config.port, log_level="info")
+
+
+def cmd_check(args: argparse.Namespace) -> None:
+    """Read the configuration and test every lane: Slurm reachable, partition known, GROMACS starts."""
+    from nanoflipper.lanes import make_lane
+
+    config = load_config(args.config)
+    print(f"Configuration: {config.config_path or 'defaults (no file)'}")
+    print(f"Projects: {config.projects_root}   Database: {config.db_path}   Auth: {config.auth.mode}")
+    failed = False
+    for cfg in config.lanes:
+        result = make_lane(cfg).test()
+        failed = failed or not result["ok"]
+        print(f"\n[{'ok' if result['ok'] else 'FAILED'}] lane {cfg.name} ({cfg.type})")
+        for line in result["output"].splitlines():
+            print(f"    {line}")
+    molstar = config.molstar_dir / "molstar.js"
+    print(f"\nMol* viewer: {'installed in ' + str(config.molstar_dir) if molstar.is_file() else 'not installed (nanoflipper fetch-viewer); the CDN is used'}")
+    sys.exit(1 if failed else 0)
+
+
+def cmd_lanes(args: argparse.Namespace) -> None:
+    for i, lane in enumerate(load_config(args.config).lanes):
+        where = lane.ssh or "the server"
+        print(f"{lane.name}{' (default)' if i == 0 else ''}: {lane.type} on {where}, {lane.max_jobs} job(s) at once"
+              + (f", partition {lane.partition}" if lane.partition else "") + (f", registry {', '.join(lane.registry)}" if lane.registry else ""))
+
+
+def cmd_fetch_viewer(args: argparse.Namespace) -> None:
+    dest = Path(args.dest).expanduser() if args.dest else load_config(args.config).molstar_dir
+    dest.mkdir(parents=True, exist_ok=True)
+    if args.tgz:
+        data = Path(args.tgz).read_bytes()
+    else:
+        url = f"https://registry.npmjs.org/molstar/-/molstar-{args.version}.tgz"
+        print(f"Downloading {url}")
+        with urllib.request.urlopen(url, timeout=300) as resp:
+            data = resp.read()
+    wanted = {"package/build/viewer/molstar.js": "molstar.js", "package/build/viewer/molstar.css": "molstar.css"}
+    found = 0
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            if member.name in wanted and member.isfile():
+                fh = tar.extractfile(member)
+                if fh is None:
+                    continue
+                with open(dest / wanted[member.name], "wb") as out:
+                    shutil.copyfileobj(fh, out)
+                found += 1
+    if found != len(wanted):
+        sys.exit("molstar.js / molstar.css not found in the archive")
+    print(f"Mol* viewer installed in {dest} (served locally, no internet needed).")
+
+
+def cmd_rescue_password(args: argparse.Namespace) -> None:
+    from nanoflipper.server.auth import hash_password
+
+    password = getpass.getpass("Password of the rescue administrator: ")
+    if len(password) < 10:
+        sys.exit("At least 10 characters")
+    if getpass.getpass("Again: ") != password:
+        sys.exit("The two passwords differ")
+    print("\nPut this in the configuration file:\n\n[auth.rescue]\nusername = \"admin\"\n"
+          f"password_hash = \"{hash_password(password)}\"")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="nanoflipper", description="Molecular dynamics in the browser, on the lab's Slurm machines.")
+    parser.add_argument("--version", action="version", version=f"nanoflipper {__version__}")
+    parser.add_argument("-c", "--config", help=f"configuration file (default: {DEFAULT_CONFIG_PATH}, or $NANOFLIPPER_CONFIG)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("init", help="Write an example configuration file")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_init)
+    p = sub.add_parser("start", help="Start the web server and the scheduler")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+    p.set_defaults(func=cmd_start)
+    sub.add_parser("check", help="Check the configuration and test every lane").set_defaults(func=cmd_check)
+    sub.add_parser("lanes", help="List the lanes").set_defaults(func=cmd_lanes)
+    p = sub.add_parser("fetch-viewer", help="Download the Mol* 3D viewer, to serve it locally")
+    p.add_argument("--version", default=MOLSTAR_VERSION)
+    p.add_argument("--tgz", help="Use a local molstar-X.Y.Z.tgz (npm pack molstar) instead of downloading")
+    p.add_argument("--dest", help="Folder to install it in (default: [server] viewer_dir, or data_dir/viewer)")
+    p.set_defaults(func=cmd_fetch_viewer)
+    sub.add_parser("rescue-password", help="Hash a password for the [auth.rescue] account").set_defaults(func=cmd_rescue_password)
+    args = parser.parse_args(argv)
+    try:
+        args.func(args)
+    except ConfigError as exc:
+        sys.exit(f"Configuration error: {exc}")

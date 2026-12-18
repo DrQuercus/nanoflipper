@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""A fake Slurm for the tests: runs the script in its own process group and remembers it in $FAKE_SLURM_DIR.
+
+FAKE_SLURM_PENDING: seconds the job stays PENDING before it starts; FAKE_SBATCH_FAIL: refuse the submission.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+state = Path(os.environ["FAKE_SLURM_DIR"])
+state.mkdir(parents=True, exist_ok=True)
+args = [a for a in sys.argv[1:] if a != "--parsable"]
+if os.environ.get("FAKE_SBATCH_FAIL") or len(args) != 1:
+    print("sbatch: error: Batch job submission failed: Invalid partition name specified", file=sys.stderr)
+    sys.exit(1)
+script = Path(args[0])
+options = dict(re.findall(r"^#SBATCH --([a-z-]+)=(.*)$", script.read_text(), re.M))
+counter = state / "counter"
+job_id = int(counter.read_text()) + 1 if counter.exists() else 1001
+counter.write_text(str(job_id))
+pending = float(os.environ.get("FAKE_SLURM_PENDING", "0"))
+with open(options.get("output", os.devnull), "ab") as out:
+    proc = subprocess.Popen(["bash", "-c", f"sleep {pending}; exec bash \"$0\"", str(script)], stdout=out,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+(state / f"{job_id}.json").write_text(json.dumps({"pid": proc.pid, "start": time.time() + pending, "options": options,
+                                                  "script": str(script)}))
+print(job_id)

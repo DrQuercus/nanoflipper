@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>3D view · nanoflipper</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="js/theme.js"></script>
+</head>
+<body class="viewer-page">
+  <header class="vw-top">
+    <a id="vw-home" href="./" title="Back to the simulation"><img src="favicon.svg" alt="" width="22" height="22"><span>nanoflipper</span></a>
+    <span class="vw-title" id="vw-title"></span>
+    <span class="grow"></span>
+    <label for="vw-file" class="small">Structure</label>
+    <select id="vw-file"></select>
+  </header>
+  <main class="vw-stage">
+    <div id="vw-canvas" class="vw-canvas"></div>
+    <div class="vw-msg" id="vw-msg" role="status">Loading the viewer…</div>
+  </main>
+  <script type="module" src="js/viewer.js"></script>
+</body>
+</html>

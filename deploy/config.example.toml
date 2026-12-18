@@ -1,0 +1,71 @@
+# nanoflipper on nrrf-hpc, in Docker. Copy to deploy/config.toml (not committed) and adapt.
+# Everything marked "to confirm" depends on answers from the lab (see docs/PLAN.md, section 12).
+
+[server]
+host = "0.0.0.0"                         # the lab network; needs [auth] mode cryoplug (or local)
+port = 39600                             # to confirm: a free port on nrrf-hpc
+data_dir = "/var/lib/nanoflipper"        # the volume of the container: database and secret
+projects_root = "/srv/data/nanoflipper"  # to confirm: shared storage, same path on the three machines
+import_roots = []                        # e.g. ["/srv/data/depots"]: also mount them in compose.yaml
+viewer_dir = "/opt/nanoflipper/viewer"   # Mol*, downloaded when the image was built
+public_url = "http://nrrf-hpc:39600"
+
+[auth]
+mode = "cryoplug"
+admins = []                              # CryoPlug accounts that administer nanoflipper (CryoPlug admins always do)
+
+[auth.cryoplug]
+url = "http://127.0.0.1:39500"           # CryoPlug as this server reaches it (host network)
+login_url = "http://nrrf-hpc:39500/"     # CryoPlug as people open it: the SAME host name as nanoflipper
+
+# [auth.rescue]                          # to get in when CryoPlug is down
+# username = "admin"
+# password_hash = ""                     # docker compose -f deploy/compose.yaml run --rm nanoflipper rescue-password
+
+[quotas]
+max_running_per_user = 2                 # the jobs all run under the service account: the fair share is kept here
+
+[registry]                               # the lab registry is readable on nrrf-hpc only
+command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
+
+# One lane per machine: each has its own Slurm. No local lane in Docker (no GROMACS in the image, and a job
+# started by the container would stop with it).
+
+[[lanes]]
+name = "rfhpc6"
+type = "slurm"
+ssh = "nanoflipper@rfhpc6"               # to confirm: the service account
+max_jobs = 4                             # 4 x A40
+partition = "gpu"
+time_limit = "24:00:00"                  # always given: the partitions have no limit of their own
+mem = "32G"
+cpus = 8
+registry = ["gromacs"]                   # to confirm: the name of GROMACS in the registry
+gmx = "gmx"                              # the GROMACS command once the registry's lines have run
+mdrun_flags = "-ntmpi 1"
+
+[[lanes]]
+name = "rfws"
+type = "slurm"
+ssh = "nanoflipper@rfws"
+max_jobs = 3                             # 2 x A5000 + 1 x A5500
+partition = "gpu"
+time_limit = "24:00:00"
+mem = "32G"
+cpus = 8
+registry = ["gromacs"]
+gmx = "gmx"
+mdrun_flags = "-ntmpi 1"
+
+[[lanes]]
+name = "nrrf-hpc"
+type = "slurm"
+ssh = "nanoflipper@nrrf-hpc"             # from the container to its own host
+max_jobs = 2                             # 4 x A40 shared with Elsa's services: leave room
+partition = "gpu"
+time_limit = "24:00:00"
+mem = "32G"
+cpus = 8
+registry = ["gromacs"]
+gmx = "gmx"
+mdrun_flags = "-ntmpi 1"

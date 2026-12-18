@@ -5,7 +5,8 @@
 > machines et des GPU** du labo, des **comptes utilisateurs**, et un **serveur MCP** pour piloter le tout depuis une IA
 > externe (Elsa en premier).
 >
-> Statut : document de cadrage, avant toute ligne de code. Version 2 du 18/12/2026, après les premières décisions (§2).
+> Statut : version 2 du 18/12/2026, après les premières décisions (§2). **La phase 0 (le socle) est réalisée** : son
+> état et ses écarts au plan sont en §11 ; le [README](../README.md) dit comment l'essayer.
 
 ---
 
@@ -142,7 +143,7 @@ l'entretien).
 |---|---|---|
 | Backend | Python ≥ 3.10, FastAPI, Pydantic (schéma des recettes) | `server/app.py` |
 | Persistance | **SQLite**, écrit par le seul serveur | `db.py` |
-| Workers | communiquent **par fichiers** dans le dossier du run (`run.json`, `state.json`, logs) : sûr sur stockage partagé, rien à ouvrir sur les nœuds | `worker.py`, `scheduler.py` |
+| Workers | un **script bash généré** par run, qui rend compte **par fichiers** dans le dossier du run (`events.tsv`, `job.log`) : sûr sur stockage partagé, rien à ouvrir ni à installer sur les nœuds | le principe de `worker.py`, sans Python côté nœud ; `scheduler.py` |
 | Exécution | une **lane Slurm par machine**, commandes `ssh <machine> sbatch …`, script = gabarit + lignes du registre | `lanes.py` (`submit_cmd`, `status_cmd`, `kill_cmd`) |
 | Suivi matériel | GPU, file, partitions (`sinfo`, `squeue`, `nvidia-smi` par SSH) | `monitor.py`, page *Resources* |
 | Front | HTML/CSS/JS en modules, **sans étape de build** ; Mol\* servi en local | `web/`, `fetch-viewer` |
@@ -206,18 +207,22 @@ resources: { lane: auto, gpus: 1 }
 ```
 nanoflipper/
   nanoflipper/
-    recipes/      schémas des recettes (le « contrat » commun à l'UI et à l'IA)
-    importers/    archives CHARMM-GUI (Membrane Builder, Martini Maker)
-    builder/      recette → étapes de construction
-    protocols/    gabarits .mdp (tout-atome, Martini)
-    lanes.py      Slurm par SSH, script = gabarit + registre
-    scheduler.py  soumission, tranches, suivi
-    monitoring/   parsing log/edr/xtc, métriques membranaires
-    server/       API REST, auth déléguée
-    agent/        MCP, OpenAPI, skills
-    web/          interface (sans build) + Mol*
-  tests/          faux exécutables, systèmes de référence
-  deploy/         Dockerfile, compose, reverse proxy
+    config.py     configuration TOML (serveur, auth, quotas, registre, lanes)        phase 0
+    db.py         SQLite : projets, simulations, journal d'audit                     phase 0
+    jobscript.py  le script bash d'un run et la lecture de ses événements            phase 0
+    lanes.py      lane locale, lane Slurm par SSH, registre du labo                  phase 0
+    manager.py    projets, import d'un dossier d'entrées, simulations, fichiers      phase 0
+    scheduler.py  soumission, suivi, quotas (tranches : phase 1)                     phase 0
+    server/       API REST, auth déléguée                                            phase 0
+    web/          interface (sans build) + page Mol*                                 phase 0
+    recipes/      schémas des recettes (le « contrat » commun à l'UI et à l'IA)      à venir
+    importers/    archives CHARMM-GUI (Membrane Builder, Martini Maker)              à venir
+    builder/      recette → étapes de construction                                   à venir
+    protocols/    gabarits .mdp (tout-atome, Martini)                                à venir
+    monitoring/   parsing log/edr/xtc, métriques membranaires                        à venir
+    agent/        MCP, OpenAPI, skills                                               à venir
+  tests/          faux exécutables, bicouche jouet, tests avec le vrai GROMACS
+  deploy/         Dockerfile, compose, exemple de configuration
   docs/
 ```
 
@@ -356,11 +361,34 @@ quoi corriger) et ses conventions de noms.
 
 Durées : ordre de grandeur pour une personne à temps plein, assistée par IA.
 
-**Phase 0 — Cadrage et socle (1 à 2 semaines)**
+**Phase 0 — Cadrage et socle (1 à 2 semaines)** — *socle réalisé le 18/12/2026*
 - Avec Rémi : compte de service et clés SSH, dossier `/srv/data/nanoflipper`, Docker et port sur nrrf-hpc, outils au
-  registre (§12).
+  registre (§12). **Reste à faire** : c'est ce qui permet la mise en service.
 - Squelette repris de CryoPlug (serveur, SQLite, planificateur, lanes, web sans build, Mol\*), auth déléguée à
-  CryoPlug, CI avec faux exécutables et un vrai GROMACS (conda-forge) sur une petite bicouche Martini.
+  CryoPlug, CI avec faux exécutables et un vrai GROMACS (conda-forge) sur une petite bicouche. **Fait.**
+
+État du socle :
+
+| Brique | État |
+|---|---|
+| Projets, membres, simulations depuis un dossier d'entrées GROMACS (détection structure / topologie / index / étapes) | fait |
+| Script de job relançable, lanes locale et Slurm (`ssh` + `sbatch`), planificateur, quotas par personne | fait ; Slurm et SSH testés avec de faux exécutables seulement |
+| Arrêt et reprise depuis le point de contrôle, y compris à la limite de temps Slurm | fait, vérifié avec GROMACS 2026.3 |
+| Auth déléguée à CryoPlug (cookie ou jeton), compte de secours | fait ; testée contre un faux CryoPlug |
+| Interface (projets, simulation, ressources) et page 3D Mol\* | fait, vérifiée dans un navigateur |
+| Image Docker, compose, exemple de configuration nrrf-hpc | fait ; image construite et démarrée, pas encore sur nrrf-hpc |
+| CI : tests, vrai GROMACS, image Docker | écrite |
+
+Écarts au plan :
+
+- **Le job est un script bash**, pas un worker Python comme dans CryoPlug : rien à installer sur les nœuds, ce qui
+  colle à la règle du labo. Le serveur lit `events.tsv` et `job.log`.
+- **Le test avec le vrai GROMACS porte sur une bicouche « jouet »** (lipides à trois billes, niveaux de Lennard-Jones
+  dans l'esprit de Martini) plutôt que sur une vraie bicouche Martini : aucun champ de force à télécharger, et le
+  test passe par les mêmes chemins (index, deux groupes de thermostat, pression semi-isotrope, chaîne d'étapes
+  reprises). La vraie bicouche Martini 3 de référence arrive avec l'import Martini Maker de la phase 1.
+- **Constat utile** : arrêté par un signal, `mdrun` écrit son point de reprise sans `.gro` final et sort avec le
+  code 1 ; le script s'appuie sur l'absence du `.gro`, pas sur le code de sortie.
 
 **Phase 1 — Tranche verticale (3 à 4 semaines)** ← le jalon qui compte
 - Import CHARMM-GUI (Membrane Builder et Martini Maker) → aperçu Mol\* → protocole de l'archive → `sbatch` sur
@@ -393,7 +421,8 @@ Phases 0 à 4 : environ **3 mois** pour un outil utile au quotidien, MCP compris
 Chaque modification est vérifiée sur une petite collection : `grompp` sans avertissement, minimisation qui converge,
 équilibration stable (température, dimensions de boîte, aire par lipide dans les valeurs attendues).
 
-- Une petite bicouche POPC en Martini 3 construite par insane (test de CI, quelques secondes)
+- Une petite bicouche POPC en Martini 3 construite par insane (test de CI, quelques secondes) — en phase 0, une
+  bicouche jouet sans champ de force externe tient ce rôle (`tests/toy_bilayer.py`)
 - Une bicouche POPC tout-atome issue de CHARMM-GUI
 - Une protéine membranaire du labo, en Martini Maker et en Membrane Builder
 

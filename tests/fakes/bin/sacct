@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+"""Fake sacct: the state given in $FAKE_SACCT (default: TIMEOUT)."""
+import os
+
+print(os.environ.get("FAKE_SACCT", "TIMEOUT|0:0"))

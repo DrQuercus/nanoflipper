@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Fake sinfo: one "gpu" partition with four A40."""
+import sys
+
+args = " ".join(sys.argv[1:])
+if "--version" in args:
+    print("slurm 99.0-fake")
+elif "%a" in args:
+    print("gpu*|up|infinite|1|mixed|8/24/0/32|gpu:a40:4|250000")
+else:
+    print("gpu*")

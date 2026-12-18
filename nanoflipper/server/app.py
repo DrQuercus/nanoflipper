@@ -1,0 +1,272 @@
+"""The nanoflipper server: REST API and the static files of the web interface."""
+from __future__ import annotations
+
+import contextlib
+import mimetypes
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from nanoflipper import __version__
+from nanoflipper.config import MOLSTAR_VERSION, Config, load_config
+from nanoflipper.manager import ACTIVE, Manager, ManagerError
+from nanoflipper.scheduler import Scheduler
+from nanoflipper.server import auth as authmod
+from nanoflipper.server.auth import current_user, is_admin, public, require_admin
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+# Shown in the browser; anything else of a run folder is downloaded.
+TEXT_SUFFIXES = {".gro", ".pdb", ".top", ".itp", ".mdp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".str", ".prm", ".rtf"}
+
+
+def can_access(user: dict[str, Any], project: dict[str, Any]) -> bool:
+    """Owner, members and administrators work in a project."""
+    name = user.get("username")
+    return is_admin(user) or (bool(name) and (project.get("owner") == name or name in (project.get("members") or [])))
+
+
+def can_manage(user: dict[str, Any], project: dict[str, Any]) -> bool:
+    """Owner and administrators rename, share or remove a project."""
+    return is_admin(user) or (bool(user.get("username")) and project.get("owner") == user["username"])
+
+
+def create_app(config: Config | None = None, start_scheduler: bool = True) -> FastAPI:
+    config = config or load_config()
+    manager = Manager(config)
+    scheduler = Scheduler(manager)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if start_scheduler:
+            scheduler.start()
+        yield
+        scheduler.stop()  # the jobs keep running: they are found again at the next start
+
+    app = FastAPI(title="nanoflipper", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.manager, app.state.scheduler, app.state.config = manager, scheduler, config
+    auth = authmod.install(app, config)
+    app.state.auth = auth
+
+    @app.exception_handler(ManagerError)
+    async def manager_error(request: Request, exc: ManagerError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    # ------------------------------------------------------------ helpers
+    def audit(request: Request, action: str, target: str = "", detail: str = "") -> None:
+        user = current_user(request)
+        manager.db.audit(user.get("username") or "local", user.get("via") or "", action, target, detail)
+
+    def visible_projects(user: dict[str, Any]) -> list[dict[str, Any]]:
+        return [p for p in manager.db.list_projects() if can_access(user, p)]
+
+    def project_for(request: Request, uid: str, manage: bool = False) -> dict[str, Any]:
+        """The project, for someone who works in it (answered 404 to the others, as if it did not exist)."""
+        project = manager.db.get_project(uid)
+        user = current_user(request)
+        if project is None or not can_access(user, project):
+            raise HTTPException(404, f"Project {uid} not found")
+        if manage and not can_manage(user, project):
+            raise HTTPException(403, "Only the owner of the project or an administrator can do this")
+        return project
+
+    def roots_for(user: dict[str, Any]) -> list[Path]:
+        return manager.import_roots(visible_projects(user))
+
+    def describe_project(project: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+        sims = manager.db.list_simulations(project["uid"])
+        counts: dict[str, int] = {}
+        for sim in sims:
+            counts[sim["status"]] = counts.get(sim["status"], 0) + 1
+        return {**{k: project[k] for k in ("uid", "num", "title", "description", "owner", "members", "created_at",
+                                           "updated_at", "dir")},
+                "num_simulations": len(sims), "status_counts": counts, "can_manage": can_manage(user, project)}
+
+    def molstar_urls() -> dict[str, Any]:
+        if (config.molstar_dir / "molstar.js").is_file():
+            return {"js": "/viewer-assets/molstar.js", "css": "/viewer-assets/molstar.css", "local": True}
+        cdn = f"https://cdn.jsdelivr.net/npm/molstar@{MOLSTAR_VERSION}/build/viewer"
+        return {"js": f"{cdn}/molstar.js", "css": f"{cdn}/molstar.css", "local": False}
+
+    def lanes_info(user: dict[str, Any]) -> list[dict[str, Any]]:
+        load = manager.lane_load()
+        out = []
+        for i, lane in enumerate(config.lanes):
+            info = {**lane.summary(), **load[lane.name], "default": i == 0}
+            if is_admin(user):  # how the lane reaches its machine is the administrators' business
+                info.update(ssh=lane.ssh, registry=lane.registry, setup=lane.setup, gmx=lane.gmx, mdrun_flags=lane.mdrun_flags)
+            out.append(info)
+        return out
+
+    # ---------------------------------------------------------------- info
+    @app.get("/api/info")
+    def info(request: Request) -> dict[str, Any]:
+        user = current_user(request)
+        return {"version": __version__, "auth": auth.mode, "user": public(user), "lanes": lanes_info(user),
+                "molstar": molstar_urls(), "public_url": config.public_url,
+                "quotas": {"max_running_per_user": config.max_running_per_user},
+                "cryoplug_url": config.auth.cryoplug_login_url, "projects_root": str(manager.projects_root)}
+
+    @app.get("/api/me")
+    def me(request: Request) -> dict[str, Any]:
+        return public(current_user(request))
+
+    # ------------------------------------------------------------ projects
+    @app.get("/api/projects")
+    def list_projects(request: Request) -> list[dict[str, Any]]:
+        user = current_user(request)
+        return [describe_project(p, user) for p in visible_projects(user)]
+
+    @app.post("/api/projects")
+    def create_project(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+        user = current_user(request)
+        project = manager.create_project(body.get("title"), body.get("description", ""), owner=user.get("username") or "")
+        audit(request, "create_project", project["uid"], project["title"])
+        return describe_project(project, user)
+
+    @app.get("/api/projects/{puid}")
+    def get_project(request: Request, puid: str) -> dict[str, Any]:
+        project = project_for(request, puid)
+        sims = [manager.describe(sim, detail=False) for sim in manager.db.list_simulations(puid)]
+        return {**describe_project(project, current_user(request)), "simulations": sims}
+
+    @app.patch("/api/projects/{puid}")
+    def update_project(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
+        project_for(request, puid, manage=True)
+        unknown = set(body) - {"title", "description", "members"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        project = manager.update_project(puid, **body)
+        audit(request, "update_project", puid, ", ".join(sorted(body)))
+        return describe_project(project, current_user(request))
+
+    @app.delete("/api/projects/{puid}")
+    def delete_project(request: Request, puid: str) -> dict[str, Any]:
+        project_for(request, puid, manage=True)
+        result = manager.delete_project(puid)
+        audit(request, "delete_project", puid)
+        return result
+
+    # -------------------------------------------------------- input folders
+    @app.get("/api/fs")
+    def browse(request: Request, path: str = "") -> dict[str, Any]:
+        """Folders of GROMACS inputs the person may import from."""
+        return manager.browse(path, roots_for(current_user(request)))
+
+    # --------------------------------------------------------- simulations
+    @app.post("/api/projects/{puid}/simulations")
+    def create_simulation(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
+        project_for(request, puid)
+        user = current_user(request)
+        unknown = set(body) - {"title", "input_dir", "structure", "topology", "index", "steps", "maxwarn", "lane",
+                               "resources", "queue"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        sim = manager.create_simulation(
+            puid, title=body.get("title"), input_dir=body.get("input_dir"), roots=roots_for(user),
+            structure=body.get("structure") or "", topology=body.get("topology") or "", index=body.get("index"),
+            steps=body.get("steps"), maxwarn=body.get("maxwarn", 0), lane=body.get("lane"),
+            resources=body.get("resources"), created_by=user.get("username") or "")
+        audit(request, "create_simulation", f"{puid}/{sim['uid']}", f"{sim['title']} from {sim['spec']['imported_from']}")
+        if body.get("queue"):
+            sim = manager.queue(puid, sim["uid"])
+            audit(request, "queue_simulation", f"{puid}/{sim['uid']}", sim["lane"])
+            scheduler.wake()
+        return manager.describe(sim)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}")
+    def get_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        project_for(request, puid)
+        return manager.describe(manager.sync(manager.simulation(puid, suid)))  # what the job wrote since the last round
+
+    @app.post("/api/projects/{puid}/simulations/{suid}/queue")
+    def queue_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        project_for(request, puid)
+        sim = manager.queue(puid, suid)
+        audit(request, "queue_simulation", f"{puid}/{suid}", sim["lane"])
+        scheduler.wake()
+        return manager.describe(sim)
+
+    @app.post("/api/projects/{puid}/simulations/{suid}/kill")
+    def kill_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        project_for(request, puid)
+        sim = manager.kill(puid, suid)
+        audit(request, "kill_simulation", f"{puid}/{suid}")
+        scheduler.wake()
+        return manager.describe(sim)
+
+    @app.delete("/api/projects/{puid}/simulations/{suid}")
+    def delete_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        project_for(request, puid)
+        result = manager.delete_simulation(puid, suid)
+        audit(request, "delete_simulation", f"{puid}/{suid}")
+        return result
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/log")
+    def simulation_log(request: Request, puid: str, suid: str, max_bytes: int = 60_000) -> dict[str, Any]:
+        project_for(request, puid)
+        return manager.log_tail(puid, suid, max(1000, min(max_bytes, 2_000_000)))
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/files")
+    def simulation_files(request: Request, puid: str, suid: str) -> list[dict[str, Any]]:
+        project_for(request, puid)
+        return manager.list_files(puid, suid)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/file")
+    def simulation_file(request: Request, puid: str, suid: str, path: str, download: bool = False) -> FileResponse:
+        project_for(request, puid)
+        target = manager.run_file(puid, suid, path)
+        if download or target.suffix.lower() not in TEXT_SUFFIXES:
+            return FileResponse(target, filename=target.name, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+        return FileResponse(target, media_type="text/plain; charset=utf-8")  # never as a page: uploads cannot script
+
+    # ----------------------------------------------------- lanes and queue
+    @app.get("/api/lanes")
+    def lanes(request: Request) -> list[dict[str, Any]]:
+        return lanes_info(current_user(request))
+
+    def lane_named(name: str):
+        lane = manager.lanes.get(name)
+        if lane is None:
+            raise HTTPException(404, f"Lane {name} not found")
+        return lane
+
+    @app.post("/api/lanes/{name}/test")
+    def test_lane(request: Request, name: str) -> dict[str, Any]:
+        require_admin(request)
+        return lane_named(name).test()
+
+    @app.get("/api/lanes/{name}/overview")
+    def lane_overview(request: Request, name: str) -> dict[str, Any]:
+        current_user(request)
+        return lane_named(name).overview()
+
+    @app.get("/api/queue")
+    def queue(request: Request) -> list[dict[str, Any]]:
+        """What waits and runs on the lanes: everybody sees the load, the details stay with the project's people."""
+        user = current_user(request)
+        projects = {p["uid"]: p for p in manager.db.list_projects()}
+        out = []
+        for sim in manager.db.list_simulations(statuses=("queued", *ACTIVE)):
+            project = projects.get(sim["project_uid"])
+            mine = project is not None and can_access(user, project)
+            entry = {k: sim.get(k) for k in ("status", "lane", "created_by", "queued_at", "started_at", "gpus")}
+            entry["num_gpus"] = (sim.get("resources") or {}).get("num_gpus", 0)
+            if mine:
+                entry.update(project_uid=sim["project_uid"], uid=sim["uid"], title=sim["title"], message=sim["message"],
+                             project_title=project["title"])
+            out.append(entry)
+        return out
+
+    @app.get("/api/audit")
+    def audit_log(request: Request, limit: int = 200) -> list[dict[str, Any]]:
+        require_admin(request)
+        return manager.db.list_audit(limit)
+
+    # ------------------------------------------------------- static files
+    if config.molstar_dir.is_dir():
+        app.mount("/viewer-assets", StaticFiles(directory=str(config.molstar_dir)), name="viewer-assets")
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+    return app

@@ -1,0 +1,10 @@
+.git
+.venv
+.github
+tests
+docs
+deploy/config.toml
+deploy/ssh
+**/__pycache__
+*.egg-info
+*.sqlite
