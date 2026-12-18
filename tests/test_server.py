@@ -13,6 +13,7 @@ from nanoflipper.config import ConfigError
 from nanoflipper.server import auth as authmod
 from nanoflipper.server.app import create_app
 
+import edrfile
 from conftest import make_config, run_until
 
 ACCOUNTS = {  # what the fake CryoPlug knows: session cookies and API tokens -> accounts
@@ -261,6 +262,39 @@ def test_a_simulation_from_creation_to_its_files(make_app, inputs):
     assert client.post("/api/projects/P1/simulations/S1/queue").status_code == 409
     deleted = client.delete("/api/projects/P1/simulations/S1").json()
     assert deleted["folder_kept"].endswith("/P1/S1") and Path(deleted["folder_kept"]).is_dir()   # data is never removed
+
+
+def test_curves_and_structures_of_a_simulation(make_app, inputs):
+    client = make_app()
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Membranes"})
+    client.post("/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True})
+    run_until(manager, "P1", "S1", ("completed", "failed"))
+    sim = client.get("/api/projects/P1/simulations/S1").json()
+    assert sim["current"] == {} and sim["steps"][1]["ns_per_day"] == 123.456 and "ns_per_day" not in sim["steps"][0]
+    folder = Path(sim["folder"])
+    base = "/api/projects/P1/simulations/S1"
+    # the energy file of a step (the fake GROMACS writes none)
+    edrfile.write(folder / "step2_nvt.edr", [("Potential", "kJ/mol"), ("Temperature", "K")],
+                  [(i * 10.0, i * 5000, [-5000.0 - i, 300.0 + i]) for i in range(4)])
+    energies = client.get(f"{base}/energies", params={"step": "step2_nvt", "terms": "Temperature"}).json()
+    assert energies["frames"] == 4 and energies["times"] == [0.0, 10.0, 20.0, 30.0] and energies["kind"] == "md"
+    assert [t["name"] for t in energies["terms"]] == ["Temperature"] and energies["terms"][0]["values"] == [300.0, 301.0, 302.0, 303.0]
+    assert [t["name"] for t in energies["available"]] == ["Potential", "Temperature"]
+    assert len(client.get(f"{base}/energies", params={"step": "step2_nvt"}).json()["terms"]) == 2
+    assert client.get(f"{base}/energies", params={"step": "step10_npt"}).json()["frames"] == 0      # nothing written
+    assert client.get(f"{base}/energies", params={"step": "../../secret"}).status_code == 404
+    # a structure for the 3D view, with and without its water
+    (folder / "solvated.gro").write_text(
+        "Lipid in water\n    3\n    1POPC   PO4    1   1.000   1.000   1.000\n    2W        W    2   2.000   2.000   2.000\n"
+        "    3SOL     OW    3   3.000   3.000   3.000\n   4.00000   4.00000   4.00000\n")
+    wet = client.get(f"{base}/structure", params={"path": "solvated.gro"})
+    dry = client.get(f"{base}/structure", params={"path": "solvated.gro", "water": "false"})
+    assert wet.text.splitlines()[1].strip() == "3" and dry.text.splitlines()[1].strip() == "1" and "POPC" in dry.text
+    assert dry.headers["content-type"].startswith("text/plain")
+    assert client.get(f"{base}/structure", params={"path": "topol.top"}).status_code == 400
+    (folder.parent / "outside.gro").write_text("a structure of another folder\n")
+    assert client.get(f"{base}/structure", params={"path": "../outside.gro"}).status_code in (400, 404)
 
 
 def test_a_running_simulation_blocks_deletion_until_it_is_stopped(make_app, inputs, monkeypatch):

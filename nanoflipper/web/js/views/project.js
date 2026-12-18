@@ -1,6 +1,6 @@
 // A project: its simulations, and what its owner may change.
 import { api, simPath } from '../api.js';
-import { h, setChildren, button, chip, fmtDate, runDuration, formDialog, confirmDialog, act, toast } from '../dom.js';
+import { h, setChildren, button, chip, fmtDate, fmtDuration, runDuration, formDialog, confirmDialog, act, toast } from '../dom.js';
 import { newSimulationDialog } from './new-simulation.js';
 
 const ACTIVE = ['queued', 'launched', 'running'];
@@ -87,15 +87,18 @@ export async function mount(ctx, puid) {
     const steps = sim.steps || [];
     const done = steps.filter((step) => step.state === 'completed').length;
     const link = `#/projects/${puid}/${sim.uid}`;
+    const now = sim.current || {};
+    const left = now.eta_seconds !== undefined && now.eta_seconds !== null ? `about ${fmtDuration(now.eta_seconds)} left` : '';
     return h('tr', {},
       h('td', { class: 'mono' }, h('a', { href: link }, sim.uid)),
       h('td', {}, h('a', { href: link }, sim.title)),
       h('td', {}, chip(sim.status)),
       h('td', {}, h('div', { class: 'row' }, h('span', { class: 'nowrap' }, stepsDone(sim)),
-        h('div', { class: `progress grow${done === steps.length && steps.length ? ' done' : ''}`, role: 'img', 'aria-label': `${done} of ${steps.length} steps completed` },
-          h('i', { style: `width: ${steps.length ? (100 * done) / steps.length : 0}%` })))),
+        h('div', { class: `progress grow${done === steps.length && steps.length ? ' done' : ''}`, role: 'img',
+          'aria-label': `${done} of ${steps.length} steps completed, ${Math.floor(sim.progress * 100)} % of the simulation` },
+        h('i', { style: `width: ${sim.progress * 100}%` })))),
       h('td', {}, sim.lane),
-      h('td', { class: 'msg' }, sim.message || ''),
+      h('td', { class: 'msg' }, sim.message || '', left ? h('div', { class: 'muted small' }, left) : null),
       h('td', { class: 'nowrap' }, fmtDate(sim.started_at)),
       h('td', { class: 'nowrap num' }, runDuration(sim)),
       h('td', { class: 'actions' }, simulationActions(sim, refresh)));

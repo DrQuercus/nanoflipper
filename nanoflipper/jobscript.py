@@ -25,6 +25,8 @@ from typing import Any
 from nanoflipper.config import LaneConfig
 
 SCRIPT, EVENTS, LOG = "job.sh", "events.tsv", "job.log"
+PREVIEW_SECONDS = 60        # how often the job looks for a newer checkpoint to show
+CHECKPOINT_MINUTES = 5      # mdrun -cpt
 EXIT_INCOMPLETE = 75  # a step stopped before its end (killed, time limit): the simulation can be continued
 STEP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
@@ -169,6 +171,24 @@ NF_TOP=%(topology)s
 NF_NDX=%(index)s
 NF_MAXWARN=%(maxwarn)d
 
+# While mdrun runs, its newest checkpoint is turned into NAME.preview.gro for the 3D view: one frame, read in a
+# moment, molecules made whole. Nothing here can stop the step: every failure is ignored.
+nf_preview() {
+  local name=$1 nap=
+  trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+  while :; do
+    sleep %(preview_seconds)d &
+    nap=$!
+    wait "$nap" || true
+    if [ -f "$name.cpt" ] && [ "$name.cpt" -nt "$name.preview.gro" ]; then
+      rm -f "$name.preview.tmp.gro"
+      if echo 0 | %(gmx)s trjconv -f "$name.cpt" -s "$name.tpr" -o "$name.preview.tmp.gro" -pbc mol -novel >/dev/null 2>&1; then
+        mv -f "$name.preview.tmp.gro" "$name.preview.gro" || true
+      fi
+    fi
+  done
+}
+
 # nf_step NAME MDP STRUCTURE [CHECKPOINT]: grompp then mdrun, skipped when NAME.gro exists, continued from NAME.cpt
 nf_step() {
   local name=$1 mdp=$2 conf=$3 cpt=${4:-}
@@ -184,12 +204,18 @@ nf_step() {
     if [ -n "$cpt" ] && [ -f "$cpt" ]; then args+=(-t "$cpt"); fi
     nf_gmx grompp "${args[@]}"
   fi
+  nf_preview "$name" &
+  local preview=$!
   # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
   %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
   local code=0
   wait $! || code=$?
+  kill "$preview" 2>/dev/null || true
+  wait "$preview" 2>/dev/null || true
+  rm -f "$name.preview.tmp.gro"
   if [ "$code" -ne 0 ]; then exit "$code"; fi
   if [ -f "$name.gro" ]; then
+    rm -f "$name.preview.gro"
     nf_event step completed "$name"
   else
     nf_event step incomplete "$name"
@@ -220,6 +246,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
     environment = "\n".join(part for part in (registry_lines.strip("\n"), lane.setup) if part.strip()) or ":"
+    # a checkpoint every few minutes: less is lost when a job dies, and the 3D preview follows the run
+    mdrun_flags = lane.mdrun_flags if "-cpt" in lane.mdrun_flags.split() else f"-cpt {CHECKPOINT_MINUTES} {lane.mdrun_flags}".strip()
     lines = ["#!/bin/bash"]
     if lane.type == "slurm":
         name = job_name(sim)
@@ -227,7 +255,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     lines.append(f"# nanoflipper {tag}: written by the server at each launch, do not edit")
     body = BODY % {
         "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
-        "gmx": lane.gmx, "mdrun_flags": lane.mdrun_flags, "threads": int(resources["num_cpus"]),
+        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "threads": int(resources["num_cpus"]),
+        "preview_seconds": PREVIEW_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
     }

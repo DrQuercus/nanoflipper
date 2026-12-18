@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from nanoflipper import __version__
+from nanoflipper import __version__, gmxfiles
 from nanoflipper.config import MOLSTAR_VERSION, Config, load_config
 from nanoflipper.manager import ACTIVE, Manager, ManagerError
 from nanoflipper.scheduler import Scheduler
@@ -19,6 +19,7 @@ from nanoflipper.server.auth import current_user, is_admin, public, require_admi
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Shown in the browser; anything else of a run folder is downloaded.
+MAX_STRUCTURE_BYTES = 400 * 1024**2   # a .gro of some five million atoms
 TEXT_SUFFIXES = {".gro", ".pdb", ".top", ".itp", ".mdp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".str", ".prm", ".rtf"}
 
 
@@ -208,6 +209,28 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     def simulation_log(request: Request, puid: str, suid: str, max_bytes: int = 60_000) -> dict[str, Any]:
         project_for(request, puid)
         return manager.log_tail(puid, suid, max(1000, min(max_bytes, 2_000_000)))
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/structure")
+    def simulation_structure(request: Request, puid: str, suid: str, path: str, water: bool = True) -> Response:
+        """A structure of the run folder for the 3D view, with or without its water."""
+        project_for(request, puid)
+        target = manager.run_file(puid, suid, path)
+        suffix = target.suffix.lower()
+        if suffix not in (".gro", ".pdb"):
+            raise HTTPException(400, "The 3D view shows .gro and .pdb files")
+        if target.stat().st_size > MAX_STRUCTURE_BYTES:
+            raise HTTPException(413, f"{target.name} is larger than {MAX_STRUCTURE_BYTES // 1024**2} MB: download it instead")
+        text = target.read_text(errors="replace")
+        if not water:
+            text = gmxfiles.without_water(text, suffix)
+        return Response(text, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/energies")
+    def simulation_energies(request: Request, puid: str, suid: str, step: str, terms: str = "") -> dict[str, Any]:
+        """Energy terms of a step over time (``terms``: names separated by commas; all of them when empty)."""
+        project_for(request, puid)
+        wanted = [name.strip() for name in terms.split(",") if name.strip()] or None
+        return manager.step_energies(puid, suid, step, wanted)
 
     @app.get("/api/projects/{puid}/simulations/{suid}/files")
     def simulation_files(request: Request, puid: str, suid: str) -> list[dict[str, Any]]:

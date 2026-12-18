@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS simulations (
     ended_at REAL,
     kill_requested_at REAL,
     launches INTEGER DEFAULT 0,
+    progress TEXT DEFAULT '{}',
     PRIMARY KEY (project_uid, uid)
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -67,7 +68,11 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 PROJECT_JSON = ("members",)
-SIM_JSON = ("spec", "resources", "steps", "gpus")
+SIM_JSON = ("spec", "resources", "steps", "gpus", "progress")
+# Columns added since the first version: (table, column, declaration). They are added to the databases that lack them.
+MIGRATIONS = (
+    ("simulations", "progress", "TEXT DEFAULT '{}'"),
+)
 
 
 def _decode(row: sqlite3.Row | None, json_fields: Iterable[str]) -> dict[str, Any] | None:
@@ -94,6 +99,10 @@ class Database:
         self._lock = threading.RLock()
         with self._lock:
             self._conn.executescript(SCHEMA)
+            for table, column, declaration in MIGRATIONS:
+                known = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in known:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
 
     def close(self) -> None:
         with self._lock:

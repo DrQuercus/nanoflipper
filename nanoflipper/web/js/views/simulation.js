@@ -1,16 +1,30 @@
-// A simulation: its steps, where it runs, its log and its files.
+// A simulation: its steps and progress, where it runs, its curves, its log, its files and its 3D view.
 import { api, simPath, fileUrl, viewerUrl } from '../api.js';
 import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, act } from '../dom.js';
+import { lineChart } from '../plots.js';
 import { simulationActions } from './project.js';
 
 const ACTIVE = ['queued', 'launched', 'running'];
 const STRUCTURES = /\.(gro|pdb)$/i;
 const STEP_STATES = { pending: 'waiting', running: 'running', completed: 'done', incomplete: 'interrupted', failed: 'failed' };
+// The curves shown first, when the step wrote them. The three sides of the box share one chart (same unit).
+const CHARTS = [
+  { title: 'Temperature', terms: ['Temperature'] },
+  { title: 'Pressure', terms: ['Pressure'] },
+  { title: 'Potential energy', terms: ['Potential'] },
+  { title: 'Density', terms: ['Density'] },
+  { title: 'Box', terms: ['Box-X', 'Box-Y', 'Box-Z'] },
+];
+const CURVES_EVERY = 4;   // refreshes of the page between two readings of the energies
 
 function describeStep(step) {
   if (step.kind === 'minimization') return `Energy minimization (${step.integrator}), up to ${step.nsteps.toLocaleString('en-GB')} steps`;
   const length = step.time_ps ? `${fmtSimTime(step.time_ps)} ` : '';
   return `${length}molecular dynamics (${step.nsteps.toLocaleString('en-GB')} steps of ${Number((step.dt_ps * 1000).toPrecision(3))} fs)`;
+}
+
+export function fmtSpeed(nsPerDay) {
+  return nsPerDay >= 100 ? `${Math.round(nsPerDay)} ns/day` : `${Number(nsPerDay.toPrecision(3))} ns/day`;
 }
 
 export async function mount(ctx, puid, suid) {
@@ -24,11 +38,20 @@ export async function mount(ctx, puid, suid) {
   const logNote = h('span', { class: 'muted small' });
   const follow = h('input', { type: 'checkbox', id: 'log-follow', checked: true });
   const files = h('div', {});
-  const tabs = { log: h('div', {}), files: h('div', { hidden: true }) };
+  const curveStep = h('select', { id: 'curve-step', onchange: () => { curves.step = curveStep.value; curves.key = ''; refreshCurves(true); } });
+  const curveMore = h('select', { id: 'curve-more', onchange: () => {
+    if (curveMore.value) curves.extra.push(curveMore.value);
+    curves.key = '';
+    refreshCurves(true);
+  } });
+  const curveNote = h('span', { class: 'muted small' });
+  const plots = h('div', { class: 'plots' });
+  const tabs = { curves: h('div', {}), log: h('div', { hidden: true }), files: h('div', { hidden: true }), view: h('div', { hidden: true }) };
   const tabButtons = {};
+  const curves = { step: '', extra: [], key: '', ticks: 0 };
   let sim = null;
   let last = { sim: '', log: -1, files: '' };
-  let tab = 'log';
+  let tab = 'curves';
 
   function showTab(name) {
     tab = name;
@@ -37,13 +60,14 @@ export async function mount(ctx, puid, suid) {
       tabButtons[key].classList.toggle('on', key === name);
       tabButtons[key].setAttribute('aria-selected', String(key === name));
     }
-    refreshTab().catch(() => {});
-  }
-
-  /** The structure to show in 3D: the one written by the last completed step, else the starting one. */
-  function latestStructure() {
-    const done = (sim.steps || []).filter((step) => step.state === 'completed');
-    return done.length ? `${done[done.length - 1].name}.gro` : sim.spec.structure;
+    if (name === 'view' && !tabs.view.firstChild) {
+      tabs.view.append(
+        h('iframe', { class: 'viewer-frame', src: `${viewerUrl(puid, suid, '')}&embed=1`, title: '3D view of the latest structure' }),
+        h('div', { class: 'muted small', style: 'margin-top: 6px' },
+          'The latest structure the simulation wrote; while a step runs, its last checkpoint. ',
+          h('a', { href: viewerUrl(puid, suid, ''), target: '_blank', rel: 'noopener' }, 'Open in its own tab')));
+    }
+    refreshTab(true).catch(() => {});
   }
 
   async function remove() {
@@ -53,27 +77,44 @@ export async function mount(ctx, puid, suid) {
     if (await act(() => api(path, { method: 'DELETE' }), `${sim.uid} removed`)) location.hash = `#/projects/${puid}`;
   }
 
+  function progressLine() {
+    if (!ACTIVE.includes(sim.status) && sim.status !== 'completed') return null;
+    const now = sim.current || {};
+    const parts = [h('b', {}, `${Math.floor(sim.progress * 100)} %`)];
+    if (now.step) parts.push(` · ${now.step} at ${Math.floor((now.fraction || 0) * 100)} %`);
+    if (now.ns_per_day) parts.push(` · ${fmtSpeed(now.ns_per_day)}`);
+    if (now.eta_seconds !== undefined && now.eta_seconds !== null) parts.push(` · about ${fmtDuration(now.eta_seconds)} left`);
+    return h('div', { class: 'run-progress' },
+      h('div', { class: `progress${sim.status === 'completed' ? ' done' : ''}`, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100,
+        'aria-valuenow': Math.floor(sim.progress * 100), 'aria-label': 'Progress of the simulation' },
+      h('i', { style: `width: ${sim.progress * 100}%` })),
+      h('span', {}, parts));
+  }
+
   function render() {
     ctx.setCrumbs([{ label: 'Projects', href: '#/projects' }, { label: `${project.uid} ${project.title}`, href: `#/projects/${puid}` },
       { label: `${sim.uid} ${sim.title}` }]);
     setChildren(head,
       h('div', { class: 'title' },
         h('h2', {}, h('span', { class: 'uid' }, sim.uid), sim.title, chip(sim.status)),
-        h('div', { class: 'sub' }, sim.message || '')),
+        h('div', { class: 'sub' }, sim.message || ''),
+        progressLine()),
       h('div', { class: 'actions' },
         simulationActions(sim, refresh, { small: false }),
-        h('a', { class: 'btn', href: viewerUrl(puid, suid, latestStructure()), target: '_blank', rel: 'noopener',
-          title: 'Open the latest structure in the 3D viewer' }, icon('cube'), '3D view'),
         ACTIVE.includes(sim.status) ? null : button('Remove', { iconName: 'trash', kind: 'danger', onclick: remove })));
     alert.hidden = !sim.error;
     alert.textContent = sim.error || '';
+    const now = sim.current || {};
     setChildren(steps, (sim.steps || []).map((step) => {
       const took = step.started_at && step.ended_at ? fmtDuration(step.ended_at - step.started_at)
         : step.state === 'running' && step.started_at ? fmtDuration(Date.now() / 1000 - step.started_at) : '';
+      const running = step.state === 'running' && now.step === step.name;
+      const detail = [took, step.ns_per_day ? fmtSpeed(step.ns_per_day) : '', running ? `${Math.floor((now.fraction || 0) * 100)} %` : '']
+        .filter(Boolean).join(' · ');
       return h('li', { class: step.state },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'name' }, step.name),
-        h('span', { class: 'state' }, STEP_STATES[step.state] || step.state, took ? h('div', { class: 'muted' }, took) : null),
+        h('span', { class: 'state' }, STEP_STATES[step.state] || step.state, detail ? h('div', { class: 'muted' }, detail) : null),
         h('span', { class: 'what' }, describeStep(step)));
     }));
     const r = sim.resources || {};
@@ -100,10 +141,9 @@ export async function mount(ctx, puid, suid) {
     const data = await api(`${path}/log`);
     if (data.size === last.log) return;
     last.log = data.size;
-    const atEnd = follow.checked;
     log.textContent = data.text || 'Nothing written yet: the log starts with the job.';
     logNote.textContent = data.truncated ? `End of the log (${fmtSize(data.size)} in all): the whole file is job.log in the files.` : '';
-    if (atEnd) log.scrollTop = log.scrollHeight;
+    if (follow.checked) log.scrollTop = log.scrollHeight;
   }
 
   async function refreshFiles() {
@@ -124,8 +164,50 @@ export async function mount(ctx, puid, suid) {
       : h('div', { class: 'empty' }, 'No file in the run folder.'));
   }
 
-  function refreshTab() {
-    return tab === 'log' ? refreshLog() : refreshFiles();
+  /** The step whose curves are shown when none was chosen: the running one, else the last one that started. */
+  function defaultStep() {
+    const all = sim.steps || [];
+    const running = all.find((step) => step.state === 'running');
+    const started = all.filter((step) => step.state !== 'pending');
+    return (running || started[started.length - 1] || all[0] || {}).name || '';
+  }
+
+  async function refreshCurves(now = false) {
+    curves.ticks += 1;
+    if (!now && curves.ticks % CURVES_EVERY !== 0) return;
+    if ([...plots.children].some((chart) => chart.isBusy && chart.isBusy())) return;  // someone is reading a value
+    const step = curves.step || defaultStep();
+    if (!step) return;
+    const wanted = [...CHARTS.flatMap((chart) => chart.terms), ...curves.extra];
+    const data = await api(`${path}/energies?step=${encodeURIComponent(step)}&terms=${encodeURIComponent(wanted.join(','))}`);
+    const key = JSON.stringify([step, data.frames, data.block, curves.extra, (sim.steps || []).map((s) => s.state)]);
+    if (key === curves.key) return;
+    curves.key = key;
+    setChildren(curveStep, h('option', { value: '' }, 'Latest step'), (sim.steps || []).map((one) =>
+      h('option', { value: one.name, selected: one.name === curves.step }, `${one.name} (${STEP_STATES[one.state] || one.state})`)));
+    curveStep.value = curves.step;
+    const shown = new Set(wanted);
+    setChildren(curveMore, h('option', { value: '' }, 'Add a curve…'),
+      data.available.filter((term) => !shown.has(term.name)).map((term) => h('option', { value: term.name }, term.name)));
+    curveMore.disabled = !data.available.length;
+    const byName = Object.fromEntries(data.terms.map((term) => [term.name, term]));
+    const charts = [...CHARTS, ...curves.extra.map((name) => ({ title: name, terms: [name] }))]
+      .map((chart) => ({ ...chart, series: chart.terms.map((name) => byName[name]).filter(Boolean) }))
+      .filter((chart) => chart.series.length && data.times.length);
+    curveNote.textContent = !data.frames ? ''
+      : `${step} · ${data.frames.toLocaleString('en-GB')} frames${data.block > 1 ? `, shown as averages over ${data.block} frames` : ''}`;
+    setChildren(plots, charts.length
+      ? charts.map((chart) => lineChart({ title: chart.title, unit: chart.series[0].unit, times: data.times,
+        series: chart.series.map((term) => ({ ...term, name: chart.series.length > 1 ? term.name.replace('Box-', '') : term.name })) }))
+      : h('div', { class: 'empty' }, data.error ? `The energy file of ${step} cannot be read: ${data.error}`
+        : `No energy written yet for ${step}: the curves appear when GROMACS writes its first values.`));
+  }
+
+  function refreshTab(now = false) {
+    if (tab === 'log') return refreshLog();
+    if (tab === 'files') return refreshFiles();
+    if (tab === 'curves') return refreshCurves(now);
+    return Promise.resolve();
   }
 
   async function refresh() {
@@ -138,9 +220,11 @@ export async function mount(ctx, puid, suid) {
     await refreshTab();
   }
 
-  for (const [key, label] of [['log', 'Log'], ['files', 'Files']]) {
+  for (const [key, label] of [['curves', 'Curves'], ['log', 'Log'], ['files', 'Files'], ['view', '3D view']]) {
     tabButtons[key] = h('button', { type: 'button', role: 'tab', onclick: () => showTab(key) }, label);
   }
+  tabs.curves.append(h('div', { class: 'filters' },
+    h('label', { for: 'curve-step' }, 'Step', curveStep), h('label', { for: 'curve-more' }, 'More', curveMore), curveNote), plots);
   tabs.log.append(h('div', { class: 'row', style: 'margin-bottom: 8px' },
     h('span', { class: 'field check', style: 'margin: 0' }, follow, h('label', { for: 'log-follow' }, 'Follow the end of the log')),
     h('span', { class: 'grow' }), logNote), log);
@@ -150,9 +234,9 @@ export async function mount(ctx, puid, suid) {
       h('div', { class: 'box' }, h('h4', {}, 'Steps'), steps),
       h('div', { class: 'box' }, h('h4', {}, 'Run'), facts)),
     h('div', { class: 'section' },
-      h('div', { class: 'tabs', role: 'tablist' }, tabButtons.log, tabButtons.files),
-      tabs.log, tabs.files)));
+      h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
+      Object.values(tabs))));
   await refresh();
-  showTab('log');
+  showTab(sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
   return { refresh };
 }

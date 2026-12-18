@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from nanoflipper import jobscript
+from nanoflipper import manager as manager_module
 from nanoflipper.config import ConfigError, LaneConfig, parse_config
 from nanoflipper.manager import ManagerError
 from nanoflipper.scheduler import Scheduler
@@ -252,6 +253,54 @@ def test_a_restarted_server_finds_its_running_jobs_again(make_manager, inputs, m
     sim = run_until(restarted, "P1", sim["uid"], ("completed", "failed", "killed"))
     assert sim["status"] == "completed" and sim["launches"] == 1
     assert [step["state"] for step in sim["steps"]] == ["completed"] * 3
+
+
+def test_a_running_step_shows_its_latest_frame(make_manager, inputs, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "2.5")
+    monkeypatch.setattr(jobscript, "PREVIEW_SECONDS", 1)
+    manager = make_manager()
+    sim = new_simulation(manager, inputs, steps=["step2_nvt.mdp"])
+    manager.queue("P1", sim["uid"])
+    run_dir = Path(manager.describe(sim)["folder"])
+    scheduler = Scheduler(manager, interval=0.05)
+    end = time.time() + 10
+    while time.time() < end and not (run_dir / "step2_nvt.preview.gro").exists():
+        scheduler.tick()
+        time.sleep(0.05)
+    assert (run_dir / "step2_nvt.preview.gro").read_text() == "frame of step2_nvt.cpt\n"
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"), scheduler=scheduler)
+    assert sim["status"] == "completed"
+    # the preview goes when the final structure is there, and the helper that wrote it reported nothing
+    assert not (run_dir / "step2_nvt.preview.gro").exists() and (run_dir / "step2_nvt.gro").exists()
+    assert (run_dir / "events.tsv").read_text().count("\tjob\t") == 2  # running, completed
+    assert "-cpt 5" in (run_dir / "job.sh").read_text()
+
+
+def test_progress_speed_and_time_left_are_followed(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "2")
+    monkeypatch.setattr(manager_module, "PROGRESS_SECONDS", 0.1)
+    monkeypatch.setattr(manager_module, "RATE_MIN_SECONDS", 0.3)
+    manager = make_manager()
+    sim = new_simulation(manager, inputs, steps=["step2_nvt.mdp", "step10_npt.mdp"])   # 5000 then 50000 MD steps
+    assert manager.describe(sim)["progress"] == 0.0 and manager.describe(sim)["current"] == {}
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    end = time.time() + 10
+    while time.time() < end:
+        scheduler.tick()
+        sim = manager.simulation("P1", sim["uid"])
+        if (sim.get("progress") or {}).get("eta_seconds") is not None:
+            break
+        time.sleep(0.05)
+    seen = manager.describe(sim)
+    now = seen["current"]
+    assert now["step"] == "step2_nvt" and now["nsteps"] == 5000 and 0 < now["at_step"] <= 5000 and 0 < now["fraction"] <= 1
+    assert now["ns_per_day"] > 0 and now["eta_seconds"] > 0          # the 50000 steps of the next step count
+    assert 0 < seen["progress"] < 0.1                                # 5000 of 55000 steps at most
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"), scheduler=scheduler)
+    done = manager.describe(sim)
+    assert done["status"] == "completed" and done["progress"] == 1.0 and done["current"] == {} and sim["progress"] == {}
+    assert [step["ns_per_day"] for step in done["steps"]] == [123.456, 123.456]
 
 
 def test_queued_simulations_wait_for_a_slot_and_a_gpu(make_manager, inputs, monkeypatch, tmp_path):

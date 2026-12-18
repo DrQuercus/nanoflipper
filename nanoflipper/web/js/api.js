@@ -37,4 +37,6 @@ const enc = encodeURIComponent;
 export const simPath = (project, sim) => `/api/projects/${enc(project)}/simulations/${enc(sim)}`;
 export const fileUrl = (project, sim, path, download = false) =>
   `${simPath(project, sim)}/file?path=${enc(path)}${download ? '&download=true' : ''}`;
+export const structureUrl = (project, sim, path, water, version) =>
+  `${simPath(project, sim)}/structure?path=${enc(path)}&water=${water ? 'true' : 'false'}&v=${enc(version)}`;
 export const viewerUrl = (project, sim, path) => `viewer.html?project=${enc(project)}&sim=${enc(sim)}&path=${enc(path)}`;

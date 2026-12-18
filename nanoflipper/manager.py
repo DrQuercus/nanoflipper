@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from nanoflipper import jobscript
+from nanoflipper import gmxfiles, jobscript
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
 from nanoflipper.jobscript import EVENTS, FILE_RE, LOG, SAFE_PATH_RE, SCRIPT, SpecError
@@ -19,6 +19,9 @@ ACTIVE = ("launched", "running")
 TERMINAL = ("completed", "failed", "killed")
 STRUCTURE_NAMES = ("step5_input.gro", "step3_input.gro", "conf.gro", "system.gro", "input.gro")
 MAX_IMPORT_FILES = 20_000
+PROGRESS_SECONDS = 15.0     # the log of a running step is read again at most this often
+RATE_WINDOW = 900.0         # the speed is measured over the last quarter of an hour
+RATE_MIN_SECONDS = 5.0      # and not before the step has been watched this long
 TEXT_LIMIT = 200
 
 
@@ -61,6 +64,10 @@ class Manager:
         self.lock = threading.RLock()
         self.lanes: dict[str, LocalLane | SlurmLane] = {lane.name: make_lane(lane) for lane in config.lanes}
         self.registry = Registry(config.registry_command, config.registry_cache_seconds)
+        self.energies = gmxfiles.EdrCache()
+        self._samples: dict[str, list[tuple[float, int]]] = {}   # running step -> (clock, MD step) read from its log
+        self._sampled_at: dict[str, float] = {}
+        self._progress_lock = threading.Lock()
 
     # ------------------------------------------------------------ projects
     def create_project(self, title: Any, description: Any = "", owner: str = "") -> dict[str, Any]:
@@ -329,7 +336,12 @@ class Manager:
             return sim
         summary = jobscript.summarize(jobscript.read_events(self.sim_dir(project, sim["uid"])), sim["spec"]["steps"])
         job = summary["job"]
-        changes: dict[str, Any] = {"steps": summary["steps"]}
+        run_dir = self.sim_dir(project, sim["uid"])
+        steps = self._with_speeds(summary["steps"], sim.get("steps") or [], run_dir)
+        changes: dict[str, Any] = {"steps": steps}
+        progress = self._progress(sim, steps, run_dir, ended=job["state"] in TERMINAL)
+        if progress is not None:
+            changes["progress"] = progress
         if job["state"] == "running" and sim["status"] == "launched":
             changes.update(status="running", host=job["host"], started_at=job["started_at"] or time.time())
         if job["state"] == "running":
@@ -354,6 +366,58 @@ class Manager:
             sim = {**sim, **changes}
         return sim
 
+    def _with_speeds(self, steps: list[dict[str, Any]], before: list[dict[str, Any]], run_dir: Path) -> list[dict[str, Any]]:
+        """The steps with the speed GROMACS reported at the end of each (read once from its log)."""
+        known = {step["name"]: step.get("ns_per_day") for step in before}
+        out = []
+        for step in steps:
+            speed = known.get(step["name"])
+            if speed is None and step["state"] == "completed" and step.get("kind") == "md":
+                speed = gmxfiles.read_log(run_dir / f"{step['name']}.log")["ns_per_day"]
+            out.append({**step, "ns_per_day": speed} if speed is not None else step)
+        return out
+
+    def _progress(self, sim: dict[str, Any], steps: list[dict[str, Any]], run_dir: Path, ended: bool) -> dict[str, Any] | None:
+        """Where the running step is (read from its GROMACS log), how fast it goes and when everything should end.
+        ``None`` when it was looked at a moment ago."""
+        with self._progress_lock:  # asked by the scheduler and by the pages that look at the simulation
+            return self._progress_locked(sim, steps, run_dir, ended)
+
+    def _progress_locked(self, sim: dict[str, Any], steps: list[dict[str, Any]], run_dir: Path, ended: bool) -> dict[str, Any] | None:
+        key = f"{sim['project_uid']}/{sim['uid']}"
+        now = time.time()
+        current = next((step for step in steps if step["state"] == "running"), None)
+        if ended or current is None:
+            self._samples.pop(key, None)
+            self._sampled_at.pop(key, None)
+            return {} if sim.get("progress") else None
+        if now - self._sampled_at.get(key, 0.0) < PROGRESS_SECONDS:
+            return None
+        self._sampled_at[key] = now
+        log = gmxfiles.read_log(run_dir / f"{current['name']}.log")
+        at_step = log["step"] or 0
+        nsteps = max(1, int(current.get("nsteps") or 0))
+        tag = f"{current['name']}#{sim.get('launches')}"
+        samples = self._samples.get(key)
+        if samples is None or getattr(samples, "tag", None) != tag:
+            samples = _Samples(tag)
+            self._samples[key] = samples
+        if not samples or at_step > samples[-1][1]:
+            samples.append((now, at_step))
+        while len(samples) > 2 and now - samples[1][0] > RATE_WINDOW:
+            samples.pop(0)
+        rate = None  # MD steps per second
+        if len(samples) >= 2 and samples[-1][0] - samples[0][0] >= RATE_MIN_SECONDS and samples[-1][1] > samples[0][1]:
+            rate = (samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0])
+        progress: dict[str, Any] = {"step": current["name"], "at_step": min(at_step, nsteps), "nsteps": nsteps,
+                                    "fraction": round(min(1.0, at_step / nsteps), 4), "time_ps": log["time_ps"]}
+        if rate:
+            if current.get("kind") == "md" and current.get("dt_ps"):
+                progress["ns_per_day"] = round(rate * current["dt_ps"] * 86.4, 2)
+            later = sum(int(step.get("nsteps") or 0) for step in steps if step["state"] == "pending")
+            progress["eta_seconds"] = round((max(0, nsteps - at_step) + later) / rate)
+        return progress
+
     def lost(self, sim: dict[str, Any], reason: str = "") -> None:
         """The job left its lane without reporting its end."""
         if sim.get("kill_requested_at"):
@@ -370,7 +434,13 @@ class Manager:
                                         "host", "message", "error", "created_by", "created_at", "queued_at", "launched_at", "started_at",
                                         "ended_at", "cluster_job_id", "launches")}
         steps = out["steps"] or []
-        out["progress"] = sum(1 for s in steps if s.get("state") == "completed") / len(steps) if steps else 0.0
+        current = sim.get("progress") or {}
+        total = sum(max(1, int(s.get("nsteps") or 0)) for s in steps)
+        done = sum(max(1, int(s.get("nsteps") or 0)) for s in steps if s.get("state") == "completed")
+        if current.get("step") and any(s["name"] == current["step"] and s.get("state") == "running" for s in steps):
+            done += current.get("at_step") or 0
+        out["progress"] = round(min(1.0, done / total), 4) if total else 0.0   # share of the MD steps done
+        out["current"] = current if out["status"] in ACTIVE else {}
         if detail:
             out["spec"] = sim.get("spec")
             project = self.db.get_project(sim["project_uid"])
@@ -422,6 +492,16 @@ class Manager:
         return {"text": text, "size": size, "truncated": size > max_bytes}
 
     # ----------------------------------------------------------- the queue
+    def step_energies(self, project_uid: str, uid: str, step: Any, terms: list[str] | None = None) -> dict[str, Any]:
+        """The energy terms of a step, read from its .edr as far as GROMACS wrote it (block averages over time)."""
+        sim = self.simulation(project_uid, uid)
+        known = {s["name"]: s for s in sim.get("steps") or []}
+        if str(step) not in known:
+            raise ManagerError(f"{project_uid}/{uid} has no step named {step!r} (steps: {', '.join(known)})", 404)
+        path = self.sim_dir(self.project(project_uid), uid) / f"{step}.edr"
+        data = self.energies.read(path, terms)
+        return {"step": str(step), "state": known[str(step)].get("state"), "kind": known[str(step)].get("kind"), **data}
+
     def lane_load(self) -> dict[str, dict[str, int]]:
         load = {name: {"running": 0, "queued": 0} for name in self.lanes}
         for sim in self.db.list_simulations(statuses=("queued", *ACTIVE)):
@@ -442,3 +522,11 @@ class Manager:
 
 
 __all__ = ["ACTIVE", "EVENTS", "Manager", "ManagerError", "TERMINAL"]
+
+
+class _Samples(list):
+    """The (clock, MD step) pairs of one launch of one step."""
+
+    def __init__(self, tag: str):
+        super().__init__()
+        self.tag = tag
