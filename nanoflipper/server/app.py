@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from nanoflipper import __version__, gmxfiles
+from nanoflipper import builder as buildermod
 from nanoflipper.config import MOLSTAR_VERSION, Config, load_config
 from nanoflipper.manager import ACTIVE, ARCHIVE_SUFFIXES, Manager, ManagerError
 from nanoflipper.scheduler import Scheduler
@@ -229,6 +230,44 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
             incoming.unlink(missing_ok=True)
         audit(request, "upload_archive", puid, f"{name}: {result['files']} files")
         return result
+
+    # -------------------------------------------------------------- builds
+    @app.get("/api/builders")
+    def builders(request: Request) -> list[dict[str, Any]]:
+        """The builders of systems, each with the fields of its recipe."""
+        current_user(request)
+        return [maker.describe(config.builder) for maker in buildermod.BUILDERS.values()]
+
+    @app.post("/api/builders/inspect")
+    def inspect_structure(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+        """What a builder would keep of a PDB file: chains, residues, size, and what is left out."""
+        user = current_user(request)
+        try:
+            text = manager.read_structure(body.get("structure"), body.get("structure_path"), roots_for(user))
+            if not text:
+                raise HTTPException(400, "Give the structure: the text of a PDB file, or structure_path on the server")
+            return buildermod.clean_pdb(text)[1]
+        except buildermod.RecipeError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/projects/{puid}/builds")
+    def create_build(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
+        """Build a system from a recipe. The build is a job: once completed, its folder ``system`` holds the
+        GROMACS inputs a simulation is created from."""
+        project_for(request, puid)
+        user = current_user(request)
+        unknown = set(body) - {"builder", "title", "recipe", "structure", "structure_path", "lane", "resources", "queue"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        sim = manager.create_build(puid, builder=body.get("builder"), title=body.get("title"), recipe=body.get("recipe") or {},
+                                   roots=roots_for(user), structure=body.get("structure"), structure_path=body.get("structure_path"),
+                                   lane=body.get("lane"), resources=body.get("resources"), created_by=user.get("username") or "")
+        audit(request, "create_build", f"{puid}/{sim['uid']}", f"{sim['title']} ({sim['spec']['builder']})")
+        if body.get("queue"):
+            sim = manager.queue(puid, sim["uid"])
+            audit(request, "queue_simulation", f"{puid}/{sim['uid']}", sim["lane"])
+            scheduler.wake()
+        return manager.describe(sim)
 
     # --------------------------------------------------------- simulations
     @app.post("/api/projects/{puid}/simulations")

@@ -3,6 +3,7 @@
 // Water is left out unless asked for: it is most of the atoms and hides the rest. The view starts from the side,
 // the z axis up, which is how membranes are built.
 import { api, simPath, structureUrl } from './api.js';
+import { createViewer } from './molstar.js';
 
 const params = new URLSearchParams(location.search);
 const project = params.get('project') || '';
@@ -17,16 +18,6 @@ let shown = { path: '', modified: 0 };
 function say(text) {
   message.hidden = !text;
   message.textContent = text;
-}
-
-function loadScript(url) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = url;
-    script.onload = resolve;
-    script.onerror = () => reject(new Error('Mol* could not be loaded. On the server, run:  nanoflipper fetch-viewer'));
-    document.head.append(script);
-  });
 }
 
 /** The files that can be shown, and the one that is the latest state of the simulation. */
@@ -97,16 +88,7 @@ async function start() {
   const wanted = params.get('path') || '';
   select.append(new Option('Latest (follows the run)', '', false, !found.known.has(wanted)));
   for (const file of found.list) select.append(new Option(file.path, file.path, false, file.path === wanted));
-  const css = document.createElement('link');
-  css.rel = 'stylesheet';
-  css.href = info.molstar.css;
-  document.head.append(css);
-  await loadScript(info.molstar.js);
-  viewer = await window.molstar.Viewer.create('vw-canvas', {
-    layoutIsExpanded: false, layoutShowControls: false, layoutShowSequence: false, layoutShowLog: false,
-    layoutShowLeftPanel: false, viewportShowExpand: false, viewportShowSelectionMode: false, viewportShowAnimation: false,
-    collapseLeftPanel: true,
-  });
+  viewer = await createViewer(info.molstar, 'vw-canvas');
   window.nanoflipperViewer = viewer;  // handy in the browser console
   const reload = async (keepView) => {
     const now = await structures();

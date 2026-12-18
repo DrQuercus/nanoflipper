@@ -34,7 +34,7 @@ jobs:
           done
 
   gromacs:
-    name: Real GROMACS (conda-forge) on a toy bilayer
+    name: Real GROMACS (conda-forge), insane and martinize2
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -51,6 +51,11 @@ jobs:
           cache-environment: true
       - run: gmx --version | grep -i "gromacs version"
       - run: pip install -e ".[test]"
+      - name: Martini tools and parameters, for the membrane builder
+        run: |
+          pip install insane vermouth mdtraj "setuptools<81"
+          git clone --depth 1 https://github.com/marrink-lab/martini-forcefields "$RUNNER_TEMP/martini-forcefields"
+          echo "NANOFLIPPER_MARTINI_DIR=$RUNNER_TEMP/martini-forcefields/martini_forcefields/regular/v3.0.0/gmx_files" >> "$GITHUB_ENV"
       - run: pytest -q -m gromacs -rs
 
   docker:

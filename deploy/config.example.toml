@@ -28,6 +28,11 @@ max_running_per_user = 2                 # the jobs all run under the service ac
 [registry]                               # the lab registry is readable on nrrf-hpc only
 command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
 
+[builder]                                # the builder of systems; "protein in water" needs GROMACS only
+# martini_dir = "/srv/data/logiciels/martini/3.0.0"   # to confirm: the Martini 3 .itp files (enables the membrane builder)
+# registry = ["insane", "vermouth"]      # to confirm: their names in the registry (insane, martinize2)
+# setup = ""                             # shell lines run before the commands of a build
+
 # One lane per machine: each has its own Slurm. No local lane in Docker (no GROMACS in the image, and a job
 # started by the container would stop with it).
 

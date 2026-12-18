@@ -109,6 +109,31 @@ def main():
                       "Finished mdrun on rank 0 Fri Dec 18 08:02:31 2026\n")
         print(f"gmx mdrun (fake): {name} finished", file=sys.stderr)
         return 0
+    if args[0] in ("pdb2gmx", "editconf", "solvate", "genion", "make_ndx", "select"):  # the tools of a build
+        source = option(args, {"pdb2gmx": "-f", "editconf": "-f", "solvate": "-cp", "genion": "-s", "make_ndx": "-f", "select": "-s"}[args[0]])
+        if not Path(source).is_file():
+            print(f"Fatal error: {source} not found", file=sys.stderr)
+            return 1
+        if os.environ.get("FAKE_GMX_BUILD_FAIL") == args[0]:
+            print("Fatal error: Residue 'XYZ' not found in residue topology database", file=sys.stderr)
+            return 1
+        if args[0] == "pdb2gmx":
+            Path(option(args, "-o")).write_text("protein\n    1\n    1ALA     CA    1   1.000   1.000   1.000\n   3.0 3.0 3.0\n")
+            Path(option(args, "-p")).write_text(f"; force field {option(args, '-ff')}, water {option(args, '-water')}\n"
+                                                "[ system ]\nProtein\n\n[ molecules ]\nProtein_chain_A 1\n")
+            Path(option(args, "-i")).write_text("[ position_restraints ]\n")
+        elif args[0] in ("editconf", "solvate", "genion"):
+            text = Path("solvated.gro" if args[0] == "genion" else source).read_text()
+            Path(option(args, "-o")).write_text(text)
+            if args[0] != "editconf":
+                with open(option(args, "-p"), "a") as top:
+                    top.write("SOL 900\n" if args[0] == "solvate" else f"{option(args, '-pname')} 3\n{option(args, '-nname')} 3\n")
+            if args[0] == "genion" and sys.stdin.read().strip() != "SOL":
+                print("Fatal error: no group chosen for the ions", file=sys.stderr)
+                return 1
+        else:
+            Path(option(args, "-o" if args[0] == "make_ndx" else "-on")).write_text("[ System ]\n1\n")
+        return 0
     if args[0] == "convert-tpr":  # a later end for a run
         source, target = Path(option(args, "-s")), Path(option(args, "-o"))
         if not source.is_file() or option(args, "-until") is None:

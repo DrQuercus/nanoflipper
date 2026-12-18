@@ -12,11 +12,10 @@ import pytest
 import uvicorn
 
 import edrfile
-from conftest import run_until
+from conftest import cryoplug_auth, run_until
 from nanoflipper.agent import tools as toolmod
 from nanoflipper.agent.client import HttpClient
 from nanoflipper.agent.mcp import PROTOCOL_VERSIONS, Server, serve_stdio
-from test_server import as_user, cryoplug, cryoplug_auth, make_app  # noqa: F401 - fixtures
 
 
 def rpc(client, method: str, params: dict | None = None, msg_id: int = 1, headers: dict | None = None):

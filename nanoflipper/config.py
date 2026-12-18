@@ -238,7 +238,14 @@ class Config:
     registry_cache_seconds: float = 600.0
     scheduler_interval: float = 2.0
     lanes: list[LaneConfig] = field(default_factory=lambda: [LaneConfig(name="local")])
+    builder: Any = None                   # nanoflipper.builder.BuilderSettings, the [builder] section
     config_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.builder is None:
+            from nanoflipper.builder import BuilderSettings
+
+            self.builder = BuilderSettings()
 
     @property
     def db_path(self) -> Path:
@@ -283,7 +290,7 @@ def _path(value: Any, what: str) -> Path:
 
 
 def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Config:
-    unknown = set(data) - {"server", "auth", "quotas", "registry", "lanes"}
+    unknown = set(data) - {"server", "auth", "quotas", "registry", "lanes", "builder"}
     if unknown:
         raise ConfigError(f"Unknown section(s): {', '.join(sorted(unknown))}")
     server = data.get("server", {}) or {}
@@ -321,6 +328,7 @@ def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Confi
         raise ConfigError("[registry]: the keys are command and cache_seconds")
     cfg.registry_command = _one_line(registry.get("command", ""), "[registry] command")
     cfg.registry_cache_seconds = float(registry.get("cache_seconds", 600.0))
+    cfg.builder = _builder_settings(data.get("builder", {}) or {})
     lanes = data.get("lanes")
     if lanes is not None:
         if not isinstance(lanes, list) or not lanes:
@@ -333,6 +341,34 @@ def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Confi
         if lane.registry and not cfg.registry_command:
             raise ConfigError(f"lane '{lane.name}' reads the registry ({', '.join(lane.registry)}): set [registry] command")
     return cfg
+
+
+def _builder_settings(section: dict[str, Any]) -> Any:
+    from nanoflipper.builder import BuilderSettings
+
+    settings = BuilderSettings()
+    unknown = set(section) - set(BuilderSettings.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[builder]: unknown key(s) {', '.join(sorted(unknown))}")
+    for key in ("force_fields", "registry"):
+        if key in section:
+            values = section[key]
+            if not isinstance(values, list) or not values or not all(isinstance(v, str) and WORD_RE.fullmatch(v) for v in values):
+                raise ConfigError(f"[builder] {key} is a list of names (letters, digits, . _ + -)")
+            setattr(settings, key, list(values))
+    if "martini_dir" in section:
+        text = _one_line(section["martini_dir"], "[builder] martini_dir")
+        if text and not re.fullmatch(r"/[A-Za-z0-9._+/-]*", text):
+            raise ConfigError("[builder] martini_dir is an absolute path of letters, digits and . _ + - /")
+        settings.martini_dir = text
+    for key in ("insane", "martinize2", "martinize2_options"):
+        if key in section:
+            setattr(settings, key, _one_line(section[key], f"[builder] {key}"))
+    if "setup" in section:
+        if not isinstance(section["setup"], str):
+            raise ConfigError("[builder] setup is text (shell lines)")
+        settings.setup = section["setup"].strip()
+    return settings
 
 
 def load_config(path: str | Path | None = None) -> Config:
@@ -385,6 +421,11 @@ type = "local"
 max_jobs = 1
 gpus = []                           # GPU numbers handed to the jobs ([] = not managed)
 gmx = "gmx"
+
+# [builder]                         # the builder of systems (protein in water needs GROMACS only)
+# martini_dir = "/srv/data/logiciels/martini/3.0.0"   # the Martini 3 .itp files: enables the Martini membrane builder
+# registry = ["insane", "vermouth"] # tools asked to the registry for a build, besides the ones of the lane
+# setup = ""                        # shell lines run before the commands of a build
 
 # [[lanes]]
 # name = "rfhpc6"

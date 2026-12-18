@@ -12,6 +12,9 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import json
+
+from nanoflipper import builder as buildermod
 from nanoflipper import gmxfiles, jobscript
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
@@ -385,6 +388,72 @@ class Manager:
                 raise ManagerError(f"Could not copy the inputs: {exc}", 500) from exc
         return sim
 
+    # -------------------------------------------------------------- builds
+    def read_structure(self, text: Any, path: Any, roots: list[Path]) -> str:
+        """The text of the structure given for a build: sent with the request, or a file of the server."""
+        if text:
+            if not isinstance(text, str) or len(text) > buildermod.MAX_STRUCTURE_BYTES:
+                raise ManagerError(f"The structure is a PDB file of at most {buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB")
+            return text
+        if path:
+            source = self.resolve_allowed(path, roots)
+            if not source.is_file() or source.suffix.lower() not in (".pdb", ".ent"):
+                raise ManagerError("structure_path is a .pdb file of the server", 404)
+            if source.stat().st_size > buildermod.MAX_STRUCTURE_BYTES:
+                raise ManagerError(f"{source.name} is larger than {buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB")
+            return source.read_text(errors="replace")
+        return ""
+
+    def create_build(self, project_uid: str, *, builder: Any, title: Any, recipe: Any, roots: list[Path],
+                     structure: Any = None, structure_path: Any = None, lane: Any = None, resources: Any = None,
+                     created_by: str = "") -> dict[str, Any]:
+        """A build: a job that makes a system from a recipe and leaves GROMACS inputs in the folder ``system`` of
+        its run folder. A simulation is then created from that folder."""
+        project = self.project(project_uid)
+        title = clean_text(title, "The title", required=True)
+        settings = self.config.builder
+        try:
+            maker = buildermod.get(builder)
+            if not isinstance(recipe, dict):
+                raise buildermod.RecipeError("recipe is an object: the values of the builder's fields, by name")
+            unknown = maker.unknown_keys(recipe, settings)
+            if unknown:
+                known = ", ".join(f["name"] for f in maker.fields(settings))
+                raise buildermod.RecipeError(f"Unknown field(s) in the recipe: {', '.join(sorted(unknown))} (fields: {known})")
+            text = self.read_structure(structure, structure_path, roots)
+            if text and maker.structure == "none":
+                raise buildermod.RecipeError(f"The builder {maker.name} takes no structure")
+            cleaned, molecule = buildermod.clean_pdb(text) if text else ("", None)
+            clean = maker.clean(recipe, settings, bool(text))
+        except buildermod.RecipeError as exc:
+            raise ManagerError(str(exc)) from exc
+        given = resources if isinstance(resources, dict) else {}
+        lane_name, checked = self.check_resources(lane, {**given, "num_gpus": 0})
+        steps = [{"name": stage["name"], "kind": "build", "title": stage["title"]} for stage in maker.stages(clean)]
+        spec = {"kind": "build", "builder": maker.name, "recipe": clean, "molecule": molecule, "steps": steps,
+                "structure": "system/system.gro", "topology": "system/topol.top", "index": "system/index.ndx",
+                "maxwarn": 0, "imported_from": ""}
+        with self.lock:
+            sim = self.db.create_simulation(project_uid, title=title, lane=lane_name, spec=spec, resources=checked,
+                                            steps=[{**s, "state": "pending"} for s in steps], created_by=created_by,
+                                            message="Ready to queue")
+            run_dir = self.sim_dir(project, sim["uid"])
+            try:
+                (run_dir / "system").mkdir(parents=True, exist_ok=False)
+                if cleaned:
+                    (run_dir / "input.pdb").write_text(cleaned)
+                for name, content in maker.helper_files(clean).items():
+                    (run_dir / name).write_text(content)
+                for name, content in maker.protocol(clean).items():
+                    (run_dir / "system" / name).write_text(content)
+                (run_dir / "system" / "recipe.json").write_text(json.dumps(
+                    {"builder": maker.name, "recipe": clean, "molecule": molecule}, indent=2) + "\n")
+            except OSError as exc:
+                self.db.delete_simulation(project_uid, sim["uid"])
+                shutil.rmtree(run_dir, ignore_errors=True)
+                raise ManagerError(f"Could not write the build: {exc}", 500) from exc
+        return sim
+
     def queue(self, project_uid: str, uid: str) -> dict[str, Any]:
         """Queue a new simulation, or continue one that stopped (failed, killed): finished steps are not run again."""
         with self.lock:
@@ -590,10 +659,15 @@ class Manager:
             done += current.get("at_step") or 0
         out["progress"] = round(min(1.0, done / total), 4) if total else 0.0   # share of the MD steps done
         out["current"] = current if out["status"] in ACTIVE else {}
+        out["kind"] = (sim.get("spec") or {}).get("kind") or "simulation"
         if detail:
             out["spec"] = sim.get("spec")
             project = self.db.get_project(sim["project_uid"])
             out["folder"] = str(self.sim_dir(project, sim["uid"])) if project else ""
+            if out["kind"] == "build" and project:
+                # what the build made, once it is there: the folder a simulation is created from
+                built = buildermod.built_summary(self.sim_dir(project, sim["uid"]))
+                out["built"] = {**built, "folder": f"{out['folder']}/system"} if built and sim["status"] == "completed" else None
         return out
 
     def run_file(self, project_uid: str, uid: str, relative: Any) -> Path:
@@ -675,9 +749,17 @@ class Manager:
     def write_script(self, sim: dict[str, Any], run_dir: Path) -> None:
         cfg = self.lanes[sim["lane"]].cfg
         try:
-            lines = self.registry.lines(cfg.registry_machine, cfg.registry)
-            text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)
-        except SpecError as exc:
+            if sim["spec"].get("kind") == "build":
+                settings = self.config.builder
+                maker = buildermod.get(sim["spec"]["builder"])
+                tools = list(dict.fromkeys([*cfg.registry, *settings.registry])) if cfg.registry else []
+                lines = self.registry.lines(cfg.registry_machine, tools)
+                text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], maker.script(sim["spec"]["recipe"], settings, cfg.gmx),
+                                              lines, settings.setup)
+            else:
+                lines = self.registry.lines(cfg.registry_machine, cfg.registry)
+                text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)
+        except (SpecError, buildermod.RecipeError) as exc:
             raise LaneError(str(exc)) from exc
         script = run_dir / SCRIPT
         script.write_text(text)

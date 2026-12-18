@@ -94,6 +94,7 @@ export async function mount(ctx, puid) {
         h('div', { class: 'muted small', style: 'margin-top: 4px' }, people.join(' · '), ' · ', h('span', { class: 'mono' }, project.dir))),
       h('div', { class: 'actions' },
         button('New simulation', { iconName: 'plus', kind: 'primary', onclick: () => newSimulationDialog(ctx, project) }),
+        h('a', { class: 'btn', href: `#/projects/${puid}/build`, title: 'Build a system from a recipe: protein in water, Martini membrane' }, 'Build a system'),
         project.can_manage ? button('Edit', { iconName: 'edit', onclick: editProject }) : null,
         project.can_manage ? button('Remove', { iconName: 'trash', kind: 'danger', onclick: removeProject }) : null));
   }
@@ -106,7 +107,7 @@ export async function mount(ctx, puid) {
     const left = now.eta_seconds !== undefined && now.eta_seconds !== null ? `about ${fmtDuration(now.eta_seconds)} left` : '';
     return h('tr', {},
       h('td', { class: 'mono' }, h('a', { href: link }, sim.uid)),
-      h('td', {}, h('a', { href: link }, sim.title)),
+      h('td', {}, h('a', { href: link }, sim.title), sim.kind === 'build' ? h('span', { class: 'tag', style: 'margin-left: 6px' }, 'build') : null),
       h('td', {}, chip(sim.status)),
       h('td', {}, h('div', { class: 'row' }, h('span', { class: 'nowrap' }, stepsDone(sim)),
         h('div', { class: `progress grow${done === steps.length && steps.length ? ' done' : ''}`, role: 'img',
@@ -132,8 +133,10 @@ export async function mount(ctx, puid) {
           (label) => h('th', label === 'Duration' ? { class: 'num' } : {}, label)))),
         h('tbody', {}, project.simulations.map(row))))
       : h('div', { class: 'empty' }, h('h3', {}, 'No simulation yet'),
-        h('div', {}, 'Start from a folder of GROMACS inputs, for example the gromacs/ folder of a CHARMM-GUI archive.'),
-        button('New simulation', { iconName: 'plus', kind: 'primary', onclick: () => newSimulationDialog(ctx, project) })));
+        h('div', {}, 'Start from GROMACS inputs (a CHARMM-GUI archive, a folder on the server), or build a system here.'),
+        h('div', { class: 'row', style: 'justify-content: center' },
+          button('New simulation', { iconName: 'plus', kind: 'primary', onclick: () => newSimulationDialog(ctx, project) }),
+          h('a', { class: 'btn', href: `#/projects/${puid}/build`, style: 'margin-top: 12px' }, 'Build a system'))));
   }
 
   setChildren(ctx.content, h('div', { class: 'page' }, head, holder));

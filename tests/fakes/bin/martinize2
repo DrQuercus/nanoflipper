@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Fake martinize2: a coarse-grained structure, its topology and the .itp of the molecule."""
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+option = lambda flag: args[args.index(flag) + 1] if flag in args else None  # noqa: E731
+if not Path(option("-f")).is_file():
+    sys.exit(f"martinize2: {option('-f')} not found")
+Path(option("-x")).write_text("ATOM      1  BB  ALA A   1      10.000  10.000  10.000  1.00  0.00\nEND\n")
+Path(option("-o")).write_text('#include "martini.itp"\n#include "molecule_0.itp"\n\n[ system ]\nTitle\n\n[ molecules ]\nmolecule_0    1\n')
+Path("molecule_0.itp").write_text("[ moleculetype ]\nmolecule_0 1\n")

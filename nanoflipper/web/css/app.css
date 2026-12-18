@@ -318,3 +318,24 @@ pre.out { background: var(--surface-2); font: 12px/1.45 var(--mono); padding: 8p
 .meter { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .meter b { color: var(--ink-1); font-weight: 600; }
 .meter .progress { height: 6px; border-radius: 3px; }
+
+/* the builder ----------------------------------------------------------------------- */
+.builder { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .builder { grid-template-columns: 1fr; } }
+.builder-preview { position: sticky; top: 0; }
+.builder-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.builder-choice { display: flex; gap: 10px; align-items: flex-start; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 10px 12px; cursor: pointer; box-shadow: var(--shadow); }
+.builder-choice.on { border-color: var(--accent); outline: 1px solid var(--accent); }
+.builder-choice.off { opacity: .6; cursor: default; }
+.builder-choice span { display: flex; flex-direction: column; gap: 3px; }
+.builder-choice input { margin-top: 3px; }
+.builder-stage { position: relative; height: 320px; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.sketch svg { width: 100%; max-width: 360px; height: auto; display: block; margin: 0 auto; }
+.sketch text { fill: var(--ink-2); font-size: 11px; font-family: var(--font); }
+.sk-box { fill: color-mix(in srgb, var(--series-1) 7%, transparent); stroke: var(--axis); stroke-width: 1.5; }
+.sk-protein { fill: var(--ink-3); opacity: .55; }
+.sk-dim { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
+.estimate { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.estimate li.plot-legend { list-style: none; margin-left: -18px; margin-bottom: 4px; }
+input[type=file] { font-size: 13px; }

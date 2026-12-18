@@ -31,6 +31,15 @@ registry. You drive it with its MCP tools; people use the same server in their b
 6. Judge the run with `get_energies` (temperature, pressure, density, box: mean, spread, drift between the first
    and second half) and `get_simulation_log`. Report the numbers the tools give, with their units, never invented ones.
 
+## Building a system
+
+When there are no inputs yet, a **build** makes them from a recipe: `list_builders` gives the builders and the fields
+of their recipes. `protein_in_water` (all-atom, GROMACS alone) needs the PDB file of a protein on the server;
+`martini_membrane` (coarse-grained Martini 3) builds a bilayer, with a protein in it when one is given, oriented
+along z. `create_build` runs it as a short job without GPU. Once it is completed, `get_simulation` gives the folder
+of its inputs and the number of particles: pass that folder to `create_simulation`. An all-atom membrane is not built
+here: the person builds it with CHARMM-GUI and imports the archive.
+
 ## Rules
 
 - **Ask before queueing** a production run or several simulations at once: GPUs are shared by the whole lab, and

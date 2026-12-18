@@ -3,6 +3,7 @@ import { api, simPath, fileUrl, viewerUrl } from '../api.js';
 import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, act } from '../dom.js';
 import { lineChart } from '../plots.js';
 import { simulationActions } from './project.js';
+import { newSimulationDialog } from './new-simulation.js';
 
 const ACTIVE = ['queued', 'launched', 'running'];
 const STRUCTURES = /\.(gro|pdb)$/i;
@@ -18,6 +19,7 @@ const CHARTS = [
 const CURVES_EVERY = 4;   // refreshes of the page between two readings of the energies
 
 function describeStep(step) {
+  if (step.kind === 'build') return step.title || 'Stage of the build';
   if (step.kind === 'minimization') return `Energy minimization (${step.integrator}), up to ${step.nsteps.toLocaleString('en-GB')} steps`;
   const length = step.time_ps ? `${fmtSimTime(step.time_ps)} ` : '';
   return `${length}molecular dynamics (${step.nsteps.toLocaleString('en-GB')} steps of ${Number((step.dt_ps * 1000).toPrecision(3))} fs)`;
@@ -33,6 +35,7 @@ export async function mount(ctx, puid, suid) {
   const head = h('div', { class: 'page-head' });
   const alert = h('div', { class: 'alert error', role: 'alert', hidden: true });
   const steps = h('ol', { class: 'steps' });
+  const stepsTitle = h('h4', {}, 'Steps');
   const facts = h('dl', { class: 'kv' });
   const log = h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Job log' });
   const logNote = h('span', { class: 'muted small' });
@@ -100,6 +103,8 @@ export async function mount(ctx, puid, suid) {
         h('div', { class: 'sub' }, sim.message || ''),
         progressLine()),
       h('div', { class: 'actions' },
+        sim.built ? button('New simulation from this system', { iconName: 'play', kind: 'primary',
+          title: 'Create a simulation from the inputs this build made', onclick: () => newSimulationDialog(ctx, project, sim.built.folder) }) : null,
         simulationActions(sim, refresh, { small: false }),
         ACTIVE.includes(sim.status) ? null : button('Remove', { iconName: 'trash', kind: 'danger', onclick: remove })));
     alert.hidden = !sim.error;
@@ -118,14 +123,24 @@ export async function mount(ctx, puid, suid) {
         h('span', { class: 'what' }, describeStep(step)));
     }));
     const r = sim.resources || {};
+    const isBuild = sim.kind === 'build';
+    tabButtons.curves.hidden = isBuild;
     const rows = [
       ['Lane', sim.lane],
       ['Runs on', sim.host || ''],
       ['Slurm job', sim.cluster_job_id || ''],
       ['Resources', [`${r.num_cpus} CPU threads`, `${r.num_gpus} GPU${r.num_gpus === 1 ? '' : 's'}`, r.time ? `limit ${r.time}` : '',
         (sim.gpus || []).length ? `GPU ${sim.gpus.join(', ')}` : ''].filter(Boolean).join(' · ')],
-      ['Inputs', [sim.spec.structure, sim.spec.topology, sim.spec.index].filter(Boolean).join(', ')],
-      ['Imported from', sim.spec.imported_from],
+      ...(isBuild ? [
+        ['Builder', sim.spec.builder.replace(/_/g, ' ')],
+        ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in a box of ${sim.built.box_nm.join(' × ')} nm` : ''],
+        ['Recipe', Object.entries(sim.spec.recipe).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${Array.isArray(value)
+          ? value.map((lipid) => `${lipid.name} ${lipid.ratio}`).join(' + ') : value}`).join(' · ')],
+        ['Molecule', sim.spec.molecule ? `${sim.spec.molecule.residues} residues, ${sim.spec.molecule.atoms} atoms` : ''],
+      ] : [
+        ['Inputs', [sim.spec.structure, sim.spec.topology, sim.spec.index].filter(Boolean).join(', ')],
+        ['Imported from', sim.spec.imported_from],
+      ]),
       ['Folder', sim.folder],
       ['Created', `${fmtDate(sim.created_at)}${sim.created_by ? ` by ${sim.created_by}` : ''}`],
       ['Started', fmtDate(sim.started_at)],
@@ -239,12 +254,13 @@ export async function mount(ctx, puid, suid) {
   tabs.files.append(files);
   setChildren(ctx.content, h('div', { class: 'page' }, head, alert,
     h('div', { class: 'cols' },
-      h('div', { class: 'box' }, h('h4', {}, 'Steps'), steps),
+      h('div', { class: 'box' }, stepsTitle, steps),
       h('div', { class: 'box' }, h('h4', {}, 'Run'), facts)),
     h('div', { class: 'section' },
       h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
       Object.values(tabs))));
   await refresh();
-  showTab(sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
+  stepsTitle.textContent = sim.kind === 'build' ? 'Stages of the build' : 'Steps';
+  showTab(sim.kind === 'build' ? (sim.built ? 'view' : 'log') : sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
   return { refresh };
 }

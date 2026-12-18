@@ -1,91 +1,17 @@
-"""The web server: who is let in (CryoPlug's sessions and tokens, the rescue account), who sees what, the API."""
+"""The server: who is let in, what each may see and do, and the REST API from a project to its files."""
 from __future__ import annotations
 
-import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
+import edrfile
+from conftest import FakeCryoPlug, as_user, cryoplug_auth, make_config, run_until
 from nanoflipper.config import ConfigError
 from nanoflipper.server import auth as authmod
 from nanoflipper.server.app import create_app
-
-import edrfile
-from conftest import make_config, run_until
-
-ACCOUNTS = {  # what the fake CryoPlug knows: session cookies and API tokens -> accounts
-    "cookie:session-of-alice": {"username": "alice", "full_name": "Alice A.", "email": "alice@lab.example", "role": "user"},
-    "cookie:session-of-bob": {"username": "bob", "full_name": "Bob B.", "email": "", "role": "user"},
-    "cookie:session-of-root": {"username": "remi", "full_name": "", "email": "", "role": "admin"},
-    "bearer:cpt_token-of-alice": {"username": "alice", "full_name": "Alice A.", "email": "", "role": "user"},
-    "bearer:cpt_token-of-bob": {"username": "bob", "full_name": "Bob B.", "email": "", "role": "user"},
-    "cookie:session-must-change": {"username": "carol", "role": "user", "must_change_password": True},
-    "cookie:session-builtin": {"username": "", "role": "admin", "builtin": True},
-}
-
-
-class FakeCryoPlug(BaseHTTPRequestHandler):
-    """Answers GET /api/me as CryoPlug does: the account of the session cookie or of the API token, else 401."""
-    calls: list[str] = []
-
-    def do_GET(self):  # noqa: N802
-        type(self).calls.append(self.path)
-        key = ""
-        cookie = self.headers.get("Cookie", "")
-        if cookie.startswith(f"cryoplug_session_{self.server.server_port}="):
-            key = "cookie:" + cookie.split("=", 1)[1]
-        elif self.headers.get("Authorization", "").startswith("Bearer "):
-            key = "bearer:" + self.headers["Authorization"][7:]
-        account = ACCOUNTS.get(key) if self.path == "/api/me" else None
-        body = json.dumps(account if account else {"detail": "Authentication required"}).encode()
-        self.send_response(200 if account else 401)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def cryoplug():
-    FakeCryoPlug.calls = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeCryoPlug)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server
-    server.shutdown()
-    server.server_close()
-
-
-@pytest.fixture
-def make_app(tmp_path, fakes):
-    apps = []
-
-    def make(auth: dict | None = None, lanes=None, **sections) -> TestClient:
-        config = make_config(tmp_path, lanes, **({"auth": auth} if auth else {}), **sections)
-        app = create_app(config, start_scheduler=False)
-        apps.append(app)
-        return TestClient(app, base_url="http://localhost")
-
-    yield make
-    for app in apps:
-        manager = app.state.manager
-        for sim in manager.db.list_simulations(statuses=("launched", "running")):
-            manager.lanes[sim["lane"]].kill(sim)
-        manager.db.close()
-
-
-def cryoplug_auth(server, **more) -> dict:
-    return {"mode": "cryoplug", "cryoplug": {"url": f"http://127.0.0.1:{server.server_port}", "cache_seconds": 60,
-                                             "login_url": "http://nrrf-hpc:39500/"}, **more}
-
-
-def as_user(client: TestClient, server, name: str) -> dict:
-    return {"Cookie": f"cryoplug_session_{server.server_port}=session-of-{name}"}
 
 
 # ------------------------------------------------------------ who is let in

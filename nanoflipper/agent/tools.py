@@ -10,6 +10,7 @@ person. Nothing can be deleted and no command can be run from here.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -228,6 +229,8 @@ def num(value: Any) -> str:
 
 
 def step_text(step: dict[str, Any]) -> str:
+    if step.get("kind") == "build":
+        return step.get("title") or "stage of the build"
     if step.get("kind") == "minimization":
         return f"minimization ({step.get('integrator')}), up to {step.get('nsteps')} steps"
     length = sim_time(step["time_ps"]) if step.get("time_ps") else f"{step.get('nsteps')} steps"
@@ -409,6 +412,68 @@ def create_simulation(client: Any, args: Args) -> str:
     return "\n".join(lines)
 
 
+@tool("list_builders", "List the builders",
+      """The builders of systems and the fields of their recipes (choices, defaults, units, ranges): a protein in water,
+      all-atom; a Martini 3 membrane with or without a protein. Read it before create_build.""")
+def list_builders(client: Any, args: Args) -> str:
+    lines = []
+    for b in client.request("GET", "/api/builders"):
+        lines.append(f"{b['name']} — {b['title']}{'' if b['available'] else ' (NOT AVAILABLE: ' + b['unavailable_reason'] + ')'}")
+        lines.append(f"  {b['description']}")
+        lines.append(f"  structure of the molecule (PDB file): {b['structure']}")
+        for f in b["fields"]:
+            if f["type"] == "choice":
+                what = "one of " + ", ".join(f["choices"])
+            elif f["type"] == "lipids":
+                shown = ", ".join(f["choices"][:14]) + ("…" if len(f["choices"]) > 14 else "")
+                what = f"list of {{\"name\": lipid, \"ratio\": number}}; lipids: {shown}"
+            elif f["type"] == "boolean":
+                what = "true or false"
+            else:
+                what = f"number from {f['min']:g} to {f['max']:g}" + (f" {f['unit']}" if f.get("unit") else "")
+            lines.append(f"    {f['name']}: {f['label']} — {what}; default {json.dumps(f['default'])}")
+    lines.append("create_build takes the builder, a recipe (only the fields to change) and, for a protein, structure_path.")
+    return "\n".join(lines)
+
+
+@tool("create_build", "Build a system",
+      """Build a system from a recipe (see list_builders). The build is a short job without GPU; follow it with
+      wait_for_simulations. Once completed, get_simulation gives the folder of the GROMACS inputs it made:
+      create_simulation takes that folder as input_dir.""",
+      {"project": PROJECT, "builder": _string("Name of the builder (list_builders)"), "title": _string("Title of the build"),
+       "recipe": {"type": "object", "description": "Values of the builder's fields, by name; the ones left out keep their defaults"},
+       "structure_path": _string("PDB file of the protein, on the server (in a folder browse_inputs allows)"),
+       "lane": _string("Where the build runs; \"auto\" for the lane with room, the default lane when left out"),
+       "num_cpus": _integer("CPU threads"), "queue": _boolean("Queue it right away (default true)")},
+      ["project", "builder", "title"], read_only=False)
+def create_build(client: Any, args: Args) -> str:
+    project = project_uid(args.need("project"))
+    recipe = args._get("recipe") or {}
+    if isinstance(recipe, str):
+        try:
+            recipe = json.loads(recipe)
+        except ValueError:
+            raise ToolError("'recipe' must be an object, e.g. {\"box_distance\": 1.2}") from None
+    if not isinstance(recipe, dict):
+        raise ToolError("'recipe' must be an object, e.g. {\"box_distance\": 1.2}")
+    body: dict[str, Any] = {"builder": args.need("builder"), "title": args.need("title"), "recipe": recipe, "queue": args.bool("queue", True)}
+    if args.given("structure_path"):
+        body["structure_path"] = args.str("structure_path")
+    if args.given("lane"):
+        body["lane"] = args.str("lane")
+    if args.given("num_cpus"):
+        body["resources"] = {"num_cpus": args.int("num_cpus", lo=1, hi=1024)}
+    sim = client.request("POST", f"/api/projects/{project}/builds", body=body)
+    lines = [f"Created the build {project}/{sim['uid']} \"{sim['title']}\" ({sim['spec']['builder']}) on lane {sim['lane']}: {sim['status']}.", "Stages:"]
+    lines += [f"  {s['name']}: {s['title']}" for s in sim["steps"]]
+    if sim["spec"].get("molecule"):
+        molecule = sim["spec"]["molecule"]
+        left = ", ".join(f"{n} {name}" for name, n in molecule["removed"].items())
+        lines.append(f"Molecule: {molecule['residues']} residues, {molecule['atoms']} atoms" + (f"; left out: {left}" if left else ""))
+    lines.append(f"Follow it with wait_for_simulations [\"{project}/{sim['uid']}\"], then get_simulation for the folder of its inputs.")
+    return "\n".join(lines)
+
+
 @tool("get_simulation", "Get a simulation",
       """The state of a simulation: status, progress, speed (ns/day) and time left, each step with its state, where
       it runs, the message of the last event and the error if it failed.""",
@@ -439,6 +504,11 @@ def get_simulation(client: Any, args: Args) -> str:
         times.append(f"ended {when(sim['ended_at'])}")
     lines.append("Times: " + ", ".join(times))
     lines.append(f"Folder: {sim['folder']}")
+    if sim.get("kind") == "build":
+        built = sim.get("built")
+        lines.append(f"Built: {built['particles']} particles in a box of {' x '.join(f'{v:g}' for v in built['box_nm'])} nm. "
+                     f"Its inputs are in {built['folder']}: create_simulation with input_dir=\"{built['folder']}\"." if built
+                     else "This is a build: once completed, a simulation is created from its folder system/.")
     if sim["status"] in ("failed", "killed"):
         lines.append("queue_simulation continues it: finished steps are skipped, the interrupted one resumes from its checkpoint.")
     elif sim["status"] == "building":

@@ -6,9 +6,11 @@ import * as project from './views/project.js';
 import * as simulation from './views/simulation.js';
 import * as resources from './views/resources.js';
 import * as agents from './views/agents.js';
+import * as builder from './views/builder.js';
 
 const REFRESH_MS = 3000;
 const ROUTES = [
+  [/^#\/projects\/(P\d+)\/build$/, builder, 'projects'],
   [/^#\/projects\/(P\d+)\/(S\d+)$/, simulation, 'projects'],
   [/^#\/projects\/(P\d+)$/, project, 'projects'],
   [/^#\/projects\/?$/, projects, 'projects'],

@@ -259,6 +259,54 @@ echo "== all steps completed, $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
 """
 
 
+BUILD_BODY = r"""NF_THREADS=%(threads)d
+mkdir -p work system
+cd work
+
+# nf_stage NAME: runs the function stage_NAME once; a stage that is done is not run again when the build continues
+nf_stage() {
+  local name=$1
+  if [ -f "../.stage.$name.done" ]; then
+    nf_event step skipped "$name"
+    return 0
+  fi
+  nf_event step running "$name"
+  echo "== stage $name"
+  "stage_$name"
+  touch "../.stage.$name.done"
+  nf_event step completed "$name"
+}
+
+%(functions)s
+%(calls)s
+echo "== system built in $NF_RUN_DIR/system, $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+"""
+
+
+def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], functions: str,
+                 registry_lines: str = "", setup: str = "") -> str:
+    """The bash script of a build: the stages of ``sim`` in order, each a function of ``functions``."""
+    spec = sim["spec"]
+    if not SAFE_PATH_RE.fullmatch(str(run_dir)):
+        raise SpecError(f"The run folder {run_dir} holds characters that a job script cannot carry safely")
+    for step in spec["steps"]:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", str(step.get("name") or "")):
+            raise SpecError(f"Stage name {step.get('name')!r} is not accepted")
+    tag = f"{sim['project_uid']}/{sim['uid']}"
+    environment = "\n".join(part for part in (registry_lines.strip("\n"), lane.setup, setup) if part.strip()) or ":"
+    lines = ["#!/bin/bash"]
+    if lane.type == "slurm":
+        name = job_name(sim)
+        lines += slurm_header(lane, name, run_dir, {**resources, "num_gpus": 0}, f"nanoflipper:{tag}:{name.split('-', 2)[1]}")
+    lines.append(f"# nanoflipper {tag} (build): written by the server at each launch, do not edit")
+    values = {"run_dir": shlex.quote(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
+              "gmx": lane.gmx, "threads": int(resources["num_cpus"])}
+    prologue = BODY.split("NF_MDRUN_FLAGS=", 1)[0] % values
+    body = BUILD_BODY % {**values, "functions": functions.rstrip("\n"),
+                         "calls": "\n".join(f"nf_stage {step['name']}" for step in spec["steps"])}
+    return "\n".join(lines) + "\n" + prologue.lstrip("\n") + body
+
+
 def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], registry_lines: str = "") -> str:
     """The bash script that runs the steps of ``sim`` in ``run_dir`` on ``lane``."""
     spec = sim["spec"]

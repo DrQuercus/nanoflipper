@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { h, setChildren, button, icon, openModal, fmtSize, fmtSimTime, toast } from '../dom.js';
 
-export function newSimulationDialog(ctx, project) {
+export function newSimulationDialog(ctx, project, startPath = '') {
   const lanes = ctx.info.lanes;
   const modal = openModal(`New simulation in ${project.uid}`, { wide: true });
   const error = h('div', { class: 'alert error', role: 'alert', hidden: true });
@@ -219,5 +219,5 @@ export function newSimulationDialog(ctx, project) {
   modal.foot.append(button('Cancel', { onclick: modal.close }), submit);
   laneChanged();
   showDetected();
-  open('');
+  open(startPath);
 }

@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Fake insane: writes a membrane (.gro) and its rudimentary topology, with the ion names insane uses."""
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+option = lambda flag: args[args.index(flag) + 1] if flag in args else None  # noqa: E731
+lipids = [args[i + 1].split(":")[0] for i, a in enumerate(args) if a in ("-u", "-l")]
+solute = option("-f")
+if solute and not Path(solute).is_file():
+    sys.exit(f"insane: {solute} not found")
+Path(option("-o")).write_text("membrane\n    2\n    1NA+    NA+    1   1.000   1.000   1.000\n    2CL-    CL-    2   2.000   2.000   2.000\n"
+                              f"   {option('-x')} {option('-y')} {option('-z')}\n")
+molecules = (["Protein 1"] if solute else []) + [f"{name} 50" for name in lipids] + ["W 2000", "NA+ 30", "CL- 20"]
+Path(option("-p")).write_text('#include "martini.itp"\n\n[ system ]\nINSANE!\n\n[ molecules ]\n; name number\n' + "\n".join(molecules) + "\n")
