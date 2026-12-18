@@ -107,7 +107,7 @@ export async function mount(ctx, puid) {
     const left = now.eta_seconds !== undefined && now.eta_seconds !== null ? `about ${fmtDuration(now.eta_seconds)} left` : '';
     return h('tr', {},
       h('td', { class: 'mono' }, h('a', { href: link }, sim.uid)),
-      h('td', {}, h('a', { href: link }, sim.title), sim.kind === 'build' ? h('span', { class: 'tag', style: 'margin-left: 6px' }, 'build') : null),
+      h('td', {}, h('a', { href: link }, sim.title), sim.kind !== 'simulation' ? h('span', { class: 'tag', style: 'margin-left: 6px' }, sim.kind) : null),
       h('td', {}, chip(sim.status)),
       h('td', {}, h('div', { class: 'row' }, h('span', { class: 'nowrap' }, stepsDone(sim)),
         h('div', { class: `progress grow${done === steps.length && steps.length ? ' done' : ''}`, role: 'img',

@@ -37,7 +37,7 @@ T W 1 0.47 2.0
 LIP 1
 
 [ atoms ]
-1 H 1 LIP H1 1 0.0
+1 H 1 LIP PO4 1 0.0
 2 T 1 LIP T1 2 0.0
 3 T 1 LIP T2 3 0.0
 
@@ -93,7 +93,7 @@ def write(folder: Path, production_steps: int = 5000) -> Path:
             for j in range(GRID):
                 residue += 1
                 x, y = (i + 0.5) * BOX[0] / GRID, (j + 0.5) * BOX[1] / GRID
-                for name, distance in (("H1", 1.15), ("T1", 0.70), ("T2", 0.25)):
+                for name, distance in (("PO4", 1.15), ("T1", 0.70), ("T2", 0.25)):  # the head is named as a phosphate bead
                     atoms.append((residue, "LIP", name, x, y, centre + sign * distance))
     lipids = residue
     for z in (0.25, 0.75, 1.25, BOX[2] - 1.25, BOX[2] - 0.75, BOX[2] - 0.25):

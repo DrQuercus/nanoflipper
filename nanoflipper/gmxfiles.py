@@ -313,6 +313,16 @@ class EdrCache:
 
 
 # ---------------------------------------------------------------------- .mdp
+def mdp_value(text: str, keys: tuple[str, ...]) -> str:
+    """The value of the first of these options an .mdp text sets (dashes and underscores are the same there)."""
+    wanted = {key.replace("_", "-").lower() for key in keys}
+    for line in text.splitlines():
+        name, found, value = line.split(";", 1)[0].partition("=")
+        if found and name.strip().replace("_", "-").lower() in wanted:
+            return value.strip()
+    return ""
+
+
 def set_mdp_option(text: str, key: str, value: str) -> str:
     """The text of a .mdp file with ``key = value`` (the line is replaced where it stands, or added at the end)."""
     wanted = key.lower().replace("-", "_")

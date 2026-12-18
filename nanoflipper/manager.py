@@ -14,6 +14,7 @@ from typing import Any
 
 import json
 
+from nanoflipper import analysis as analysismod
 from nanoflipper import builder as buildermod
 from nanoflipper import ligands, structures
 from nanoflipper import gmxfiles, jobscript
@@ -530,6 +531,95 @@ class Manager:
                 raise ManagerError(f"Could not write the build: {exc}", 500) from exc
         return sim
 
+    # ------------------------------------------------------------ analyses
+    def create_analysis(self, project_uid: str, uid: str, *, step: Any = None, title: Any = None, lane: Any = None,
+                        resources: Any = None, created_by: str = "") -> dict[str, Any]:
+        """An analysis of a step of a simulation: a job that runs the GROMACS tools on its trajectory, as far as it
+        is written, and leaves curves and a film in the folder ``results`` of its own run folder."""
+        project = self.project(project_uid)
+        parent = self.simulation(project_uid, uid)
+        kind = (parent["spec"].get("kind") or "simulation")
+        if kind != "simulation":
+            raise ManagerError(f"{uid} is {'a build' if kind == 'build' else 'an analysis'}: a simulation is what is analysed")
+        parent_dir = self.sim_dir(project, uid)
+        moving = [s for s in parent["steps"] if s.get("kind") == "md"]
+
+        def trajectory(name: str) -> str:
+            for suffix in ("xtc", "trr"):
+                path = parent_dir / f"{name}.{suffix}"
+                if path.is_file() and path.stat().st_size > 0 and (parent_dir / f"{name}.tpr").is_file():
+                    return suffix
+            return ""
+
+        if step:
+            chosen = next((s for s in moving if s["name"] == str(step)), None)
+            if chosen is None:
+                raise ManagerError(f"{uid} has no dynamics step named {step!r} (steps: {', '.join(s['name'] for s in moving) or 'none'})", 404)
+            if not trajectory(chosen["name"]):
+                raise ManagerError(f"The step {chosen['name']} has written no trajectory yet (no {chosen['name']}.xtc in the run folder)")
+        else:
+            chosen = next((s for s in reversed(moving) if trajectory(s["name"])), None)
+            if chosen is None:
+                raise ManagerError("No step of this simulation has written a trajectory yet: analyse it once its dynamics is under way")
+        name = chosen["name"]
+        # how many frames the trajectory will hold, for the film to keep a few hundred of them
+        frames = None
+        try:
+            every = gmxfiles.mdp_value((parent_dir / chosen["mdp"]).read_text(errors="replace"), ("nstxout-compressed", "nstxtcout"))
+            if every and int(float(every)) > 0 and chosen.get("nsteps"):
+                frames = int(chosen["nsteps"]) // int(float(every)) + 1
+        except (OSError, ValueError, KeyError):
+            pass
+        ligand_names: list[str] = []
+        try:    # the small molecules of a system built here: their residues are named in the recipe it came with
+            recipe = json.loads((parent_dir / "recipe.json").read_text())
+            ligand_names = [str(entry["resname"]) for entry in recipe["recipe"]["scene"].get("ligands", [])
+                            if re.fullmatch(r"[A-Z][A-Z0-9]{1,3}", str(entry.get("resname", "")))]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        given = resources if isinstance(resources, dict) else {}
+        lane_name, checked = self.check_resources(lane, {**given, "num_gpus": 0})
+        steps = analysismod.stages()
+        spec = {"kind": "analysis", "parent": uid, "parent_dir": str(parent_dir), "step": name, "trajectory": trajectory(name),
+                "skip": analysismod.film_skip(frames), "ligands": ligand_names, "steps": steps, "structure": "", "topology": "", "index": "",
+                "maxwarn": 0, "imported_from": ""}
+        title = clean_text(title, "The title") or f"Analysis of {uid}, {name}"
+        with self.lock:
+            sim = self.db.create_simulation(project_uid, title=title, lane=lane_name, spec=spec, resources=checked,
+                                            steps=[{**s, "state": "pending"} for s in steps], created_by=created_by, message="Ready to queue")
+            try:
+                (self.sim_dir(project, sim["uid"]) / "results").mkdir(parents=True, exist_ok=False)
+            except OSError as exc:
+                self.db.delete_simulation(project_uid, sim["uid"])
+                raise ManagerError(f"Could not write the analysis: {exc}", 500) from exc
+        return sim
+
+    def analysis_results(self, project_uid: str, uid: str) -> dict[str, Any]:
+        """What an analysis found, as curves and the numbers that sum them up."""
+        project = self.project(project_uid)
+        sim = self.simulation(project_uid, uid)
+        spec = sim["spec"]
+        if spec.get("kind") != "analysis":
+            raise ManagerError(f"{uid} is not an analysis", 404)
+        out = analysismod.results(self.sim_dir(project, uid))
+        phosphates = (out.get("groups") or {}).get("Phosphates")
+        if phosphates:
+            # the area of the bilayer comes from the box, written with the energies of the simulation
+            try:
+                data = self.step_energies(project_uid, spec["parent"], spec["step"], ["Box-X", "Box-Y"])
+                terms = {term["name"]: term["values"] for term in data["terms"]}
+                per_leaflet = phosphates / 2
+                values = [x * y / per_leaflet for x, y in zip(terms["Box-X"], terms["Box-Y"]) if x is not None and y is not None]
+                if values:
+                    half = values[len(values) // 2:]
+                    # the box over the phospholipids of a leaflet: what a protein or sterols take of the bilayer is counted with them
+                    out["area"] = {"title": "Area of the bilayer per phospholipid", "x": [t / 1000 for t in data["times"][:len(values)]], "y": values,
+                                   "xunit": "ns", "unit": "nm²", "mean": round(sum(values) / len(values), 4),
+                                   "mean_second_half": round(sum(half) / len(half), 4), "lipids_per_leaflet": per_leaflet}
+            except (ManagerError, KeyError, TypeError):
+                pass
+        return {"uid": uid, "parent": spec["parent"], "step": spec["step"], "status": sim["status"], "results": out}
+
     def queue(self, project_uid: str, uid: str) -> dict[str, Any]:
         """Queue a new simulation, or continue one that stopped (failed, killed): finished steps are not run again."""
         with self.lock:
@@ -742,6 +832,12 @@ class Manager:
             out["spec"] = sim.get("spec")
             project = self.db.get_project(sim["project_uid"])
             out["folder"] = str(self.sim_dir(project, sim["uid"])) if project else ""
+            if out["kind"] == "analysis":
+                out["parent"] = sim["spec"].get("parent")
+            elif out["kind"] == "simulation":
+                out["analyses"] = [{"uid": other["uid"], "title": other["title"], "status": other["status"], "step": other["spec"].get("step")}
+                                   for other in self.db.list_simulations(sim["project_uid"])
+                                   if (other.get("spec") or {}).get("kind") == "analysis" and other["spec"].get("parent") == sim["uid"]]
             if out["kind"] == "build" and project:
                 # what the build made, once it is there: the folder a simulation is created from
                 built = buildermod.built_summary(self.sim_dir(project, sim["uid"]))
@@ -834,6 +930,10 @@ class Manager:
                 lines = self.registry.lines(cfg.registry_machine, tools)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], maker.script(sim["spec"]["recipe"], settings, cfg.gmx),
                                               lines, maker.setup(settings))
+            elif sim["spec"].get("kind") == "analysis":
+                lines = self.registry.lines(cfg.registry_machine, cfg.registry)
+                text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], analysismod.script(sim["spec"]), lines,
+                                              output="results", done="analysis written")
             else:
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)

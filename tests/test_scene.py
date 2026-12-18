@@ -676,6 +676,16 @@ def test_ambertools_build_a_bilayer_around_a_peptide_that_runs(amber_manager):
     job = manager.log_tail("P1", build["uid"], 200000)["text"]
     assert "water molecules:" in job and "net charge +0.000" in job
     assert built["box_nm"][0] == pytest.approx(4.6, rel=0.35)      # larger than asked until the lipids settle
+    # the run is then analysed: a protein and a bilayer, so every curve is there
+    run = [sim for sim in manager.db.list_simulations("P1") if (sim["spec"].get("kind") or "simulation") == "simulation"][-1]
+    made = manager.create_analysis("P1", run["uid"])
+    manager.queue("P1", made["uid"])
+    done = run_until(manager, "P1", made["uid"], ("completed", "failed"), timeout=600)
+    assert done["status"] == "completed", manager.log_tail("P1", made["uid"], 8000)["text"]
+    results = manager.analysis_results("P1", made["uid"])["results"]
+    assert {"groups", "rmsd", "rmsf", "gyration", "density", "area", "film"} <= set(results)
+    assert results["groups"]["Protein"] > 500 and 0 < results["rmsd"]["last"] < 1.0 and 0.5 < results["gyration"]["mean"] < 2.0
+    assert len(results["rmsf"]["y"]) == 36 and 2.5 < results["density"]["thickness_nm"] < 5.5 and set(results["density"]["series"]) == {"Phosphates", "Water", "Protein"}
 
 
 # ------------------------------------------- cut ends and states of protonation

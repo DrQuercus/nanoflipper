@@ -2,7 +2,7 @@
 // structure of the simulation and follows the run: the last checkpoint of the running step, else the last step done.
 // Water is left out unless asked for: it is most of the atoms and hides the rest. The view starts from the side,
 // the z axis up, which is how membranes are built.
-import { api, simPath, structureUrl } from './api.js';
+import { api, simPath, structureUrl, fileUrl } from './api.js';
 import { createViewer } from './molstar.js';
 
 const params = new URLSearchParams(location.search);
@@ -77,9 +77,32 @@ async function follow() {
   } catch (error) { /* the server did not answer: tried again at the next round */ }
 }
 
+/** The film an analysis made of a trajectory: its first frame and the frames, played with the controls of Mol*. */
+async function film() {
+  water.parentElement.hidden = true;        // a film holds no water, and one structure
+  select.hidden = true;
+  document.querySelector('label[for="vw-file"]').hidden = true;
+  document.getElementById('vw-title').textContent = `${project}/${sim} · film of the trajectory`;
+  say('Loading the film…');
+  const info = await api('/api/info');
+  viewer = await createViewer(info.molstar, 'vw-canvas', { viewportShowAnimation: true });
+  window.nanoflipperViewer = viewer;
+  await viewer.loadTrajectory({
+    model: { kind: 'model-url', url: fileUrl(project, sim, 'results/film.gro'), format: 'gro' },
+    coordinates: { kind: 'coordinates-url', url: fileUrl(project, sim, 'results/film.xtc'), format: 'xtc', isBinary: true },
+    preset: 'default',
+  });
+  say('');
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  look('side');
+  document.getElementById('vw-side').addEventListener('click', () => look('side'));
+  document.getElementById('vw-top').addEventListener('click', () => look('top'));
+}
+
 async function start() {
   document.getElementById('vw-home').href = `./#/projects/${encodeURIComponent(project)}/${encodeURIComponent(sim)}`;
   if (params.get('embed')) document.body.classList.add('embed');
+  if (params.get('film')) { await film(); return; }
   const [info, found] = await Promise.all([api('/api/info'), structures()]);
   if (!found.list.length) {
     say('No structure (.gro, .pdb) in this simulation yet.');

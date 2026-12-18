@@ -18,12 +18,12 @@ export function loadMolstar(urls) {
   return loading;
 }
 
-/** A viewer without its panels, in the element with this id. */
-export async function createViewer(urls, elementId) {
+/** A viewer without its panels, in the element with this id. ``more`` changes some of its options. */
+export async function createViewer(urls, elementId, more = {}) {
   const molstar = await loadMolstar(urls);
   return molstar.Viewer.create(elementId, {
     layoutIsExpanded: false, layoutShowControls: false, layoutShowSequence: false, layoutShowLog: false,
     layoutShowLeftPanel: false, viewportShowExpand: false, viewportShowSelectionMode: false, viewportShowAnimation: false,
-    collapseLeftPanel: true,
+    collapseLeftPanel: true, ...more,
   });
 }

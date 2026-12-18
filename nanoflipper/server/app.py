@@ -327,6 +327,30 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         scheduler.wake()
         return manager.describe(sim)
 
+    @app.post("/api/projects/{puid}/simulations/{suid}/analyses")
+    def create_analysis(request: Request, puid: str, suid: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Analyse a step of a simulation with the GROMACS tools: a job without GPU. Its results are curves (RMSD,
+        fluctuations, radius of gyration, density across the bilayer, area per lipid) and a film for the 3D viewer."""
+        project_for(request, puid)
+        user = current_user(request)
+        unknown = set(body) - {"step", "title", "lane", "resources", "queue"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        sim = manager.create_analysis(puid, suid, step=body.get("step"), title=body.get("title"), lane=body.get("lane"),
+                                      resources=body.get("resources"), created_by=user.get("username") or "")
+        audit(request, "create_analysis", f"{puid}/{sim['uid']}", f"{sim['title']}")
+        if body.get("queue", True):
+            sim = manager.queue(puid, sim["uid"])
+            audit(request, "queue_simulation", f"{puid}/{sim['uid']}", sim["lane"])
+            scheduler.wake()
+        return manager.describe(sim)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/results")
+    def analysis_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        """What an analysis found: curves ready to draw and the numbers that sum them up."""
+        project_for(request, puid)
+        return manager.analysis_results(puid, suid)
+
     @app.post("/api/projects/{puid}/simulations/{suid}/kill")
     def kill_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
         project_for(request, puid)

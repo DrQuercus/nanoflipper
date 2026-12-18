@@ -324,3 +324,29 @@ def test_the_states_of_a_protein_are_set_by_pka_from_its_panel(page):
     page.wait_for_function("document.querySelector('.scene-panel').textContent.includes('not in their usual state')")
     assert "charge +2" not in page.text_content(".scene-panel") and numbers(page) == before        # the same place, other names
     assert objects(page) == 1 and page.errors == []
+
+
+@browser
+def test_a_simulation_is_analysed_from_its_page(page, server, inputs):
+    import httpx
+
+    made = httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True}).json()
+    for _ in range(200):
+        if httpx.get(f"{server}/api/projects/P1/simulations/{made['uid']}").json()["status"] == "completed":
+            break
+        time.sleep(0.1)
+    page.goto(f"{server}/#/projects/P1/{made['uid']}")
+    page.click('button:has-text("Analyse")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S2$/.test(location.hash)")
+    page.wait_for_selector(".chip.completed", timeout=60000)
+    page.wait_for_selector(".plots figure")
+    titles = page.eval_on_selector_all(".plots figure figcaption > b", "els => els.map(e => e.textContent)")
+    assert titles == ["RMSD of the backbone", "Radius of gyration", "Fluctuation of each residue", "Density across the bilayer"]
+    assert "between its two layers of phosphates" in page.text_content(".alert.info") and "Analysis of" in page.text_content(".page")
+    page.click('button[role=tab]:has-text("Film")')
+    page.wait_for_selector("iframe.viewer-frame")
+    assert "film=1" in page.get_attribute("iframe.viewer-frame", "src")
+    # its simulation lists it
+    page.goto(f"{server}/#/projects/P1/{made['uid']}")
+    page.wait_for_function("document.querySelector('.page') && document.querySelector('.page').textContent.includes('Analyses')")
+    assert "S2 step10_npt (completed)" in page.text_content(".page")

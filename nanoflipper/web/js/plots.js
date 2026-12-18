@@ -52,7 +52,7 @@ function ticks(min, max, count) {
 
 function showTable(title, unit, times, series, scale) {
   const modal = openModal(`${title}${unit ? ` (${unit})` : ''}`, { wide: series.length > 1 });
-  const header = [`Time (${scale.unit})`, ...series.map((one) => one.name)];
+  const header = [`${scale.label || 'Time'} (${scale.unit})`, ...series.map((one) => one.name)];
   const rows = times.map((time, i) => [Number((time * scale.factor).toPrecision(8)), ...series.map((one) => one.values[i])]);
   const csv = [header, ...rows].map((row) => row.map((cell) => (cell === null ? '' : String(cell))).join(',')).join('\n');
   const link = h('a', { class: 'btn', download: `${title.replace(/[^\w.-]+/g, '_')}.csv`,
@@ -65,11 +65,12 @@ function showTable(title, unit, times, series, scale) {
 
 /**
  * A chart. ``series``: [{name, values, mean, sd, last}], same length as ``times`` (picoseconds); ``note`` is shown
- * under the title (for example "block averages of 16 frames").
+ * under the title (for example "block averages of 16 frames"). With ``x`` ({unit, label}), ``times`` is not a time
+ * in picoseconds but that quantity, drawn as it is given (a residue number, a position across a bilayer).
  */
-export function lineChart({ title, unit: rawUnit, times, series, note }) {
+export function lineChart({ title, unit: rawUnit, times, series, note, x }) {
   const unit = (rawUnit || '').replace('^3', '³').replace('^2', '²');
-  const scale = timeScale(times.length ? times[times.length - 1] : 0);
+  const scale = x ? { unit: x.unit, factor: 1, label: x.label } : timeScale(times.length ? times[times.length - 1] : 0);
   const xs = times.map((time) => time * scale.factor);
   const flat = series.flatMap((one) => one.values).filter((value) => value !== null);
   const y = ticks(Math.min(...flat), Math.max(...flat), 4);

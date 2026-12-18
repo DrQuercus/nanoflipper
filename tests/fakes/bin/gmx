@@ -110,6 +110,8 @@ def main():
                   "domain decomposition cell", file=sys.stderr)
             return 1
         Path(f"{name}.edr").write_text("energies\n")
+        with open(f"{name}.xtc", "a") as trajectory:
+            trajectory.write(f"frames up to step {int(nsteps * share)}\n")
         if stopped["now"] or timed_out or (os.environ.get("FAKE_GMX_STOP") == name and not continued):
             print("Received the TERM signal, stopping within 100 steps" if stopped["now"] else
                   "Run time exceeded 0.99 hours, will terminate the run", file=sys.stderr)
@@ -142,11 +144,49 @@ def main():
             if args[0] == "genion" and sys.stdin.read().strip() != "SOL":
                 print("Fatal error: no group chosen for the ions", file=sys.stderr)
                 return 1
+        elif args[0] == "select" and option(args, "-select", "").startswith('"') and option(args, "-select").count(";") == 0:
+            # one named selection, as the analyses ask: a kind of atom the system does not have is refused
+            group = option(args, "-select").split('"')[1]
+            if group in os.environ.get("FAKE_GMX_NO_GROUPS", "").split(","):
+                print(f"Error in user input:\nSelection '{option(args, '-select')}' never matches any atoms.", file=sys.stderr)
+                return 1
+            atoms = {"Phosphates": 80, "System": 1000}.get(group, 12)
+            Path(option(args, "-on")).write_text(f"[ {group} ]\n" + " ".join(str(i) for i in range(1, atoms + 1)) + "\n")
         else:
             Path(option(args, "-o" if args[0] == "make_ndx" else "-on")).write_text("[ System ]\n1\n")
         return 0
+    if args[0] in ("rms", "rmsf", "gyrate", "density"):  # the tools of an analysis: curves as .xvg files
+        for flag in ("-s", "-f", "-n"):
+            if not Path(option(args, flag)).is_file():
+                print(f"Fatal error: {option(args, flag)} ({flag}) not found", file=sys.stderr)
+                return 1
+        chosen = sys.stdin.read().split()
+        if os.environ.get("FAKE_GMX_ANALYSIS_FAIL") == args[0]:
+            print("Fatal error: Molecule in topology has atom numbers below and above natoms", file=sys.stderr)
+            return 1
+        if args[0] == "density":
+            names = chosen[1:]
+            rows = [f"{z / 10:10.4f}" + "".join(f" {(900 if name == 'Water' and abs(z) > 25 else 350 if name == 'Phosphates' and abs(abs(z) - 19) < 1 else 5):10.3f}"
+                                               for name in names) for z in range(-40, 41)]
+            head = ['@    xaxis  label "Average relative position from center (nm)"', '@    yaxis  label "Density (kg m\\S-3\\N)"',
+                    *[f'@ s{i} legend "{name}"' for i, name in enumerate(names)]]
+        elif args[0] == "rmsf":
+            rows = [f"{residue:5d} {0.05 + 0.01 * (residue % 7):8.4f}" for residue in range(1, 37)]
+            head = ['@    xaxis  label "Residue"', '@    yaxis  label "(nm)"']
+        else:
+            scale = 0.02 if args[0] == "rms" else 0.001
+            start = 0.0 if args[0] == "rms" else 1.2
+            rows = [f"{frame / 10:12.7f} {start + scale * frame ** 0.5:12.7f}" for frame in range(0, 21)]
+            head = ['@    xaxis  label "Time (ns)"', f'@    yaxis  label "{"RMSD (nm)" if args[0] == "rms" else "Radius (nm)"}"']
+            if args[0] == "gyrate":
+                head.append('@ s0 legend "Rg"')
+        Path(option(args, "-o")).write_text("\n".join(["# fake gmx " + " ".join(chosen), '@    title "fake"', *head, *rows]) + "\n")
+        return 0
     if args[0] == "convert-tpr":  # a later end for a run
         source, target = Path(option(args, "-s")), Path(option(args, "-o"))
+        if source.is_file() and option(args, "-n") and option(args, "-until") is None:   # the part of a system a group holds
+            target.write_text(json.dumps({**json.loads(source.read_text()), "group": sys.stdin.read().strip()}))
+            return 0
         if not source.is_file() or option(args, "-until") is None:
             print("Fatal error: convert-tpr needs -s and -until", file=sys.stderr)
             return 1

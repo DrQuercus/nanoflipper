@@ -654,6 +654,67 @@ def extend_simulation(client: Any, args: Args) -> str:
     return f"{project}/{uid}: {last['name']} now runs to {sim_time(last['time_ps'])}; the simulation is {sim['status']}."
 
 
+@tool("analyze_simulation", "Analyse a simulation",
+      """Run the analyses of a trajectory as a job without GPU: backbone RMSD, fluctuation of each residue, radius of
+      gyration, density across the bilayer with its thickness, area per lipid, and a film for the 3D viewer. It reads
+      what the step has written so far, so a running simulation can be analysed. Follow it with
+      wait_for_simulations, then read the numbers with get_analysis.""",
+      {"project": PROJECT, "simulation": SIMULATION,
+       "step": _string("Dynamics step to analyse (default: the last one that has a trajectory, usually the production)"),
+       "lane": _string("Where it runs; \"auto\" for the lane with room, the default lane when left out")},
+      ["simulation"], read_only=False)
+def analyze_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    body: dict[str, Any] = {"queue": True}
+    for key in ("step", "lane"):
+        if args.given(key):
+            body[key] = args.str(key)
+    made = client.request("POST", sim_path(project, uid) + "/analyses", body=body)
+    return (f"Created the analysis {project}/{made['uid']} of {project}/{uid}, step {made['spec']['step']}, on lane {made['lane']}: {made['status']}.\n"
+            f"Follow it with wait_for_simulations [\"{project}/{made['uid']}\"], then get_analysis {project}/{made['uid']}.")
+
+
+@tool("get_analysis", "Read the results of an analysis",
+      """The numbers an analysis found: RMSD and radius of gyration (mean, mean over the second half of the run, last
+      value), the most mobile residues, the thickness of the bilayer and the area per lipid. Give the id of the
+      analysis (get_simulation lists the analyses of a simulation). Curves and the film are in the web interface.""",
+      {"project": PROJECT, "simulation": _string("Id of the analysis, e.g. S7 (or P1/S7)")}, ["simulation"])
+def get_analysis(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    data = client.request("GET", sim_path(project, uid) + "/results")
+    results = data["results"]
+    lines = [f"Analysis {project}/{uid} of {project}/{data['parent']}, step {data['step']}: {data['status']}."]
+    if not results:
+        lines.append("No result yet." if data["status"] != "failed" else "It failed before any result: see get_simulation_log.")
+    if "groups" in results:
+        lines.append("System: " + ", ".join(f"{name} {count} atoms" for name, count in results["groups"].items() if name != "NoWater"))
+    for key in ("rmsd", "rmsd_ligands", "gyration"):
+        if key in results:
+            r = results[key]
+            lines.append(f"{r['title']}: {r['mean_second_half']:g} {r['unit']} over the second half of {r['x'][-1]:g} ns "
+                         f"(mean {r['mean']:g}, last {r['last']:g}, highest {r['max']:g})")
+    if "rmsf" in results:
+        r = results["rmsf"]
+        ranked = sorted(zip(r["y"], r["x"]), reverse=True)[:5]
+        lines.append(f"Fluctuation per residue: mean {r['mean']:g} nm, highest {r['max']:g} nm; most mobile residue: {r['max_at']} "
+                     f"(the five most mobile: {', '.join(str(int(x)) for _, x in ranked)})")
+    if "density" in results:
+        thick = results["density"]["thickness_nm"]
+        lines.append(f"Density across the bilayer: {', '.join(results['density']['series'])}; bilayer: "
+                     + (f"{thick:g} nm between its two layers of phosphates" if thick else "its two layers of phosphates are not told apart"))
+    if "area" in results:
+        r = results["area"]
+        lines.append(f"{r['title']}: {r['mean_second_half']:g} nm² over the second half (mean {r['mean']:g}), for {r['lipids_per_leaflet']:g} "
+                     "phospholipids per leaflet if both hold as many. It is the area of the box over them: a protein or sterols in the "
+                     "bilayer share it, so it is the area of a lipid only for a bilayer of phospholipids alone.")
+    if "film" in results:
+        lines.append(f"A film of the trajectory is ready for the 3D viewer of the web interface ({results['film']['size'] // 1024} kB).")
+    missing = [name for name in ("rmsd", "rmsf", "gyration") if name not in results]
+    if results and missing and data["status"] == "completed":
+        lines.append("No protein was found in this system: no " + ", ".join(missing) + ".")
+    return "\n".join(lines)
+
+
 @tool("get_simulation_log", "Read the log of a simulation",
       """The end of the job log (what the script, grompp and mdrun printed), or only its lines matching a search.
       The place to look when a simulation failed: GROMACS says "Fatal error" and names the file and the cause.""",

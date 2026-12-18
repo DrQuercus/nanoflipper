@@ -292,7 +292,7 @@ printf '== all steps completed, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' -1
 
 
 BUILD_BODY = r"""NF_THREADS=%(threads)d
-mkdir -p work system
+mkdir -p work %(output)s
 cd work
 
 # nf_stage NAME: runs the function stage_NAME once; a stage that is done is not run again when the build continues
@@ -311,13 +311,14 @@ nf_stage() {
 
 %(functions)s
 %(calls)s
-printf '== system built in %%s/system, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$NF_RUN_DIR" -1
+printf '== %(done)s in %%s/%(output)s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$NF_RUN_DIR" -1
 """
 
 
 def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], functions: str,
-                 registry_lines: str = "", setup: str = "") -> str:
-    """The bash script of a build: the stages of ``sim`` in order, each a function of ``functions``."""
+                 registry_lines: str = "", setup: str = "", output: str = "system", done: str = "system built") -> str:
+    """The bash script of a job made of stages (a build, an analysis): the stages of ``sim`` in order, each a
+    function of ``functions``, run in the folder work/; ``output`` is the folder of what the job is for."""
     spec = sim["spec"]
     if not SAFE_PATH_RE.fullmatch(str(run_dir)):
         raise SpecError(f"The run folder {run_dir} holds characters that a job script cannot carry safely")
@@ -330,11 +331,11 @@ def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources
     if lane.type == "slurm":
         name = job_name(sim)
         lines += slurm_header(lane, name, run_dir, {**resources, "num_gpus": 0}, f"nanoflipper:{tag}:{name.split('-', 2)[1]}")
-    lines.append(f"# nanoflipper {tag} (build): written by the server at each launch, do not edit")
+    lines.append(f"# nanoflipper {tag} ({spec.get('kind') or 'build'}): written by the server at each launch, do not edit")
     values = {"run_dir": shlex.quote(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
               "gmx": lane.gmx, "threads": int(resources["num_cpus"])}
     prologue = BODY.split("NF_MDRUN_FLAGS=", 1)[0] % values
-    body = BUILD_BODY % {**values, "functions": functions.rstrip("\n"),
+    body = BUILD_BODY % {**values, "output": output, "done": done, "functions": functions.rstrip("\n"),
                          "calls": "\n".join(f"nf_stage {step['name']}" for step in spec["steps"])}
     return "\n".join(lines) + "\n" + prologue.lstrip("\n") + body
 

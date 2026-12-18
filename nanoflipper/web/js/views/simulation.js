@@ -1,7 +1,7 @@
 // A simulation: its steps and progress, where it runs, its curves, its log, its files and its 3D view.
 import { api, simPath, fileUrl, viewerUrl } from '../api.js';
 import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, act } from '../dom.js';
-import { lineChart } from '../plots.js';
+import { lineChart, fmtNumber } from '../plots.js';
 import { simulationActions } from './project.js';
 import { newSimulationDialog } from './new-simulation.js';
 
@@ -19,7 +19,7 @@ const CHARTS = [
 const CURVES_EVERY = 4;   // refreshes of the page between two readings of the energies
 
 function describeStep(step) {
-  if (step.kind === 'build') return step.title || 'Stage of the build';
+  if (step.kind === 'build' || step.kind === 'analysis') return step.title || 'Stage';
   if (step.kind === 'minimization') return `Energy minimization (${step.integrator}), up to ${step.nsteps.toLocaleString('en-GB')} steps`;
   const length = step.time_ps ? `${fmtSimTime(step.time_ps)} ` : '';
   return `${length}molecular dynamics (${step.nsteps.toLocaleString('en-GB')} steps of ${Number((step.dt_ps * 1000).toPrecision(3))} fs)`;
@@ -73,7 +73,10 @@ export async function mount(ctx, puid, suid) {
   } });
   const curveNote = h('span', { class: 'muted small' });
   const plots = h('div', { class: 'plots' });
-  const tabs = { curves: h('div', {}), log: h('div', { hidden: true }), files: h('div', { hidden: true }), view: h('div', { hidden: true }) };
+  const tabs = { curves: h('div', {}), results: h('div', { hidden: true }), log: h('div', { hidden: true }), files: h('div', { hidden: true }),
+    view: h('div', { hidden: true }) };
+  const resultsBox = h('div', {});
+  let shownResults = '';
   const tabButtons = {};
   const curves = { step: '', extra: [], key: '', ticks: 0 };
   let sim = null;
@@ -87,7 +90,16 @@ export async function mount(ctx, puid, suid) {
       tabButtons[key].classList.toggle('on', key === name);
       tabButtons[key].setAttribute('aria-selected', String(key === name));
     }
-    if (name === 'view' && !tabs.view.firstChild) {
+    if (name === 'view' && sim.kind === 'analysis') {
+      // the film the analysis made of the trajectory, once it is there
+      const ready = sim.steps.some((step) => step.name === 'film' && step.state === 'completed');
+      if (ready && !tabs.view.querySelector('iframe')) {
+        const address = `${viewerUrl(puid, suid, '')}&film=1`;
+        setChildren(tabs.view, h('iframe', { class: 'viewer-frame', src: `${address}&embed=1`, title: 'Film of the trajectory' }),
+          h('div', { class: 'muted small', style: 'margin-top: 6px' }, 'The trajectory without its water, molecules made whole: play it with the controls of the viewer. ',
+            h('a', { href: address, target: '_blank', rel: 'noopener' }, 'Open in its own tab')));
+      } else if (!ready) setChildren(tabs.view, h('div', { class: 'empty' }, 'The film comes with the last stage of the analysis.'));
+    } else if (name === 'view' && !tabs.view.firstChild) {
       tabs.view.append(
         h('iframe', { class: 'viewer-frame', src: `${viewerUrl(puid, suid, '')}&embed=1`, title: '3D view of the latest structure' }),
         h('div', { class: 'muted small', style: 'margin-top: 6px' },
@@ -129,6 +141,8 @@ export async function mount(ctx, puid, suid) {
       h('div', { class: 'actions' },
         sim.built ? button('New simulation from this system', { iconName: 'play', kind: 'primary',
           title: 'Create a simulation from the inputs this build made', onclick: () => newSimulationDialog(ctx, project, sim.built.folder) }) : null,
+        sim.kind === 'simulation' && sim.steps.some((step) => step.kind === 'md' && step.state !== 'pending') ? button('Analyse', { iconName: 'pulse',
+          title: 'Run the analyses of the trajectory as a job: RMSD, fluctuations, density across the bilayer, area per lipid, and a film', onclick: analyse }) : null,
         sim.kind === 'build' && sim.spec.builder === 'all_atom_scene' ? h('a', { class: 'btn', href: `#/projects/${puid}/scene/${sim.uid}`,
           title: 'Open this scene in the 3D editor, to change it and build again' }, icon('cube'), 'Edit a copy of the scene') : null,
         simulationActions(sim, refresh, { small: false }),
@@ -150,14 +164,17 @@ export async function mount(ctx, puid, suid) {
     }));
     const r = sim.resources || {};
     const isBuild = sim.kind === 'build';
-    tabButtons.curves.hidden = isBuild;
+    tabButtons.curves.hidden = sim.kind !== 'simulation';
+    tabButtons.results.hidden = sim.kind !== 'analysis';
     const rows = [
       ['Lane', sim.lane],
       ['Runs on', sim.host || ''],
       ['Slurm job', sim.cluster_job_id || ''],
       ['Resources', [`${r.num_cpus} CPU threads`, `${r.num_gpus} GPU${r.num_gpus === 1 ? '' : 's'}`, r.time ? `limit ${r.time}` : '',
         (sim.gpus || []).length ? `GPU ${sim.gpus.join(', ')}` : ''].filter(Boolean).join(' · ')],
-      ...(isBuild ? [
+      ...(sim.kind === 'analysis' ? [
+        ['Analysis of', h('span', {}, h('a', { href: `#/projects/${puid}/${sim.parent}` }, sim.parent), `, step ${sim.spec.step}`)],
+      ] : isBuild ? [
         ['Builder', sim.spec.builder.replace(/_/g, ' ')],
         ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in a box of ${sim.built.box_nm.join(' × ')} nm` : ''],
         ['Recipe', recipeText(sim.spec.recipe)],
@@ -165,6 +182,8 @@ export async function mount(ctx, puid, suid) {
       ] : [
         ['Inputs', [sim.spec.structure, sim.spec.topology, sim.spec.index].filter(Boolean).join(', ')],
         ['Imported from', sim.spec.imported_from],
+        ['Analyses', (sim.analyses || []).length ? h('span', {}, sim.analyses.flatMap((one, index) => [index ? ' · ' : '',
+          h('a', { href: `#/projects/${puid}/${one.uid}` }, one.uid), ` ${one.step} (${one.status})`])) : ''],
       ]),
       ['Folder', sim.folder],
       ['Created', `${fmtDate(sim.created_at)}${sim.created_by ? ` by ${sim.created_by}` : ''}`],
@@ -251,7 +270,49 @@ export async function mount(ctx, puid, suid) {
         : `No energy written yet for ${step}: the curves appear when GROMACS writes its first values.`));
   }
 
+  /** The curves an analysis wrote: one chart per quantity, with the numbers that sum each up. */
+  async function refreshResults() {
+    const data = await api(`${path}/results`);
+    const key = JSON.stringify(data);
+    if (key === shownResults) return;
+    shownResults = key;
+    const results = data.results;
+    const over = (r) => ({ unit: r.xunit, label: r.xunit === 'ns' ? 'Time' : r.xunit === 'residue' ? 'Residue' : 'Position across the bilayer' });
+    const one = (r, name) => lineChart({ title: r.title, unit: r.unit, times: r.x, x: over(r),
+      series: [{ name, values: r.y, mean: r.mean, sd: null, last: r.y[r.y.length - 1] }],
+      note: r.mean_second_half !== undefined ? `second half of the run: ${fmtNumber(r.mean_second_half)} ${r.unit}` : null });
+    const charts = [];
+    if (results.rmsd) charts.push(one(results.rmsd, 'RMSD'));
+    if (results.rmsd_ligands) charts.push(one(results.rmsd_ligands, 'RMSD'));
+    if (results.gyration) charts.push(one(results.gyration, 'Rg'));
+    if (results.rmsf) charts.push(one(results.rmsf, 'RMSF'));
+    if (results.area) charts.push(one(results.area, 'Area'));
+    if (results.density) {
+      const r = results.density;
+      charts.push(lineChart({ title: r.title, unit: r.unit, times: r.x, x: over(r),
+        series: Object.entries(r.series).map(([name, values]) => ({ name, values, mean: values.reduce((sum, v) => sum + v, 0) / values.length, sd: null,
+          last: Math.max(...values) })),
+        note: r.thickness_nm ? `${fmtNumber(r.thickness_nm)} nm between the two layers of phosphates` : null }));
+    }
+    const facts = [];
+    if (results.density && results.density.thickness_nm) facts.push(`Bilayer: ${fmtNumber(results.density.thickness_nm)} nm between its two layers of phosphates`);
+    if (results.area) facts.push(`${fmtNumber(results.area.mean_second_half)} nm² of bilayer per phospholipid (${results.area.lipids_per_leaflet} per leaflet if both hold as many; `
+      + 'a protein or sterols in the bilayer share that area)');
+    if (results.rmsf) facts.push(`most mobile residue: ${results.rmsf.max_at} (${fmtNumber(results.rmsf.max)} nm)`);
+    const missing = data.status === 'completed' && !results.rmsd ? 'No protein was found in this system: no RMSD, fluctuation or radius of gyration. ' : '';
+    setChildren(resultsBox,
+      facts.length || missing ? h('div', { class: 'alert info' }, `${missing}${facts.join(' · ')}`) : null,
+      charts.length ? h('div', { class: 'plots' }, charts)
+        : h('div', { class: 'empty' }, data.status === 'failed' ? 'The analysis failed before any result: its log says why.' : 'The curves appear as the stages of the analysis end.'));
+  }
+
+  async function analyse() {
+    const made = await act(() => api(`${path}/analyses`, { method: 'POST', body: {} }));
+    if (made) location.hash = `#/projects/${puid}/${made.uid}`;
+  }
+
   function refreshTab(now = false) {
+    if (tab === 'results') return refreshResults();
     if (tab === 'log') return refreshLog();
     if (tab === 'files') return refreshFiles();
     if (tab === 'curves') return refreshCurves(now);
@@ -268,7 +329,7 @@ export async function mount(ctx, puid, suid) {
     await refreshTab();
   }
 
-  for (const [key, label] of [['curves', 'Curves'], ['log', 'Log'], ['files', 'Files'], ['view', '3D view']]) {
+  for (const [key, label] of [['curves', 'Curves'], ['results', 'Results'], ['log', 'Log'], ['files', 'Files'], ['view', '3D view']]) {
     tabButtons[key] = h('button', { type: 'button', role: 'tab', onclick: () => showTab(key) }, label);
   }
   tabs.curves.append(h('div', { class: 'filters' },
@@ -277,6 +338,7 @@ export async function mount(ctx, puid, suid) {
     h('span', { class: 'field check', style: 'margin: 0' }, follow, h('label', { for: 'log-follow' }, 'Follow the end of the log')),
     h('span', { class: 'grow' }), logNote), log);
   tabs.files.append(files);
+  tabs.results.append(resultsBox);
   setChildren(ctx.content, h('div', { class: 'page' }, head, alert,
     h('div', { class: 'cols' },
       h('div', { class: 'box' }, stepsTitle, steps),
@@ -285,7 +347,9 @@ export async function mount(ctx, puid, suid) {
       h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
       Object.values(tabs))));
   await refresh();
-  stepsTitle.textContent = sim.kind === 'build' ? 'Stages of the build' : 'Steps';
-  showTab(sim.kind === 'build' ? (sim.built ? 'view' : 'log') : sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
+  stepsTitle.textContent = sim.kind === 'build' ? 'Stages of the build' : sim.kind === 'analysis' ? 'Stages of the analysis' : 'Steps';
+  tabButtons.view.textContent = sim.kind === 'analysis' ? 'Film' : '3D view';
+  showTab(sim.kind === 'build' ? (sim.built ? 'view' : 'log') : sim.kind === 'analysis' ? 'results'
+    : sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
   return { refresh };
 }
