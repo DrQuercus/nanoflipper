@@ -589,3 +589,69 @@ def test_projects_root_must_be_safe_to_write_in_scripts(tmp_path, fakes):
 
     with pytest.raises(ConfigError, match="projects_root"):
         Manager(make_config(tmp_path, server={"projects_root": str(tmp_path / "my projects")}))
+
+
+# ------------------------------------------------- graphics cards, placement
+def test_the_graphics_cards_of_a_machine_are_read(make_manager, monkeypatch):
+    manager = make_manager([SLURM_LANE, {"name": "local", "type": "local"}])
+    for name in ("rfhpc6", "local"):
+        status = manager.lanes[name].gpu_status()
+        assert status["available"] and [g["index"] for g in status["gpus"]] == [0, 1]
+        first, second = status["gpus"]
+        assert first["name"] == "NVIDIA RTX A5000" and first["utilization"] == 87 and first["memory_used_mb"] == 5321
+        assert first["memory_total_mb"] == 24564 and first["temperature"] == 71
+        assert len(first["processes"]) == 1 and first["processes"][0]["memory_mb"] == 5300 and first["processes"][0]["user"]
+        assert second["temperature"] is None and second["processes"] == []
+    assert manager.lanes["rfhpc6"].gpu_status() is manager.lanes["rfhpc6"].gpu_status()        # asked once, kept a moment
+    monkeypatch.setenv("FAKE_NVIDIA_FAIL", "1")
+    failed = manager.lanes["local"].gpu_status(max_age=0)
+    assert not failed["available"] and failed["gpus"] == [] and "NVIDIA driver" in failed["message"]
+
+
+def test_a_simulation_without_a_lane_goes_where_there_is_room(make_manager, inputs, monkeypatch, fakes):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    lanes = [{"name": "first", "type": "local", "max_jobs": 1, "cpus": 4}, {"name": "second", "type": "local", "max_jobs": 1, "cpus": 12}]
+    manager = make_manager(lanes)
+    sims = [new_simulation(manager, inputs, lane="auto", resources={"num_gpus": 0}) for _ in range(3)]
+    assert sims[0]["lane"] == "auto" and "num_cpus" not in sims[0]["resources"]
+    for sim in sims:
+        manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    run_until(manager, "P1", "S2", ("running",), scheduler=scheduler)
+    one, two, three = (manager.simulation("P1", uid) for uid in ("S1", "S2", "S3"))
+    assert (one["lane"], two["lane"]) == ("first", "second")            # the emptier lane each time
+    assert one["resources"]["num_cpus"] == 4 and two["resources"]["num_cpus"] == 12     # the threads of its lane
+    assert three["status"] == "queued" and three["lane"] == "auto" and three["message"] == "Waiting for room on a lane"
+    manager.kill("P1", "S1")
+    run_until(manager, "P1", "S1", ("killed",), scheduler=scheduler)
+    three = run_until(manager, "P1", "S3", ("running",), scheduler=scheduler)
+    assert three["lane"] == "first"
+    manager.queue("P1", "S1")                                             # continued where it ran, not elsewhere
+    assert manager.simulation("P1", "S1")["lane"] == "first"
+    for uid in ("S2", "S3"):
+        manager.kill("P1", uid)
+    manager.kill("P1", "S1")
+    for uid in ("S2", "S3"):
+        run_until(manager, "P1", uid, ("killed",), scheduler=scheduler)
+
+
+def test_placement_prefers_the_machine_nobody_waits_on(make_manager, inputs, monkeypatch, fakes):
+    # two Slurm lanes; on the first machine a job of someone else is waiting in the queue
+    busy = {**SLURM_LANE, "name": "busy", "slurm_bin": ""}
+    free = {**SLURM_LANE, "name": "free"}
+    manager = make_manager([busy, free])
+    waiting = {"available": True, "partitions": [], "jobs": [{"id": "77", "user": "elsa", "state": "PENDING"}]}
+    monkeypatch.setattr(manager.lanes["busy"], "overview", lambda max_age=20.0: waiting)
+    sim = new_simulation(manager, inputs, lane="auto")
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed" and sim["lane"] == "free"
+
+
+def test_the_automatic_lane_is_checked_like_the_others(make_manager, inputs):
+    manager = make_manager()
+    assert manager.check_resources("AUTO", {"num_cpus": 6, "time": "12:00:00"}) == ("auto", {"num_gpus": 1, "num_cpus": 6, "time": "12:00:00"})
+    with pytest.raises(ManagerError, match="or auto"):
+        manager.check_resources("automatic", {})
+    with pytest.raises(ManagerError, match="num_gpus"):
+        manager.check_resources("auto", {"num_gpus": 99})

@@ -24,8 +24,75 @@ SLURM_RUNNING = {"RUNNING", "COMPLETING", "SUSPENDED", "STOPPED", "RESIZING", "S
 SSH_BASE = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 
 
+# One command for the graphics cards of a machine: the cards, the processes on them, and whose processes they are.
+GPU_QUERY = ("nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu "
+             "--format=csv,noheader,nounits && echo --- && "
+             "nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory --format=csv,noheader,nounits && echo --- && "
+             "pids=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader | paste -sd, -) && "
+             "{ [ -z \"$pids\" ] || ps -o pid=,user=,comm= -p \"$pids\"; }")
+GPU_MAX_AGE = 15.0
+AUTO = "auto"   # the lane of a simulation that goes where there is room
+
+
 class LaneError(RuntimeError):
     pass
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None  # "[N/A]", "[Not Supported]"
+
+
+def parse_gpus(text: str) -> list[dict[str, Any]]:
+    """What GPU_QUERY printed, as one entry per card with the processes that use it."""
+    cards, apps, owners = (text.split("---") + ["", ""])[:3]
+    who: dict[str, tuple[str, str]] = {}
+    for line in owners.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3:
+            who[fields[0]] = (fields[1], fields[2])
+    by_uuid: dict[str, list[dict[str, Any]]] = {}
+    for line in apps.splitlines():
+        fields = [f.strip() for f in line.split(",")]
+        if len(fields) >= 3:
+            user, command = who.get(fields[1], ("", ""))
+            by_uuid.setdefault(fields[0], []).append({"pid": fields[1], "memory_mb": _number(fields[2]), "user": user, "command": command})
+    gpus = []
+    for line in cards.splitlines():
+        fields = [f.strip() for f in line.split(",")]
+        if len(fields) < 7 or not fields[0].isdigit():
+            continue
+        gpus.append({"index": int(fields[0]), "name": fields[2], "utilization": _number(fields[3]), "memory_used_mb": _number(fields[4]),
+                     "memory_total_mb": _number(fields[5]), "temperature": _number(fields[6]), "processes": by_uuid.get(fields[1], [])})
+    return gpus
+
+
+def read_gpus(lane: "LocalLane | SlurmLane") -> dict[str, Any]:
+    try:
+        proc = lane.run(f"bash -c {shlex.quote(GPU_QUERY)}", timeout=15)
+    except subprocess.TimeoutExpired:
+        return {"available": False, "gpus": [], "message": "nvidia-smi did not answer within 15 s."}
+    except FileNotFoundError as exc:
+        return {"available": False, "gpus": [], "message": str(exc)}
+    gpus = parse_gpus(proc.stdout)
+    if proc.returncode != 0 and not gpus:
+        return {"available": False, "gpus": [], "message": _tail(proc.stderr or proc.stdout or "nvidia-smi failed", 300)}
+    return {"available": True, "gpus": gpus, "message": ""}
+
+
+class _GpuWatch:
+    """The graphics cards of the machine of a lane, asked at most every few seconds."""
+
+    _gpus: tuple[float, dict[str, Any]] | None = None
+
+    def gpu_status(self, max_age: float = GPU_MAX_AGE) -> dict[str, Any]:
+        if self._gpus and time.monotonic() - self._gpus[0] < max_age:
+            return self._gpus[1]
+        result = read_gpus(self)  # type: ignore[arg-type]
+        self._gpus = (time.monotonic(), result)
+        return result
 
 
 def sim_key(sim: dict[str, Any]) -> str:
@@ -36,7 +103,7 @@ def _tail(text: str, limit: int = 500) -> str:
     return text.strip()[-limit:]
 
 
-class LocalLane:
+class LocalLane(_GpuWatch):
     """Runs the script with bash on the server, one process group per job."""
 
     def __init__(self, cfg: LaneConfig):
@@ -110,7 +177,7 @@ class LocalLane:
         return {"available": False, "message": "The queue of the machine is shown for Slurm lanes."}
 
 
-class SlurmLane:
+class SlurmLane(_GpuWatch):
     """Hands the script to sbatch, on the server itself or on ``cfg.ssh`` (one Slurm cluster per machine)."""
 
     def __init__(self, cfg: LaneConfig):

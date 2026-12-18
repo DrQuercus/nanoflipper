@@ -361,7 +361,7 @@ def browse_inputs(client: Any, args: Args) -> str:
       recognized. The simulation is queued only when queue is true: ask the person before queueing a long run.""",
       {"project": PROJECT, "title": _string("Title of the simulation"),
        "input_dir": _string("Absolute path of the folder of GROMACS inputs on the server"),
-       "lane": _string("Where it runs (see server_status); the default lane when left out"),
+       "lane": _string("Where it runs (see server_status); \"auto\" for the lane with room, the default lane when left out"),
        "structure": _string("Starting structure (.gro or .pdb file of the folder)"),
        "topology": _string("Topology (.top file of the folder)"),
        "index": _string("Index file (.ndx); an empty text for none"),
@@ -608,14 +608,15 @@ def wait_for_simulations(client: Any, args: Args) -> str:
 
 
 @tool("lane_overview", "Queue of a machine",
-      """What Slurm says of the machine of a lane: its partitions (state, time limit, CPUs used, GPUs) and every job
-      in its queue, the ones of other people and programs included. To choose where to run, or see why a run waits.""",
+      """What the machine of a lane says: the partitions of its Slurm (state, time limit, CPUs used, GPUs), every job
+      in its queue, the ones of other people and programs included, and each graphics card with its load, its memory
+      and who uses it. To choose where to run, or see why a run waits.""",
       {"lane": _string("Name of the lane (see server_status)")}, ["lane"])
 def lane_overview(client: Any, args: Args) -> str:
     lane = args.need("lane")
     data = client.request("GET", f"/api/lanes/{quote(lane, safe='')}/overview")
     if not data.get("available"):
-        return f"Lane {lane}: {data.get('message') or 'no overview'}"
+        return "\n".join([f"Lane {lane}: {data.get('message') or 'no overview'}", *gpu_lines(data.get("gpus"))])
     lines = [f"Slurm of lane {lane}:"]
     for part in data["partitions"]:
         nodes = ", ".join(f"{n} {state}" for state, n in part["nodes"].items())
@@ -625,7 +626,20 @@ def lane_overview(client: Any, args: Args) -> str:
     lines.append(f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} in its queue:" if jobs else "No job in its queue.")
     lines += [f"  {j['id']}  {j['state'].lower():<9} {j['user']:<12} {j['name']}  {'' if j['gres'] == 'N/A' else j['gres']}  "
               f"{j['elapsed']} of {j['time_limit']}" for j in jobs[:60]]
+    lines += gpu_lines(data.get("gpus"))
     return "\n".join(lines)
+
+
+def gpu_lines(status: Any) -> list[str]:
+    if not isinstance(status, dict) or not status.get("available"):
+        return []
+    lines = ["Graphics cards:" if status["gpus"] else "No graphics card on this machine."]
+    for gpu in status["gpus"]:
+        memory = f"{(gpu['memory_used_mb'] or 0) / 1024:.1f} of {(gpu['memory_total_mb'] or 0) / 1024:.1f} GB"
+        users = ", ".join(sorted({p["user"] or f"pid {p['pid']}" for p in gpu["processes"]})) or "free"
+        load = "–" if gpu["utilization"] is None else f"{gpu['utilization']:.0f} %"
+        lines.append(f"  GPU {gpu['index']} {gpu['name']}: load {load}, memory {memory}, used by: {users}")
+    return lines
 
 
 def skill_names() -> list[str]:

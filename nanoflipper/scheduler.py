@@ -8,13 +8,14 @@ import traceback
 from typing import Any
 
 from nanoflipper import jobscript
-from nanoflipper.lanes import sim_key
+from nanoflipper.lanes import AUTO, sim_key
 from nanoflipper.manager import ACTIVE, Manager
 
 log = logging.getLogger("nanoflipper.scheduler")
 
 LAUNCH_GRACE = 20.0   # seconds a job has to appear on its lane and write its first event
 STARTING_INTERVAL = 0.5
+PLACEMENT_MAX_AGE = 60.0   # how old what a machine said of its queue may be, to choose where a simulation goes
 REPORT_GRACE = 10.0   # seconds a job that left its lane has to show its last event (shared storage can lag)
 
 
@@ -116,17 +117,27 @@ class Scheduler:
         active = m.db.list_simulations(statuses=ACTIVE)
         quota = m.config.max_running_per_user
         for sim in queued:
+            owner = sim.get("created_by") or ""
+            over_quota = bool(quota and owner and sum(1 for s in active if s.get("created_by") == owner) >= quota)
+            if sim["lane"] == AUTO and not over_quota:
+                chosen = self._place(sim, active)
+                if chosen is None:
+                    self._message(sim, "Waiting for room on a lane")
+                    continue
+                resources = {**sim["resources"]}
+                resources.setdefault("num_cpus", m.lanes[chosen].cfg.cpus)
+                m.db.update_simulation(sim["project_uid"], sim["uid"], lane=chosen, resources=resources)
+                sim = {**sim, "lane": chosen, "resources": resources}
             lane = m.lanes.get(sim["lane"])
-            if lane is None:
+            if lane is None and sim["lane"] != AUTO:
                 self._message(sim, f"Unknown lane '{sim['lane']}'")
+                continue
+            if over_quota:
+                self._message(sim, f"Waiting: {owner} already runs {quota} simulation{'s' if quota > 1 else ''} (quota)")
                 continue
             cfg = lane.cfg
             if sum(1 for s in active if s["lane"] == cfg.name) >= cfg.max_jobs:
                 self._message(sim, f"Waiting for a free slot on lane '{cfg.name}'")
-                continue
-            owner = sim.get("created_by") or ""
-            if quota and owner and sum(1 for s in active if s.get("created_by") == owner) >= quota:
-                self._message(sim, f"Waiting: {owner} already runs {quota} simulation{'s' if quota > 1 else ''} (quota)")
                 continue
             need = int(sim["resources"].get("num_gpus", 0))
             gpus: list[int] = []
@@ -141,6 +152,32 @@ class Scheduler:
             launched = self._launch(sim, gpus)
             if launched is not None:
                 active.append(launched)
+
+    def _place(self, sim: dict[str, Any], active: list[dict[str, Any]]) -> str | None:
+        """The lane for a simulation that goes where there is room, or None when every lane is full: the one whose
+        machine has the fewest jobs waiting in its own queue, then the least used by nanoflipper."""
+        m = self.manager
+        need = int(sim["resources"].get("num_gpus", 0))
+        best: tuple[int, float, int] | None = None
+        chosen = None
+        for order, (name, lane) in enumerate(m.lanes.items()):
+            cfg = lane.cfg
+            running = sum(1 for s in active if s["lane"] == name)
+            if running >= cfg.max_jobs:
+                continue
+            if cfg.type == "local" and cfg.gpus and need > 0:
+                busy = {int(g) for s in active if s["lane"] == name for g in s.get("gpus") or []}
+                if len(cfg.gpus) - len(busy) < need:
+                    continue
+            waiting = 0
+            if cfg.type == "slurm":
+                overview = lane.overview(max_age=PLACEMENT_MAX_AGE)
+                if overview.get("available"):
+                    waiting = sum(1 for job in overview["jobs"] if job["state"] == "PENDING")
+            score = (waiting, running / max(1, cfg.max_jobs), order)
+            if best is None or score < best:
+                best, chosen = score, name
+        return chosen
 
     def _message(self, sim: dict[str, Any], message: str) -> None:
         if sim.get("message") != message:

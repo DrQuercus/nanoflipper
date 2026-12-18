@@ -49,6 +49,28 @@ export async function mount(ctx) {
         h('td', {}, job.elapsed), h('td', {}, job.time_limit))))));
   }
 
+  function gpuCards(status) {
+    if (!status || !status.available) return null;
+    if (!status.gpus.length) return h('div', { class: 'muted small', style: 'margin-top: 8px' }, 'No graphics card on this machine.');
+    const gb = (mb) => (mb === null ? '–' : (mb / 1024).toFixed(1));
+    return h('div', { class: 'gpus' }, status.gpus.map((gpu) => {
+      const used = gpu.utilization === null ? 0 : gpu.utilization;
+      const memory = gpu.memory_total_mb ? (100 * (gpu.memory_used_mb || 0)) / gpu.memory_total_mb : 0;
+      return h('div', { class: 'gpu' },
+        h('div', { class: 'gpu-head' }, h('b', {}, `GPU ${gpu.index}`), h('span', { class: 'muted' }, gpu.name),
+          h('span', { class: 'grow' }), gpu.temperature === null ? null : h('span', { class: 'muted' }, `${gpu.temperature} °C`)),
+        h('div', { class: 'meter' }, h('span', {}, 'Load'),
+          h('div', { class: 'progress', role: 'img', 'aria-label': `Load ${used} %` }, h('i', { style: `width: ${used}%` })),
+          h('b', {}, gpu.utilization === null ? '–' : `${used} %`)),
+        h('div', { class: 'meter' }, h('span', {}, 'Memory'),
+          h('div', { class: 'progress', role: 'img', 'aria-label': `Memory ${Math.round(memory)} %` }, h('i', { style: `width: ${memory}%` })),
+          h('b', {}, `${gb(gpu.memory_used_mb)} / ${gb(gpu.memory_total_mb)} GB`)),
+        h('div', { class: 'muted small' }, gpu.processes.length
+          ? gpu.processes.map((proc) => `${proc.user || 'pid ' + proc.pid} ${proc.command || ''}`.trim()).join(' · ')
+          : 'free'));
+    }));
+  }
+
   function laneBox(lane) {
     const slurm = lane.type === 'slurm';
     const overview = overviews[lane.name];
@@ -72,6 +94,8 @@ export async function mount(ctx) {
       admin && lane.registry && lane.registry.length
         ? h('div', { class: 'muted small', style: 'margin-top: 6px' }, `Software from the lab registry: ${lane.registry.join(', ')}`) : null,
       result ? h('pre', { class: 'out' }, result.output) : null,
+      overview && overview.gpus && overview.gpus.available ? h('div', { class: 'section' },
+        h('h4', {}, `Graphics cards of ${lane.machine || 'the server'}`), gpuCards(overview.gpus)) : null,
       slurm && overview && overview.available ? h('div', { class: 'section' }, h('h4', {}, `Slurm on ${lane.machine || 'the server'}`),
         partitions(overview), machineQueue(overview)) : null,
       slurm && overview && !overview.available ? h('div', { class: 'alert warn', style: 'margin: 10px 0 0' }, overview.message) : null);
@@ -92,7 +116,7 @@ export async function mount(ctx) {
             : h('span', { class: 'muted' }, 'in a project of someone else')),
           h('td', {}, entry.created_by || ''),
           h('td', {}, entry.lane),
-          h('td', {}, (entry.gpus || []).length ? entry.gpus.join(', ') : String(entry.num_gpus)),
+          h('td', { class: 'nowrap' }, (entry.gpus || []).length ? `GPU ${entry.gpus.join(', ')}` : entry.num_gpus ? `${entry.num_gpus} GPU${entry.num_gpus === 1 ? '' : 's'}` : 'none'),
           h('td', { class: 'nowrap' }, fmtDate(entry.started_at || entry.queued_at)),
           h('td', { class: 'msg' }, entry.message || ''))))))
       : h('div', { class: 'empty' }, 'Nothing waits or runs.'));
@@ -114,7 +138,7 @@ export async function mount(ctx) {
     lanes = newLanes;
     let changed = false;
     if (withOverview) {
-      await Promise.all(lanes.filter((lane) => lane.type === 'slurm').map(async (lane) => {
+      await Promise.all(lanes.map(async (lane) => {
         const overview = await api(`/api/lanes/${encodeURIComponent(lane.name)}/overview`)
           .catch((error) => ({ available: false, message: error.message }));
         changed = changed || JSON.stringify(overviews[lane.name]) !== JSON.stringify(overview);

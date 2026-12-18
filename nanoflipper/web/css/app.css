@@ -309,3 +309,12 @@ pre.out { background: var(--surface-2); font: 12px/1.45 var(--mono); padding: 8p
 .vw-top .btn { background: #1d3354; color: #fff; border-color: rgba(255, 255, 255, .2); }
 .vw-top .btn:hover { background: #24406a; }
 .vw-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+/* graphics cards of a machine --------------------------------------------------- */
+.gpus { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.gpu { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+.gpu-head { display: flex; align-items: baseline; gap: 6px; font-size: 13px; min-width: 0; }
+.gpu-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.meter { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.meter b { color: var(--ink-1); font-weight: 600; }
+.meter .progress { height: 6px; border-radius: 3px; }

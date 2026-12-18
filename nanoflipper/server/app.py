@@ -356,8 +356,10 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
 
     @app.get("/api/lanes/{name}/overview")
     def lane_overview(request: Request, name: str) -> dict[str, Any]:
+        """What the machine of a lane says: its Slurm (partitions, queue of everybody) and its graphics cards."""
         current_user(request)
-        return lane_named(name).overview()
+        lane = lane_named(name)
+        return {**lane.overview(), "gpus": lane.gpu_status()}
 
     @app.get("/api/queue")
     def queue(request: Request) -> list[dict[str, Any]]:

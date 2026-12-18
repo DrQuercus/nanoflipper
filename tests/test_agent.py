@@ -164,7 +164,10 @@ def test_mistakes_are_answered_with_what_to_do(make_app, inputs):
         assert error and expected in text, (name, text)
     text, error = call(client, "list_projects", {"colour": "blue"})
     assert not error and "Ignored unknown argument: colour" in text
-    assert "The queue of the machine is shown for Slurm lanes" in call(client, "lane_overview", {"lane": "local"})[0]
+    local, _ = call(client, "lane_overview", {"lane": "local"})
+    assert "The queue of the machine is shown for Slurm lanes" in local and "Graphics cards:" in local
+    auto, error = call(client, "create_simulation", {"project": "P1", "title": "Anywhere", "input_dir": str(inputs), "lane": "auto"})
+    assert not error and "on lane auto" in auto
 
 
 def test_an_agent_has_the_rights_of_its_token_and_no_more(make_app, cryoplug, inputs, monkeypatch):
@@ -197,6 +200,7 @@ def test_the_slurm_queue_of_a_lane(make_app):
     client = make_app(lanes=[{"name": "rfhpc6", "type": "slurm", "ssh": "nanoflipper@rfhpc6", "partition": "gpu"}])
     text, error = call(client, "lane_overview", {"lane": "rfhpc6"})
     assert not error and "partition gpu (default): up" in text and "GPUs gpu:a40:4" in text
+    assert "GPU 0 NVIDIA RTX A5000: load 87 %, memory 5.2 of 24.0 GB, used by: root" in text and "GPU 1" in text and "used by: free" in text
     assert "Slurm on rfhpc6, partition gpu, time limit 24:00:00" in call(client, "server_status")[0]
 
 

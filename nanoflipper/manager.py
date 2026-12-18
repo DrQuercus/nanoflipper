@@ -16,7 +16,7 @@ from nanoflipper import gmxfiles, jobscript
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
 from nanoflipper.jobscript import EVENTS, FILE_RE, LOG, SAFE_PATH_RE, SCRIPT, SpecError
-from nanoflipper.lanes import LaneError, LocalLane, Registry, SlurmLane, make_lane
+from nanoflipper.lanes import AUTO, LaneError, LocalLane, Registry, SlurmLane, make_lane
 
 ACTIVE = ("launched", "running")
 TERMINAL = ("completed", "failed", "killed")
@@ -273,10 +273,18 @@ class Manager:
         return sim
 
     def check_resources(self, lane_name: Any, resources: Any) -> tuple[str, dict[str, Any]]:
-        try:
-            lane = self.config.lane(str(lane_name) if lane_name else None)
-        except KeyError:
-            raise ManagerError(f"Unknown lane '{lane_name}' (lanes: {', '.join(l.name for l in self.config.lanes)})") from None
+        """The lane and the resources of a simulation, checked. The lane "auto" is chosen when the simulation is
+        launched: what depends on the lane (its number of CPU threads) is then filled in at that moment."""
+        from nanoflipper.config import MEM_RE, TIME_RE, WORD_RE
+
+        auto = str(lane_name or "").strip().lower() == AUTO
+        lane = None
+        if not auto:
+            try:
+                lane = self.config.lane(str(lane_name) if lane_name else None)
+            except KeyError:
+                names = ", ".join(l.name for l in self.config.lanes)
+                raise ManagerError(f"Unknown lane '{lane_name}' (lanes: {names}, or auto)") from None
         resources = resources if isinstance(resources, dict) else {}
         unknown = set(resources) - {"num_gpus", "num_cpus", "time", "mem", "partition"}
         if unknown:
@@ -288,19 +296,18 @@ class Manager:
                 raise ManagerError(f"{key} must be an integer between {low} and {high}")
             return value
 
-        out: dict[str, Any] = {"num_gpus": number("num_gpus", 1 if lane.type == "slurm" or lane.gpus else 0, 0, 16),
-                               "num_cpus": number("num_cpus", lane.cpus, 1, 1024)}
-        if lane.type == "local" and lane.gpus and out["num_gpus"] > len(lane.gpus):
+        out: dict[str, Any] = {"num_gpus": number("num_gpus", 1 if lane is None or lane.type == "slurm" or lane.gpus else 0, 0, 16)}
+        if lane is not None or "num_cpus" in resources:
+            out["num_cpus"] = number("num_cpus", lane.cpus if lane else 1, 1, 1024)
+        if lane is not None and lane.type == "local" and lane.gpus and out["num_gpus"] > len(lane.gpus):
             raise ManagerError(f"Lane '{lane.name}' has {len(lane.gpus)} GPU(s)")
-        from nanoflipper.config import MEM_RE, TIME_RE, WORD_RE
-
         for key, pattern in (("time", TIME_RE), ("mem", MEM_RE), ("partition", WORD_RE)):
             value = str(resources.get(key) or "").strip()
             if value and not pattern.fullmatch(value):
                 raise ManagerError(f"{key}: {value!r} is not accepted")
             if value:
                 out[key] = value
-        return lane.name, out
+        return (lane.name if lane else AUTO), out
 
     def create_simulation(self, project_uid: str, *, title: Any, input_dir: Any, roots: list[Path], structure: Any = "",
                           topology: Any = "", index: Any = None, steps: Any = None, maxwarn: Any = 0, lane: Any = None,
@@ -386,7 +393,7 @@ class Manager:
                 raise ManagerError(f"{project_uid}/{uid} is already {sim['status']}", 409)
             if sim["status"] == "completed":
                 raise ManagerError(f"{project_uid}/{uid} is completed", 409)
-            if sim["lane"] not in self.lanes:
+            if sim["lane"] not in self.lanes and sim["lane"] != AUTO:
                 raise ManagerError(f"Lane '{sim['lane']}' no longer exists", 409)
             self.db.update_simulation(project_uid, uid, status="queued", queued_at=time.time(), ended_at=None, error="",
                                       message="Queued", kill_requested_at=None, pid=None, cluster_job_id=None, gpus=[])

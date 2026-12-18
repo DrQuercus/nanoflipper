@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Fake nvidia-smi: two cards, one process on the first (pid 1, which ps always knows). FAKE_NVIDIA_FAIL: no driver."""
+import os
+import sys
+
+if os.environ.get("FAKE_NVIDIA_FAIL"):
+    print("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.", file=sys.stderr)
+    sys.exit(9)
+query = next((a for a in sys.argv[1:] if a.startswith("--query-")), "")
+if query.startswith("--query-gpu="):
+    print("0, GPU-aaaa, NVIDIA RTX A5000, 87, 5321, 24564, 71")
+    print("1, GPU-bbbb, NVIDIA RTX A5500, 0, 12, 24564, [N/A]")
+elif query == "--query-compute-apps=pid":
+    print(1)
+elif query.startswith("--query-compute-apps="):
+    print("GPU-aaaa, 1, 5300")
+else:
+    print("fake nvidia-smi")

@@ -61,7 +61,9 @@ export function newSimulationDialog(ctx, project) {
   const index = h('input', { id: 'ns-index', type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'none' });
   const maxwarn = h('input', { id: 'ns-maxwarn', type: 'number', min: '0', max: '20', value: '0' });
   const lane = h('select', { id: 'ns-lane', onchange: laneChanged },
+    lanes.length > 1 ? h('option', { value: 'auto' }, 'Automatic: where there is room') : null,
     lanes.map((l) => h('option', { value: l.name }, `${l.name}${l.machine ? ` (${l.machine})` : ''}`)));
+  lane.value = lanes[0].name;
   const gpus = h('input', { id: 'ns-gpus', type: 'number', min: '0', max: '16' });
   const cpus = h('input', { id: 'ns-cpus', type: 'number', min: '1', max: '1024' });
   const time = h('input', { id: 'ns-time', type: 'text', autocomplete: 'off', spellcheck: 'false' });
@@ -80,12 +82,14 @@ export function newSimulationDialog(ctx, project) {
   }
 
   function laneChanged() {
+    const auto = lane.value === 'auto';
     const chosen = lanes.find((l) => l.name === lane.value) || lanes[0];
-    const slurm = chosen.type === 'slurm';
-    gpus.value = slurm || chosen.gpus.length ? 1 : 0;
-    cpus.value = chosen.cpus;
+    const slurm = auto ? lanes.some((l) => l.type === 'slurm') : chosen.type === 'slurm';
+    gpus.value = auto || slurm || chosen.gpus.length ? 1 : 0;
+    cpus.value = auto ? '' : chosen.cpus;
+    cpus.placeholder = auto ? 'of the lane' : '';
     time.value = '';
-    time.placeholder = chosen.time_limit;
+    time.placeholder = auto ? 'of the lane' : chosen.time_limit;
     timeField.hidden = !slurm;
   }
 
@@ -162,7 +166,8 @@ export function newSimulationDialog(ctx, project) {
   submit.addEventListener('click', async () => {
     error.hidden = true;
     submit.disabled = true;
-    const resources = { num_gpus: Number(gpus.value), num_cpus: Number(cpus.value) };
+    const resources = { num_gpus: Number(gpus.value) };
+    if (cpus.value.trim()) resources.num_cpus = Number(cpus.value);
     if (time.value.trim() && !timeField.hidden) resources.time = time.value.trim();
     const body = {
       title: title.value.trim(), input_dir: folder.path, structure: structure.value, topology: topology.value,

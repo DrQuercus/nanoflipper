@@ -316,7 +316,7 @@ def test_bad_simulation_requests_say_what_to_fix(make_app, inputs):
     client = make_app()
     client.post("/api/projects", json={"title": "Membranes"})
     for body, message in (({"title": "x", "input_dir": "/etc"}, "outside the folders"),
-                          ({"title": "x", "input_dir": str(inputs), "lane": "rfws"}, "Unknown lane 'rfws' (lanes: local)"),
+                          ({"title": "x", "input_dir": str(inputs), "lane": "rfws"}, "Unknown lane 'rfws' (lanes: local, or auto)"),
                           ({"title": "x", "input_dir": str(inputs), "command": "id"}, "Unknown field(s): command"),
                           ({"title": "x", "input_dir": str(inputs), "steps": ["nope.mdp"]}, "nope.mdp is not in")):
         answer = client.post("/api/projects/P1/simulations", json=body)
