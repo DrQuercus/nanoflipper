@@ -352,13 +352,14 @@ def test_a_simulation_is_analysed_from_its_page(page, server, inputs):
     assert "S2 step10_npt (completed)" in page.text_content(".page")
 
 
+@browser
 def test_replicas_are_asked_from_the_page_of_a_simulation(page, server, inputs):
     import httpx
 
     (inputs / "step2_nvt.mdp").write_text("integrator = md\ndt = 0.002\nnsteps = 5000\ngen_vel = yes\ngen_seed = 7\n")
     made = httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs)}).json()
     page.goto(f"{server}/#/projects/P1/{made['uid']}")
-    page.click('button:has-text("Replicas")')
+    page.click('.actions button:has-text("Replicas")')
     page.fill("#f-count", "3")
     assert page.is_checked("#f-queue")
     page.click('button:has-text("Create the replicas")')
@@ -378,8 +379,40 @@ def test_replicas_are_asked_from_the_page_of_a_simulation(page, server, inputs):
     row = page.text_content(".page dl.kv")
     assert "S1 (the first run, not queued)" in row and "S2 (completed)" in row and "S4 (completed)" in row
     # a number that makes no sense stays in the dialog, with its reason
-    page.click('button:has-text("Replicas")')
+    page.click('.actions button:has-text("Replicas")')
     page.fill("#f-count", "0")
     page.click('button:has-text("Create the replicas")')
     page.wait_for_selector(".modal .alert.error:not([hidden])")
     assert "from 1 to 20" in page.text_content(".modal .alert.error")
+
+
+@browser
+def test_replicas_are_compared_and_a_chart_is_saved_as_a_figure(page, server, inputs):
+    import httpx
+
+    httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True})
+    httpx.post(f"{server}/api/projects/P1/simulations/S1/replicas", json={"count": 1, "queue": True})
+    for _ in range(300):
+        if all(httpx.get(f"{server}/api/projects/P1/simulations/{uid}").json()["status"] == "completed" for uid in ("S1", "S2")):
+            break
+        time.sleep(0.1)
+    page.goto(f"{server}/#/projects/P1/S1")
+    page.click('button[role=tab]:has-text("Replicas")')
+    page.wait_for_selector("table.data tbody tr >> nth=1")
+    assert "Compared on step10_npt: 0 of them have a completed analysis of it." in page.text_content(".page")
+    assert "No replica has a completed analysis of this step yet" in page.text_content(".page")
+    page.click('button:has-text("Analyse them all")')
+    page.wait_for_selector(".plots figure", timeout=60000)
+    page.wait_for_function("document.querySelectorAll('table.data tbody tr td:nth-child(4) a').length === 2", timeout=60000)
+    rows = page.eval_on_selector_all("table.data tbody tr", "rows => rows.map(r => [...r.children].map(c => c.textContent.trim()))")
+    assert [row[0] for row in rows] == ["S1 first run", "S2"] and [row[3] for row in rows] == ["S3", "S4"]
+    foot = page.text_content("table.data tfoot")
+    assert "Mean between the replicas" in foot and "±" in foot
+    figure = page.locator("#content .plots figure").filter(has_text="RMSD of the backbone")
+    assert figure.locator(".plot-legend").text_content().count("S") == 2          # one entry for each replica, named
+    with page.expect_download() as download:
+        figure.locator('button:has-text("SVG")').click()
+    saved = Path(download.value.path()).read_text()
+    assert download.value.suggested_filename == "RMSD_of_the_backbone.svg" and saved.startswith('<?xml version="1.0" encoding="UTF-8"?>')
+    assert 'xmlns="http://www.w3.org/2000/svg"' in saved and "RMSD of the backbone (nm)" in saved and ">S1<" in saved and ">S2<" in saved
+    assert saved.count("<path") == 2 and 'stroke="rgb(' in saved and "var(--" not in saved       # the colours are written, not named

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import mimetypes
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -44,10 +45,14 @@ class _Chunks:
         return data
 
 
-def zip_stream(files: list[tuple[Path, str]]):
-    """The bytes of a zip archive of ``files`` (path, name in the archive). Text is compressed, the rest stored."""
+def zip_stream(files: list[tuple[Path, str]], texts: list[tuple[str, str]] | None = None):
+    """The bytes of a zip archive of ``files`` (path, name in the archive), after ``texts`` (name, content) written
+    as they are given. Text is compressed, the rest stored."""
     chunks = _Chunks()
     with zipfile.ZipFile(chunks, "w", allowZip64=True) as archive:
+        for name, content in texts or []:
+            archive.writestr(zipfile.ZipInfo(name, time.localtime()[:6]), content, compress_type=zipfile.ZIP_DEFLATED)
+            yield chunks.take()
         for path, name in files:
             try:
                 info = zipfile.ZipInfo.from_file(path, name)
@@ -364,6 +369,13 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
             scheduler.wake()
         return {"simulations": [manager.describe(sim, detail=False) for sim in sims], "notes": made["notes"]}
 
+    @app.get("/api/projects/{puid}/simulations/{suid}/family")
+    def family_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        """A simulation and its replicas compared: state of each, curves of their analyses on one axis, and the mean
+        and spread of each number between the replicas."""
+        project_for(request, puid)
+        return manager.family_results(puid, suid)
+
     @app.get("/api/projects/{puid}/simulations/{suid}/results")
     def analysis_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
         """What an analysis found: curves ready to draw and the numbers that sum them up."""
@@ -416,6 +428,16 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     def simulation_files(request: Request, puid: str, suid: str) -> list[dict[str, Any]]:
         project_for(request, puid)
         return manager.list_files(puid, suid)
+
+    @app.get("/api/projects/{puid}/archive")
+    def project_archive(request: Request, puid: str) -> StreamingResponse:
+        """The whole project as a zip file: every run folder without trajectories and checkpoints, and project.json,
+        which tells what each simulation is (recipe of a build, steps, replicas, what an analysis read)."""
+        project_for(request, puid)
+        files, manifest = manager.project_archive(puid)
+        audit(request, "export_project", puid, f"{len(files)} files")
+        return StreamingResponse(zip_stream(files, [(f"{puid}/project.json", manifest)]), media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="{puid}.zip"'})
 
     @app.get("/api/projects/{puid}/simulations/{suid}/archive")
     def simulation_archive(request: Request, puid: str, suid: str, trajectories: bool = False) -> StreamingResponse:

@@ -93,6 +93,12 @@ inputs, each drawing its own starting velocities (random seeds fixed in the `.md
 says so; it also says when no step draws velocities, in which case the copies are not independent). Replicas
 multiply the GPU time: ask before queueing them, as for any production run.
 
+`compare_replicas` sets a simulation and its replicas side by side on their production step: the numbers of the
+latest analysis of each, and the mean of each number between the replicas with its standard deviation and standard
+error. Run `analyze_simulation` on each replica first (same step). When you report a result from replicas, give the
+mean with its standard error and the number of replicas, and do not call a difference smaller than the spread an
+effect. Three replicas give a rough spread, not a precise one: say so.
+
 ## Rules
 
 - **Ask before queueing** a production run or several simulations at once: GPUs are shared by the whole lab, and

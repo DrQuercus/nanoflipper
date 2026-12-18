@@ -95,6 +95,9 @@ export async function mount(ctx, puid) {
       h('div', { class: 'actions' },
         button('New simulation', { iconName: 'plus', kind: 'primary', onclick: () => newSimulationDialog(ctx, project) }),
         h('a', { class: 'btn', href: `#/projects/${puid}/build`, title: 'Build a system from a recipe: protein in water, Martini membrane' }, 'Build a system'),
+        h('a', { class: 'btn', href: `/api/projects/${encodeURIComponent(puid)}/archive`,
+          title: 'The whole project as one zip file: inputs, recipes, scripts, logs, energies and results of every simulation, without the trajectories' },
+        'Export'),
         project.can_manage ? button('Edit', { iconName: 'edit', onclick: editProject }) : null,
         project.can_manage ? button('Remove', { iconName: 'trash', kind: 'danger', onclick: removeProject }) : null));
   }

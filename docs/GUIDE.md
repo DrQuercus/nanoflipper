@@ -16,6 +16,11 @@ y lancent des simulations. Les autres ne le voient pas.
 
 « Remove » retire un projet ou une simulation de nanoflipper **sans rien supprimer du disque**.
 
+« Export », sur la page d'un projet, le télécharge en entier dans un zip : pour chaque simulation, build et analyse,
+ses entrées, le script qui a tourné, ses journaux, ses énergies et ses résultats, **sans les trajectoires ni les
+points de reprise** ; et un fichier `project.json` qui dit ce qu'est chacun (recette d'un build, étapes, réplica de
+quoi, analyse de quoi). C'est ce qu'il faut pour archiver un travail ou le joindre à un article.
+
 ## Lancer une simulation
 
 Une simulation part d'un dossier d'entrées GROMACS : une structure, une topologie, souvent un index, et un fichier
@@ -44,7 +49,8 @@ La page d'une simulation montre :
 - **Steps** : chaque étape, son état, sa durée et sa vitesse ;
 - **Curves** : température, pression, énergie potentielle, densité, dimensions de la boîte ; « More » ajoute n'importe
   quel autre terme du fichier d'énergie. Survoler une courbe donne la valeur ; « Table » donne les nombres et un export
-  CSV. Les longues séries sont affichées en moyennes par blocs ;
+  CSV ; « SVG » enregistre la figure telle qu'elle est dessinée, avec son titre et sa légende, pour un rapport ou une
+  diapositive. Les longues séries sont affichées en moyennes par blocs ;
 - **Log** : la sortie de grompp et de mdrun ;
 - **Files** : les fichiers du dossier, à ouvrir ou télécharger un par un, ou tous ensemble en un zip (sans les
   trajectoires par défaut) ;
@@ -74,6 +80,11 @@ des copies : mêmes entrées, mêmes étapes, chacune dans son dossier, et lanc�
 - Un réplica repart des **entrées**, jamais des résultats : on peut en demander que la simulation soit finie, en
   cours ou pas encore lancée. Si elle a été prolongée, ses réplicas ont sa nouvelle durée.
 - La page de chaque membre de la famille liste les autres (« Replicas », « Replica of »).
+- L'onglet **Replicas** les **compare** sur la dernière étape de dynamique (la production) : l'état de chacun, les
+  nombres de sa dernière analyse, et en pied de tableau la **moyenne entre réplicas ± l'erreur standard** (l'écart-type
+  est dans l'infobulle). Les courbes de tous sont superposées, chaque réplica gardant sa couleur d'un graphique à
+  l'autre (huit courbes au plus ; au-delà, le tableau reste complet). « Analyse them all » lance l'analyse de cette
+  étape pour tous ceux qui l'ont commencée. Une différence plus petite que cet écart n'est pas un effet.
 
 ## Analyser une trajectoire
 

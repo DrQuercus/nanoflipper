@@ -221,7 +221,9 @@ protéine ; densité, épaisseur et aire par lipide s'il y a une bicouche) et l'
 
 **Réplicas** : sur la même simulation, « Replicas », deux copies, lancées. Attendu : deux nouvelles simulations
 « · replica 2 » et « · replica 3 » qui refont toutes les étapes ; leurs courbes de température suivent la même
-moyenne sans se superposer point par point.
+moyenne sans se superposer point par point. Une fois terminées, onglet **Replicas** de l'une d'elles, « Analyse them
+all » : attendu, le tableau se remplit, avec en pied la moyenne entre réplicas ± l'erreur standard, et les courbes des
+trois superposées. « SVG » sur une courbe enregistre la figure ; « Export » sur la page du projet le télécharge en zip.
 
 **Notifications** (facultatif) : créer un webhook entrant dans la messagerie du labo, puis dans `deploy/config.toml` :
 

@@ -86,6 +86,7 @@ class Manager:
         self.registry = Registry(config.registry_command, config.registry_cache_seconds)
         self.energies = gmxfiles.EdrCache()
         self.notifier = Notifier(config.notify, config.public_url)
+        self._family_cache: dict[tuple[str, str, Any], dict[str, Any]] = {}   # the results of completed analyses, read once
         self._samples: dict[str, list[tuple[float, int]]] = {}   # running step -> (clock, MD step) read from its log
         self._sampled_at: dict[str, float] = {}
         self._progress_lock = threading.Lock()
@@ -745,6 +746,57 @@ class Manager:
                 pass
         return {"uid": uid, "parent": spec["parent"], "step": spec["step"], "status": sim["status"], "results": out}
 
+    def family_results(self, project_uid: str, uid: str) -> dict[str, Any]:
+        """A simulation and its replicas side by side: where each one is, what the latest completed analysis of each
+        found, the curves of all on one axis, and for each number its mean and spread between the replicas. What is
+        compared is the last dynamics step of the protocol (the production): analyses of other steps are left out."""
+        sim = self.simulation(project_uid, uid)
+        if (sim["spec"].get("kind") or "simulation") != "simulation":
+            raise ManagerError(f"{uid} is not a simulation: replicas are simulations")
+        first = sim["spec"].get("replica_of") or uid
+        sims = sorted(self.db.list_simulations(project_uid), key=lambda one: one["num"])
+        family = [one for one in sims if (one["spec"].get("kind") or "simulation") == "simulation"
+                  and (one["uid"] == first or one["spec"].get("replica_of") == first)]
+        moving = [step["name"] for step in sim["spec"]["steps"] if step.get("kind") == "md"]
+        step = moving[-1] if moving else None
+        members, found = [], {}
+        for one in family:
+            mine = [other for other in sims if other["spec"].get("kind") == "analysis" and other["spec"].get("parent") == one["uid"]
+                    and other["spec"].get("step") == step]
+            done = [other for other in mine if other["status"] == "completed"]
+            told = self.describe(one, detail=False)
+            entry = {"uid": one["uid"], "title": one["title"], "status": one["status"], "progress": told["progress"],
+                     "replica": one["spec"].get("replica") or 1, "analysis": done[-1]["uid"] if done else None,
+                     "analysing": any(other["status"] in ("building", "queued", *ACTIVE) for other in mine),
+                     "has_trajectory": any(s["name"] == step and s.get("state") not in (None, "pending") for s in one.get("steps") or [])}
+            if done:
+                key = (project_uid, done[-1]["uid"], done[-1].get("ended_at"))
+                if key not in self._family_cache:
+                    if len(self._family_cache) > 200:
+                        self._family_cache.clear()
+                    self._family_cache[key] = self.analysis_results(project_uid, done[-1]["uid"])["results"]
+                found[one["uid"]] = self._family_cache[key]
+            members.append(entry)
+        curves = {}
+        for key in ("rmsd", "rmsd_ligands", "gyration", "area"):
+            have = [(member, found[member][key]) for member in found if key in found[member]]
+            if not have:
+                continue
+            grid = max((result["x"] for _, result in have), key=len)       # the longest run gives the axis
+            curves[key] = {"title": have[0][1]["title"], "unit": have[0][1]["unit"], "xunit": have[0][1]["xunit"], "x": grid,
+                           "series": [{"uid": member, "y": _on_grid(result["x"], result["y"], grid)} for member, result in have]}
+        numbers = []
+        for key, title, unit, read in (
+                ("rmsd", "RMSD of the backbone, second half of the run", "nm", lambda r: (r.get("rmsd") or {}).get("mean_second_half")),
+                ("rmsd_ligands", "RMSD of the small molecules, second half", "nm", lambda r: (r.get("rmsd_ligands") or {}).get("mean_second_half")),
+                ("gyration", "Radius of gyration, second half", "nm", lambda r: (r.get("gyration") or {}).get("mean_second_half")),
+                ("thickness", "Thickness of the bilayer", "nm", lambda r: (r.get("density") or {}).get("thickness_nm")),
+                ("area", "Area per phospholipid, second half", "nm²", lambda r: (r.get("area") or {}).get("mean_second_half"))):
+            values = {member: read(results) for member, results in found.items() if read(results) is not None}
+            if values:
+                numbers.append({"key": key, "title": title, "unit": unit, "values": values, **_spread(list(values.values()))})
+        return {"first": first, "step": step, "members": members, "curves": curves, "numbers": numbers}
+
     def queue(self, project_uid: str, uid: str) -> dict[str, Any]:
         """Queue a new simulation, or continue one that stopped (failed, killed): finished steps are not run again."""
         with self.lock:
@@ -1022,6 +1074,39 @@ class Manager:
             out.append((run_dir / entry["path"], f"{project_uid}-{uid}/{entry['path']}"))
         return out
 
+    def project_archive(self, project_uid: str) -> tuple[list[tuple[Path, str]], str]:
+        """A whole project to take away: the files of every run folder but trajectories and checkpoints, and a
+        description of the project (its simulations, their recipes, steps and family ties) as JSON text."""
+        from nanoflipper import __version__
+
+        project = self.project(project_uid)
+        files: list[tuple[Path, str]] = []
+        sims = []
+        for sim in sorted(self.db.list_simulations(project_uid), key=lambda one: one["num"]):
+            spec = sim.get("spec") or {}
+            run_dir = self.sim_dir(project, sim["uid"])
+            for entry in self.list_files(project_uid, sim["uid"]):
+                name = Path(entry["path"]).name
+                if name.startswith("#") or name.endswith((".preview.gro", ".preview.tmp.gro")) or name.endswith(HEAVY_SUFFIXES):
+                    continue
+                files.append((run_dir / entry["path"], f"{project_uid}/{sim['uid']}/{entry['path']}"))
+            one = {key: sim.get(key) for key in ("uid", "title", "status", "lane", "resources", "created_by", "created_at", "started_at",
+                                                 "ended_at", "launches", "message", "error")}
+            one["kind"] = spec.get("kind") or "simulation"
+            one["steps"] = [{key: step.get(key) for key in ("name", "kind", "state", "mdp", "nsteps", "dt_ps", "time_ps", "title") if key in step}
+                            for step in sim.get("steps") or []]
+            for key in ("structure", "topology", "index", "maxwarn", "imported_from", "replica_of", "replica", "parent", "step",
+                        "builder", "recipe"):
+                if spec.get(key) not in (None, ""):
+                    one[key] = spec[key]
+            sims.append(one)
+        manifest = {"nanoflipper": __version__, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "project": {key: project.get(key) for key in ("uid", "title", "description", "owner", "members", "created_at")},
+                    "note": "Every simulation has its folder: inputs, job.sh (the script that ran), job.log, events.tsv, the files "
+                            "GROMACS wrote. Trajectories (.xtc, .trr, .tng) and checkpoints (.cpt) are left out.",
+                    "simulations": sims}
+        return files, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
     def log_tail(self, project_uid: str, uid: str, max_bytes: int = 60_000) -> dict[str, Any]:
         """The end of job.log (what the script, grompp and mdrun printed)."""
         run_dir = self.sim_dir(self.project(project_uid), uid)
@@ -1081,6 +1166,38 @@ class Manager:
 
 
 __all__ = ["ACTIVE", "EVENTS", "Manager", "ManagerError", "TERMINAL"]
+
+
+def _spread(values: list[float]) -> dict[str, Any]:
+    """Mean of a number over replicas, with its standard deviation and the standard error of the mean (from two on)."""
+    n = len(values)
+    mean = sum(values) / n
+    out: dict[str, Any] = {"n": n, "mean": round(mean, 4), "sd": None, "sem": None}
+    if n > 1:
+        sd = (sum((value - mean) ** 2 for value in values) / (n - 1)) ** 0.5
+        out.update(sd=round(sd, 4), sem=round(sd / n ** 0.5, 4))
+    return out
+
+
+def _on_grid(x: list[float], y: list[float], grid: list[float]) -> list[float | None]:
+    """A curve read at the points of another axis: as it is when it shares them (a shorter run of the same protocol),
+    interpolated between its own points otherwise, and nothing outside what it covers."""
+    if len(x) <= len(grid) and all(abs(a - b) <= 1e-6 * max(1.0, abs(b)) for a, b in zip(x, grid)):
+        return [*y, *([None] * (len(grid) - len(y)))]
+    out: list[float | None] = []
+    at = 0
+    for point in grid:
+        if not x or point < x[0] or point > x[-1]:
+            out.append(None)
+            continue
+        while at + 1 < len(x) and x[at + 1] < point:
+            at += 1
+        if at + 1 >= len(x) or x[at + 1] == x[at]:
+            out.append(y[min(at, len(y) - 1)])
+        else:
+            share = (point - x[at]) / (x[at + 1] - x[at])
+            out.append(round(y[at] + share * (y[at + 1] - y[at]), 6))
+    return out
 
 
 def _safe_member(name: str) -> Path | None:

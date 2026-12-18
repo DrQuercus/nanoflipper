@@ -20,11 +20,12 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 | **Durer** | Les longues simulations se découpent en jobs sous la limite de temps et s'enchaînent seules. Arrêt propre, reprise au point de contrôle, prolongation. |
 | **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal ; dernière image en 3D pendant le calcul. |
 | **Analyser** | Un bouton lance l'analyse d'une trajectoire comme un job : RMSD (protéine, ligands), fluctuation par résidu, rayon de giration, densité à travers la bicouche et son épaisseur, aire par lipide, et un **film** de la trajectoire lu dans le navigateur. |
-| **Répéter** | Des **réplicas** d'une simulation en un clic : mêmes entrées, vitesses de départ tirées indépendamment (les graines fixées dans les `.mdp` sont libérées). |
+| **Répéter** | Des **réplicas** d'une simulation en un clic : mêmes entrées, vitesses de départ tirées indépendamment (les graines fixées dans les `.mdp` sont libérées). Un onglet les **compare** : courbes superposées, moyenne et erreur standard de chaque grandeur entre réplicas. |
+| **Exporter** | Chaque courbe en figure SVG ou en CSV ; les résultats d'une simulation, ou un **projet entier** (entrées, recettes, scripts, journaux, énergies, analyses, avec sa description), en un zip. |
 | **Prévenir** | Un webhook (Mattermost, Slack, Rocket.Chat…) reçoit un message quand un job se termine, échoue ou est arrêté par sa machine. |
 | **Machines** | Les cartes graphiques de chaque machine (charge, mémoire, qui s'en sert) et sa file Slurm. |
 | **Comptes** | Ceux de CryoPlug : rien à créer, pas de mot de passe propre. Projets partagés entre membres. |
-| **IA** | Un serveur MCP de 24 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
+| **IA** | Un serveur MCP de 25 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, compare, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
 
 Rien n'est installé sur les machines de calcul : un job est un script bash, écrit dans le dossier de la simulation
 sur le stockage partagé, qui rend compte par des fichiers. Rien n'est jamais supprimé du disque.
@@ -170,7 +171,8 @@ Vérifié avec les vrais outils, pendant le développement et en CI :
 - PROPKA 3.5 : états de protonation à un pH donné ; coiffes ACE et NME aux coupures (OmpA, six coiffes) ;
 - les analyses avec les outils de GROMACS sur une vraie trajectoire (rhodopsine en membrane) : RMSD, RMSF, rayon de
   giration, densité, épaisseur, aire par lipide, film ;
-- les réplicas : entrées recopiées, graines libérées, simulations indépendantes menées à leur terme ;
+- les réplicas : entrées recopiées, graines libérées, simulations indépendantes menées à leur terme, puis comparées
+  (trois réplicas d'une protéine avec ses ligands : RMSD, rayon de giration, moyenne et erreur standard) ;
 - la recherche de l'orientation d'une protéine dans la membrane, comparée à OPM sur dix protéines : 6° d'écart en
   moyenne, 12° au pire ;
 - le serveur MCP, avec le SDK MCP officiel, en HTTP et en stdio ;

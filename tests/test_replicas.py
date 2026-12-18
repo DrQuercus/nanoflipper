@@ -173,3 +173,53 @@ def test_gromacs_replicas_of_a_seeded_run_part_from_each_other(tmp_path):
         for running in manager.db.list_simulations(statuses=("launched", "running")):
             manager.lanes[running["lane"]].kill(running)
         manager.db.close()
+
+
+# ------------------------------------------------------ replicas side by side
+def test_the_numbers_of_replicas_are_set_side_by_side(make_app, inputs):
+    from nanoflipper.manager import _on_grid, _spread
+
+    assert _on_grid([0, 1, 2], [5, 6, 7], [0, 1, 2, 3]) == [5, 6, 7, None]              # a shorter run of the same protocol
+    assert _on_grid([0, 2, 4], [0, 2, 4], [0, 1, 2, 3, 4, 5]) == [0, 1, 2, 3, 4, None]  # another spacing: read between its points
+    assert _on_grid([0.5, 1.5], [1, 3], [0, 1, 2]) == [None, 2, None]
+    assert _spread([2.0]) == {"n": 1, "mean": 2.0, "sd": None, "sem": None}
+    assert _spread([1.0, 2.0, 3.0]) == {"n": 3, "mean": 2.0, "sd": 1.0, "sem": 0.5774}
+
+    client = make_app()
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Runs"})
+    client.post("/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True})
+    client.post("/api/projects/P1/simulations/S1/replicas", json={"count": 2, "queue": True})
+    for uid in ("S1", "S2", "S3"):
+        run_until(manager, "P1", uid, ("completed", "failed"))
+    alone = client.get("/api/projects/P1/simulations/S2/family").json()
+    assert alone["first"] == "S1" and alone["step"] == "step10_npt" and [m["uid"] for m in alone["members"]] == ["S1", "S2", "S3"] and alone["curves"] == {} and alone["numbers"] == []
+    assert all(m["analysis"] is None and m["has_trajectory"] and not m["analysing"] and m["progress"] == 1.0 for m in alone["members"])
+    for uid in ("S1", "S3"):                                                            # S2 is left without analysis
+        client.post(f"/api/projects/P1/simulations/{uid}/analyses", json={})
+    assert client.get("/api/projects/P1/simulations/S1/family").json()["members"][0]["analysing"]
+    for uid in ("S4", "S5"):
+        run_until(manager, "P1", uid, ("completed", "failed"))
+    data = client.get("/api/projects/P1/simulations/S3/family").json()
+    assert [(m["uid"], m["analysis"], m["replica"]) for m in data["members"]] == [("S1", "S4", 1), ("S2", None, 2), ("S3", "S5", 3)]
+    assert set(data["curves"]) == {"rmsd", "gyration"}            # the fake energies hold no box: no area
+    rmsd = data["curves"]["rmsd"]
+    assert [one["uid"] for one in rmsd["series"]] == ["S1", "S3"] and rmsd["xunit"] == "ns" and len(rmsd["series"][0]["y"]) == len(rmsd["x"])
+    by_key = {n["key"]: n for n in data["numbers"]}
+    assert set(by_key) == {"rmsd", "gyration", "thickness"}
+    h = [0.02 * frame ** 0.5 for frame in range(10, 21)]                                # what the fake gmx rms writes, second half
+    assert by_key["rmsd"]["values"] == {"S1": round(sum(h) / len(h), 4), "S3": round(sum(h) / len(h), 4)}
+    assert by_key["rmsd"]["n"] == 2 and by_key["rmsd"]["sd"] == 0 and by_key["thickness"]["mean"] == 3.8
+    assert client.get("/api/projects/P1/simulations/S4/family").status_code == 400     # an analysis has no replicas
+    assert client.get("/api/projects/P1/simulations/S9/family").status_code == 404
+    told, error = call(client, "compare_replicas", {"simulation": "P1/S2"})
+    assert not error and told.startswith("3 runs of the same system and protocol (first run: P1/S1), compared on step10_npt.")
+    assert "P1/S2 completed, 100 % done; no completed analysis" in told and "P1/S3 completed, 100 % done; analysis S5: rmsd" in told
+    # an analysis of another step is not what is compared
+    client.post("/api/projects/P1/simulations/S2/analyses", json={"step": "step2_nvt"})
+    run_until(manager, "P1", "S6", ("completed", "failed"))
+    assert client.get("/api/projects/P1/simulations/S2/family").json()["members"][1]["analysis"] is None
+    assert "Thickness of the bilayer: mean 3.8 nm ± 0 (standard error; standard deviation 0, 2 replicas)" in told
+    client.post("/api/projects/P1/simulations", json={"title": "Alone", "input_dir": str(inputs)})
+    told, error = call(client, "compare_replicas", {"simulation": "P1/S7"})
+    assert not error and "has no replica" in told

@@ -6,7 +6,11 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 520;
 const H = 200;
 const M = { top: 12, right: 70, bottom: 28, left: 62 };
-const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)'];
+export const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)',
+  'var(--series-7)', 'var(--series-8)'];
+// The colour of a series: the one of its place in the chart, or of the place it names (``slot``), for what it stands
+// for to keep its colour whatever else is drawn with it.
+const colour = (one, k) => SERIES[(one.slot ?? k) % SERIES.length];
 
 function s(tag, attrs, ...children) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -50,6 +54,64 @@ function ticks(min, max, count) {
   return { lo, hi, values: out };
 }
 
+const DRAWN = ['stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'fill', 'opacity', 'font-family',
+  'font-size', 'font-weight', 'text-anchor'];
+
+/**
+ * The chart as a file: the drawing as it is on the screen (colours of the theme included), with its title and the
+ * names of its series written in it, for a report or a slide. What the style sheet gives is written on each element,
+ * for the file to look the same anywhere.
+ */
+export function chartSvg(figure, title, unit, series) {
+  const svg = figure.querySelector('svg');
+  const copy = svg.cloneNode(true);
+  const pairs = [[svg, copy]];
+  while (pairs.length) {
+    const [shown, made] = pairs.pop();
+    const style = getComputedStyle(shown);
+    for (const name of DRAWN) {
+      const value = style.getPropertyValue(name);
+      if (value) made.setAttribute(name, value);
+    }
+    for (let i = 0; i < shown.children.length; i += 1) pairs.push([shown.children[i], made.children[i]]);
+  }
+  copy.querySelector('.cross')?.remove();
+  copy.querySelector('rect[fill="transparent"]')?.remove();
+  const ink = getComputedStyle(figure).color;
+  const font = getComputedStyle(figure).fontFamily;
+  const head = 26 + (series.length > 1 ? 18 : 0);
+  const out = s('svg', { xmlns: SVG_NS, viewBox: `0 0 ${W} ${H + head}`, width: 2 * W, height: 2 * (H + head), 'font-family': font });
+  let paper = 'rgb(255, 255, 255)';
+  for (let el = figure; el; el = el.parentElement) {    // the first surface behind the chart that has a colour
+    const colour = getComputedStyle(el).backgroundColor;
+    if (colour && !/rgba\(.*, 0\)$|transparent/.test(colour)) { paper = colour; break; }
+  }
+  out.append(s('rect', { width: W, height: H + head, fill: paper }),
+    s('text', { x: 10, y: 18, 'font-size': 13, 'font-weight': 600, fill: ink }, `${title}${unit ? ` (${unit})` : ''}`));
+  if (series.length > 1) {
+    let x = 10;
+    const paths = svg.querySelectorAll('.series path');
+    series.forEach((one, k) => {
+      out.append(s('rect', { x, y: 27, width: 10, height: 3, fill: getComputedStyle(paths[k]).stroke }),
+        s('text', { x: x + 14, y: 33, 'font-size': 11, fill: ink }, one.name));
+      x += 26 + one.name.length * 6.2;
+    });
+  }
+  const body = s('g', { transform: `translate(0 ${head})` });
+  body.append(...copy.childNodes);
+  out.append(body);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(out)}\n`;
+}
+
+function saveSvg(figure, title, unit, series) {
+  const link = h('a', { download: `${title.replace(/[^\w.-]+/g, '_')}.svg`,
+    href: URL.createObjectURL(new Blob([chartSvg(figure, title, unit, series)], { type: 'image/svg+xml' })) });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
 function showTable(title, unit, times, series, scale) {
   const modal = openModal(`${title}${unit ? ` (${unit})` : ''}`, { wide: series.length > 1 });
   const header = [`${scale.label || 'Time'} (${scale.unit})`, ...series.map((one) => one.name)];
@@ -64,7 +126,7 @@ function showTable(title, unit, times, series, scale) {
 }
 
 /**
- * A chart. ``series``: [{name, values, mean, sd, last}], same length as ``times`` (picoseconds); ``note`` is shown
+ * A chart. ``series``: [{name, values, mean, sd, last, slot}], same length as ``times`` (picoseconds); ``note`` is shown
  * under the title (for example "block averages of 16 frames"). With ``x`` ({unit, label}), ``times`` is not a time
  * in picoseconds but that quantity, drawn as it is given (a residue number, a position across a bilayer).
  */
@@ -94,19 +156,19 @@ export function lineChart({ title, unit: rawUnit, times, series, note, x }) {
       d += `${pen ? 'L' : 'M'}${px(xs[i]).toFixed(1)} ${py(value).toFixed(1)}`;
       pen = true;
     });
-    return s('path', { d, stroke: SERIES[k % SERIES.length] });
+    return s('path', { d, stroke: colour(one, k) });
   }));
   // one series: its last value sits at the end of the line; several: the legend carries the names and values
   const ends = s('g', { class: 'ends' });
   if (series.length === 1 && xs.length) {
     const last = series[0].values[xs.length - 1];
     if (last !== null) {
-      ends.append(s('circle', { cx: px(xs[xs.length - 1]), cy: py(last), r: 4, fill: SERIES[0] }),
+      ends.append(s('circle', { cx: px(xs[xs.length - 1]), cy: py(last), r: 4, fill: colour(series[0], 0) }),
         s('text', { x: px(xs[xs.length - 1]) + 8, y: py(last) + 4 }, fmtNumber(last)));
     }
   }
   const cross = s('g', { class: 'cross', visibility: 'hidden' }, s('line', { y1: M.top, y2: H - M.bottom }),
-    series.map((one, k) => s('circle', { r: 4, fill: SERIES[k % SERIES.length] })));
+    series.map((one, k) => s('circle', { r: 4, fill: colour(one, k) })));
   const hit = s('rect', { x: M.left, y: M.top, width: W - M.left - M.right, height: H - M.top - M.bottom, fill: 'transparent' });
   const summary = series.map((one) => `${one.name}: last ${fmtNumber(one.last)}, mean ${fmtNumber(one.mean)}`).join('; ');
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0,
@@ -129,7 +191,7 @@ export function lineChart({ title, unit: rawUnit, times, series, note, x }) {
     });
     tip.replaceChildren(h('div', { class: 'tip-time' }, `${fmtNumber(xs[index])} ${scale.unit}`),
       ...series.map((one, k) => h('div', { class: 'tip-row' },
-        h('i', { class: 'key', style: `background: ${SERIES[k % SERIES.length]}` }),
+        h('i', { class: 'key', style: `background: ${colour(one, k)}` }),
         h('b', {}, fmtNumber(one.values[index])), unit ? h('span', { class: 'muted' }, ` ${unit}`) : null,
         series.length > 1 ? h('span', { class: 'name' }, one.name) : null)));
     tip.hidden = false;
@@ -166,13 +228,15 @@ export function lineChart({ title, unit: rawUnit, times, series, note, x }) {
     ? h('span', { class: 'plot-stat' }, 'mean ', h('b', {}, fmtNumber(series[0].mean)), series[0].sd !== null ? ` ± ${fmtNumber(Number(series[0].sd.toPrecision(3)))}` : '')
     : null;
   const legend = series.length > 1 ? h('div', { class: 'plot-legend' }, series.map((one, k) => h('span', {},
-    h('i', { class: 'key', style: `background: ${SERIES[k % SERIES.length]}` }), one.name, ' ',
+    h('i', { class: 'key', style: `background: ${colour(one, k)}` }), one.name, ' ',
     h('b', {}, fmtNumber(one.last)), h('span', { class: 'muted' }, ` (mean ${fmtNumber(one.mean)})`)))) : null;
   const figure = h('figure', { class: 'plot' },
     h('figcaption', { class: 'plot-head' }, h('b', {}, title), unit ? h('span', { class: 'muted' }, unit) : null,
       h('span', { class: 'grow' }), stat,
       h('button', { class: 'link-btn', type: 'button', title: 'The values as a table, to read or download',
-        onclick: () => showTable(title, unit, times, series, scale) }, 'Table')),
+        onclick: () => showTable(title, unit, times, series, scale) }, 'Table'),
+      h('button', { class: 'link-btn', type: 'button', title: 'Download this chart as an SVG figure, as it is drawn here',
+        onclick: () => saveSvg(figure, title, unit, series) }, 'SVG')),
     legend, h('div', { class: 'plot-area' }, svg, tip), note ? h('div', { class: 'plot-note' }, note) : null);
   figure.isBusy = () => index >= 0;
   return figure;

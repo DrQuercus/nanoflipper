@@ -2,7 +2,7 @@
 import { api, simPath, fileUrl, viewerUrl } from '../api.js';
 import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, formDialog, openModal, act, toast,
   STATUS_LABELS } from '../dom.js';
-import { lineChart, fmtNumber } from '../plots.js';
+import { lineChart, fmtNumber, SERIES } from '../plots.js';
 import { simulationActions } from './project.js';
 import { newSimulationDialog } from './new-simulation.js';
 
@@ -18,6 +18,8 @@ const CHARTS = [
   { title: 'Box', terms: ['Box-X', 'Box-Y', 'Box-Z'] },
 ];
 const CURVES_EVERY = 4;   // refreshes of the page between two readings of the energies
+// The numbers compared between replicas, as the columns of their table.
+const COMPARED = { rmsd: 'RMSD', rmsd_ligands: 'RMSD of ligands', gyration: 'Rg', thickness: 'Thickness', area: 'Area per lipid' };
 
 function describeStep(step) {
   if (step.kind === 'build' || step.kind === 'analysis') return step.title || 'Stage';
@@ -74,10 +76,12 @@ export async function mount(ctx, puid, suid) {
   } });
   const curveNote = h('span', { class: 'muted small' });
   const plots = h('div', { class: 'plots' });
-  const tabs = { curves: h('div', {}), results: h('div', { hidden: true }), log: h('div', { hidden: true }), files: h('div', { hidden: true }),
-    view: h('div', { hidden: true }) };
+  const tabs = { curves: h('div', {}), results: h('div', { hidden: true }), family: h('div', { hidden: true }), log: h('div', { hidden: true }),
+    files: h('div', { hidden: true }), view: h('div', { hidden: true }) };
   const resultsBox = h('div', {});
+  const familyBox = h('div', {});
   let shownResults = '';
+  let shownFamily = '';
   const tabButtons = {};
   const curves = { step: '', extra: [], key: '', ticks: 0 };
   let sim = null;
@@ -169,6 +173,7 @@ export async function mount(ctx, puid, suid) {
     const isBuild = sim.kind === 'build';
     tabButtons.curves.hidden = sim.kind !== 'simulation';
     tabButtons.results.hidden = sim.kind !== 'analysis';
+    tabButtons.family.hidden = !(sim.kind === 'simulation' && (sim.replicas || []).length);
     const rows = [
       ['Lane', sim.lane],
       ['Runs on', sim.host || ''],
@@ -312,6 +317,72 @@ export async function mount(ctx, puid, suid) {
         : h('div', { class: 'empty' }, data.status === 'failed' ? 'The analysis failed before any result: its log says why.' : 'The curves appear as the stages of the analysis end.'));
   }
 
+  /** The simulation beside its replicas: where each is, what its latest analysis found, and all their curves together. */
+  async function refreshFamily() {
+    const data = await api(`${path}/family`);
+    const key = JSON.stringify(data);
+    if (key === shownFamily) return;
+    if ([...familyBox.querySelectorAll('figure.plot')].some((figure) => figure.isBusy && figure.isBusy())) return;   // a curve is being read
+    shownFamily = key;
+    const members = data.members;
+    const slot = new Map(members.map((member, index) => [member.uid, index]));      // a replica keeps its colour in every chart
+    const drawn = new Set(members.slice(0, SERIES.length).map((member) => member.uid));
+    const analysed = members.filter((member) => member.analysis).length;
+    const ready = members.filter((member) => member.has_trajectory && !member.analysing);
+    const analyseAll = button('Analyse them all', { iconName: 'pulse',
+      title: `Run a new analysis of ${data.step} for every replica that has begun it; the comparison reads the latest completed analysis of each`,
+      onclick: async () => {
+        analyseAll.disabled = true;
+        const made = await act(async () => {
+          const out = [];
+          for (const member of ready) out.push(await api(`${simPath(puid, member.uid)}/analyses`, { method: 'POST', body: { step: data.step } }));
+          return out;
+        });
+        if (made) toast(`${made.map((one) => one.uid).join(', ')} queued: the comparison follows as they end`);
+        shownFamily = '';
+        await refreshFamily();
+      } });
+    analyseAll.disabled = !ready.length;
+    const spread = (n) => (n.sem === null ? fmtNumber(n.mean) : `${fmtNumber(n.mean)} ± ${fmtNumber(n.sem)}`);
+    const table = h('div', { class: 'box table-scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Replica'), h('th', {}, 'State'), h('th', { class: 'num' }, 'Progress'), h('th', {}, 'Analysis'),
+        data.numbers.map((n) => h('th', { class: 'num', title: n.title }, `${COMPARED[n.key] || n.key} (${n.unit})`)))),
+      h('tbody', {}, members.map((member) => h('tr', {},
+        h('td', {}, drawn.has(member.uid) ? h('i', { class: 'key', style: `background: ${SERIES[slot.get(member.uid)]}` }) : null,
+          member.uid === sim.uid ? h('b', { title: member.title }, member.uid) : h('a', { href: `#/projects/${puid}/${member.uid}`, title: member.title }, member.uid),
+          member.uid === data.first ? h('span', { class: 'muted' }, ' first run') : null),
+        h('td', {}, chip(member.status)),
+        h('td', { class: 'num' }, `${Math.floor(member.progress * 100)} %`),
+        h('td', {}, member.analysis ? h('a', { href: `#/projects/${puid}/${member.analysis}` }, member.analysis) : h('span', { class: 'muted' }, 'none'),
+          member.analysing ? h('span', { class: 'muted' }, ' · one is running') : null),
+        data.numbers.map((n) => h('td', { class: 'num' }, n.values[member.uid] === undefined ? '' : fmtNumber(n.values[member.uid])))))),
+      data.numbers.length ? h('tfoot', {}, h('tr', {},
+        h('td', { colspan: 4 }, 'Mean between the replicas ', h('span', { class: 'muted', style: 'font-weight: 400' }, '± standard error')),
+        data.numbers.map((n) => h('td', { class: 'num', title: n.sd === null ? 'one replica only: no spread'
+          : `${n.n} replicas, standard deviation ${fmtNumber(n.sd)} ${n.unit}` }, spread(n))))) : null));
+    const average = (values) => {
+      const have = values.filter((v) => v !== null);
+      return have.length ? Number((have.reduce((sum, v) => sum + v, 0) / have.length).toPrecision(4)) : null;
+    };
+    const lastOf = (values) => { const last = [...values].reverse().find((v) => v !== null); return last === undefined ? null : Number(last.toPrecision(4)); };
+    const charts = Object.values(data.curves).map((curve) => {
+      const series = curve.series.filter((one) => drawn.has(one.uid));
+      const left = curve.series.length - series.length;
+      return lineChart({ title: curve.title, unit: curve.unit, times: curve.x, x: { unit: curve.xunit, label: 'Time' },
+        series: series.map((one) => ({ name: one.uid, slot: slot.get(one.uid), values: one.y, mean: average(one.y), sd: null,
+          last: lastOf(one.y) })),
+        note: left > 0 ? `${series.length} of ${curve.series.length} replicas drawn: the table has them all` : null });
+    });
+    setChildren(familyBox,
+      h('div', { class: 'row', style: 'margin-bottom: 10px' },
+        h('span', { class: 'muted small' }, `${members.length} runs of the same system and protocol, each from its own starting velocities. `
+          + `Compared on ${data.step}: ${analysed} of them ${analysed === 1 ? 'has' : 'have'} a completed analysis of it.`),
+        h('span', { class: 'grow' }), analyseAll),
+      table,
+      charts.length ? h('div', { class: 'plots', style: 'margin-top: 14px' }, charts)
+        : h('div', { class: 'empty', style: 'margin-top: 14px' }, 'No replica has a completed analysis of this step yet: « Analyse them all » runs one for each that has begun it.'));
+  }
+
   function replicate() {
     const lanes = ctx.info.lanes || [];
     formDialog(`Replicas of ${sim.uid}`, {
@@ -350,6 +421,7 @@ export async function mount(ctx, puid, suid) {
 
   function refreshTab(now = false) {
     if (tab === 'results') return refreshResults();
+    if (tab === 'family') return refreshFamily();
     if (tab === 'log') return refreshLog();
     if (tab === 'files') return refreshFiles();
     if (tab === 'curves') return refreshCurves(now);
@@ -366,7 +438,7 @@ export async function mount(ctx, puid, suid) {
     await refreshTab();
   }
 
-  for (const [key, label] of [['curves', 'Curves'], ['results', 'Results'], ['log', 'Log'], ['files', 'Files'], ['view', '3D view']]) {
+  for (const [key, label] of [['curves', 'Curves'], ['results', 'Results'], ['family', 'Replicas'], ['log', 'Log'], ['files', 'Files'], ['view', '3D view']]) {
     tabButtons[key] = h('button', { type: 'button', role: 'tab', onclick: () => showTab(key) }, label);
   }
   tabs.curves.append(h('div', { class: 'filters' },
@@ -376,6 +448,7 @@ export async function mount(ctx, puid, suid) {
     h('span', { class: 'grow' }), logNote), log);
   tabs.files.append(files);
   tabs.results.append(resultsBox);
+  tabs.family.append(familyBox);
   setChildren(ctx.content, h('div', { class: 'page' }, head, alert,
     h('div', { class: 'cols' },
       h('div', { class: 'box' }, stepsTitle, steps),

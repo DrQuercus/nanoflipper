@@ -266,11 +266,18 @@ pre.out { background: var(--surface-2); font: 12px/1.45 var(--mono); padding: 8p
 .vw-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--ink-2); }
 
 /* charts ----------------------------------------------------------------------- */
-:root { --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; }
+/* Eight series at most, in this order: the order is what keeps neighbours apart for colour-blind readers (checked
+   pair by pair on both surfaces). A ninth is never a new colour: it is left to the table. */
+:root { --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #f2a600; --series-5: #ee7fac;
+  --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647; }
 @media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; }
+  :root:where(:not([data-theme="light"])) { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263; }
 }
-:root[data-theme="dark"] { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; }
+:root[data-theme="dark"] { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #d28e05; --series-5: #e24d8b;
+  --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263; }
+table.data tfoot td { border-top: 1px solid var(--axis); border-bottom: 0; font-weight: 600; }
+table.data i.key { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .plots { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
 .plot { margin: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 8px; box-shadow: var(--shadow); min-width: 0; }
 .plot-head { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }

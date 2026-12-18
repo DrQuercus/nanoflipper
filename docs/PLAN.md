@@ -367,7 +367,7 @@ quoi corriger) et ses conventions de noms.
 | 4 | Trois machines, cartes graphiques, placement automatique, quotas, projets partagés | fait ; `nvidia-smi` et Slurm réels à valider |
 | 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
 | 6 | Builder natif tout-atome | fait : éditeur de scène 3D (protéines et petites molécules placées librement, bicouche, eau, ions) construit par AmberTools (packmol-memgen, tleap) et converti pour GROMACS ; vérifié avec les vrais outils. Champs de force AMBER seulement (CHARMM36 par CHARMM-GUI) ; petites molécules en GAFF2 (antechamber, charges AM1-BCC), états de protonation par pKa (PROPKA), coiffes ACE/NME |
-| 7 | Analyses à la demande, figures, export complet d'un projet | analyses faites (RMSD, RMSF, rayon de giration, densité, épaisseur, aire par lipide, film de la trajectoire), réplicas, notifications ; restent les figures exportables et l'export complet d'un projet (le zip des résultats et la recette de chaque build existent) |
+| 7 | Analyses à la demande, figures, export complet d'un projet | fait : analyses (RMSD, RMSF, rayon de giration, densité, épaisseur, aire par lipide, film de la trajectoire), réplicas et leur comparaison (moyenne ± erreur standard), notifications, figures exportables en SVG, export complet d'un projet en zip avec sa description |
 
 Écarts au plan, en plus de ceux de la phase 0 ci-dessous :
 

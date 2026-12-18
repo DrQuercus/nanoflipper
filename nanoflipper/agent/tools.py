@@ -687,6 +687,34 @@ def replicate_simulation(client: Any, args: Args) -> str:
     return "\n".join(lines)
 
 
+@tool("compare_replicas", "Compare a simulation with its replicas",
+      """A simulation and its replicas side by side: the state of each, what the latest completed analysis of each
+      found (RMSD, radius of gyration, thickness of the bilayer, area per lipid), and for each number its mean between
+      the replicas with its standard deviation and standard error. A difference smaller than that spread is not an
+      effect. The step compared is the last dynamics step of the protocol (the production). Replicas without a
+      completed analysis of it are listed without numbers: analyze_simulation, with that step, runs one.""",
+      {"project": PROJECT, "simulation": _string("Id of the simulation or of any of its replicas, e.g. S3 (or P1/S3)")},
+      ["simulation"])
+def compare_replicas(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    data = client.request("GET", sim_path(project, uid) + "/family")
+    members = data["members"]
+    if len(members) < 2:
+        return f"{project}/{uid} has no replica: replicate_simulation creates some."
+    lines = [f"{len(members)} runs of the same system and protocol (first run: {project}/{data['first']}), compared on {data['step']}."]
+    for member in members:
+        numbers = ", ".join(f"{n['key']} {n['values'][member['uid']]:g} {n['unit']}" for n in data["numbers"] if member["uid"] in n["values"])
+        analysis = f"analysis {member['analysis']}: {numbers}" if member["analysis"] else (
+            "an analysis is running" if member["analysing"] else "no completed analysis" + ("" if member["has_trajectory"] else " (this step has not begun)"))
+        lines.append(f"  {project}/{member['uid']} {member['status']}, {member['progress'] * 100:.0f} % done; {analysis}")
+    for n in data["numbers"]:
+        spread = f" ± {n['sem']:g} (standard error; standard deviation {n['sd']:g}, {n['n']} replicas)" if n["sd"] is not None else " (one replica only: no spread)"
+        lines.append(f"{n['title']}: mean {n['mean']:g} {n['unit']}{spread}")
+    if not data["numbers"]:
+        lines.append("No replica has a completed analysis yet.")
+    return "\n".join(lines)
+
+
 @tool("analyze_simulation", "Analyse a simulation",
       """Run the analyses of a trajectory as a job without GPU: backbone RMSD, fluctuation of each residue, radius of
       gyration, density across the bilayer with its thickness, area per lipid, and a film for the 3D viewer. It reads

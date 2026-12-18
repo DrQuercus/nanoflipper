@@ -424,6 +424,48 @@ def test_the_results_are_downloaded_as_a_zip(make_app, inputs):
     assert full.read("P1-S1/step10_npt.gro") == b"final structure of step10_npt\n" and len(full.read("P1-S1/step10_npt.xtc")) == 5000
 
 
+def test_a_whole_project_is_exported_with_its_description(make_app, inputs, cryoplug):
+    import io
+    import json
+    import zipfile
+
+    client = make_app()
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Membranes", "description": "POPC and its friends"})
+    client.post("/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True})
+    run_until(manager, "P1", "S1", ("completed", "failed"))
+    client.post("/api/projects/P1/simulations/S1/replicas", json={"count": 1})
+    client.post("/api/projects/P1/simulations/S1/analyses", json={})
+    run_until(manager, "P1", "S3", ("completed", "failed"))
+    folder = Path(client.get("/api/projects/P1/simulations/S1").json()["folder"])
+    (folder / "#step10_npt.tpr.1#").write_text("backup")
+    answer = client.get("/api/projects/P1/archive")
+    assert answer.status_code == 200 and answer.headers["content-disposition"] == 'attachment; filename="P1.zip"'
+    archive = zipfile.ZipFile(io.BytesIO(answer.content))
+    names = set(archive.namelist())
+    assert archive.testzip() is None and archive.namelist()[0] == "P1/project.json"
+    assert {"P1/S1/job.sh", "P1/S1/step10_npt.gro", "P1/S1/step10_npt.edr", "P1/S1/toppar/forcefield.itp", "P1/S2/conf.gro", "P1/S2/step1_em.mdp",
+            "P1/S3/results/rmsd.xvg", "P1/S3/job.log"} <= names
+    assert not any(name.endswith((".xtc", ".cpt", ".trr", "#")) for name in names)      # no trajectory, no checkpoint, no backup
+    told = json.loads(archive.read("P1/project.json"))
+    assert told["project"]["title"] == "Membranes" and told["project"]["description"] == "POPC and its friends" and told["nanoflipper"]
+    by_uid = {sim["uid"]: sim for sim in told["simulations"]}
+    assert list(by_uid) == ["S1", "S2", "S3"] and [by_uid[uid]["kind"] for uid in by_uid] == ["simulation", "simulation", "analysis"]
+    assert by_uid["S1"]["status"] == "completed" and by_uid["S1"]["steps"][0] == {
+        "name": "step1_em", "kind": "minimization", "state": "completed", "mdp": "step1_em.mdp", "nsteps": 500}
+    assert by_uid["S2"]["replica_of"] == "S1" and by_uid["S2"]["replica"] == 2 and by_uid["S2"]["status"] == "building"
+    assert by_uid["S3"]["parent"] == "S1" and by_uid["S3"]["step"] == "step10_npt"
+    assert "export_project" in [entry["action"] for entry in client.get("/api/audit").json()]
+    assert client.get("/api/projects/P9/archive").status_code == 404
+    # someone who is not of the project gets nothing of it
+    shared = make_app(auth=cryoplug_auth(cryoplug))
+    alice, bob = as_user(shared, cryoplug, "alice"), as_user(shared, cryoplug, "bob")
+    hers = shared.post("/api/projects", json={"title": "Private"}, headers=alice).json()["uid"]
+    assert shared.get(f"/api/projects/{hers}/archive", headers=alice).status_code == 200
+    assert shared.get(f"/api/projects/{hers}/archive", headers=bob).status_code in (403, 404)
+    assert shared.get(f"/api/projects/{hers}/archive").status_code == 401
+
+
 def test_martini_maker_names_are_recognized(make_app, tmp_path):
     client = make_app()
     manager = client.app.state.manager
