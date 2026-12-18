@@ -1,40 +1,59 @@
 # nanoflipper — plan d'attaque
 
 > Application web de dynamique moléculaire : un **builder** de systèmes (dans l'esprit de CHARMM-GUI) avec un visualiseur
-> en direct, un **gestionnaire de simulations** (GROMACS d'abord) avec suivi et visualisation en cours de calcul, la
-> **gestion des machines et des GPU** du labo, des **comptes utilisateurs**, et un **serveur MCP** pour piloter le tout
-> depuis une IA externe.
+> en direct, un **gestionnaire de simulations** GROMACS avec suivi et visualisation en cours de calcul, la **gestion des
+> machines et des GPU** du labo, des **comptes utilisateurs**, et un **serveur MCP** pour piloter le tout depuis une IA
+> externe (Elsa en premier).
 >
-> Statut : document de cadrage, rédigé le 18/12/2026, avant toute ligne de code.
+> Statut : document de cadrage, avant toute ligne de code. Version 2 du 18/12/2026, après les premières décisions (§2).
 
 ---
 
 ## 1. Avis général
 
-**Le projet a du sens.** Le besoin est réel : monter un système propre prend du temps, CHARMM-GUI est excellent mais
-déconnecté de vos machines, et suivre des runs GROMACS sur plusieurs serveurs se fait à la main (`ssh`, `tail`,
-`gmx energy`, xmgrace…). Une seule interface qui va du PDB aux courbes, et qu'une IA peut piloter, fera gagner beaucoup
-de temps.
+**Le projet a du sens.** Le besoin est réel : monter un système membranaire propre prend du temps, CHARMM-GUI est
+excellent mais déconnecté de vos machines, et suivre des runs GROMACS sur plusieurs serveurs se fait à la main (`ssh`,
+`tail`, `gmx energy`…). Une seule interface qui va de la structure aux courbes, et qu'Elsa peut piloter, fera gagner
+beaucoup de temps.
 
-**Mais c'est trois ou quatre produits en un** : un builder scientifique, un orchestrateur de calculs, une plateforme
-web multi-utilisateur et une API/MCP. Chacun peut absorber des mois. Quatre règles pour ne pas s'y noyer :
+**Et il ne part pas de zéro.** CryoPlug a déjà résolu, et éprouvé au labo, la moitié du problème : comptes, sessions et
+jetons personnels, serveur MCP (stdio et `/mcp`), lanes Slurm configurables, suivi des GPU en direct, visualiseur Mol\*,
+workers qui communiquent par fichiers sur un stockage partagé. nanoflipper reprend ce socle et concentre l'effort sur
+ce qui est propre à la dynamique moléculaire.
 
-1. **Ne pas refaire CHARMM-GUI.** C'est plus de quinze ans de développement et des milliers de topologies validées
-   (membranes, glycanes, PTM, ligands CGenFF…). On assemble des briques open source éprouvées (PDBFixer, `gmx pdb2gmx`,
-   OpenFF, acpype, packmol-memgen, insane/martinize2…) et on **importe les archives CHARMM-GUI dès la première version** :
-   on obtient tout de suite les systèmes membranaires sans les reconstruire.
-2. **Ne pas réinventer un ordonnanceur.** Le labo a déjà Slurm sur nrrf-hpc, rfhpc6 et rfws, et c'est Slurm qui partage
-   les cartes entre Elsa, CryoPlug et les membres. L'application est un **client Slurm**, pas un scheduler.
-3. **Tout est une « recette » déclarative.** Un système et son protocole se décrivent dans un document JSON/YAML validé
-   par un schéma. L'interface édite la recette, l'IA (via MCP) édite la recette, un « compilateur » la transforme en
-   entrées GROMACS. Reproductible, versionnable, testable, et la même validation pour l'humain et pour l'IA.
-4. **Une tranche verticale fine avant d'élargir.** D'abord : PDB → protéine solvatée → job Slurm → courbes, de bout en
-   bout. Ensuite seulement : ligands, membranes, Martini… Le builder est un puits sans fond ; s'il passe en premier, rien
-   ne tourne avant six mois.
+**Mais c'est encore trois produits en un** : un builder scientifique, un gestionnaire de simulations longues et une
+API/MCP. Quatre règles pour ne pas s'y noyer :
+
+1. **Ne pas refaire CHARMM-GUI.** C'est plus de quinze ans de développement et des milliers de topologies validées.
+   On **importe les archives CHARMM-GUI dès la première version** — Membrane Builder (tout-atome) *et* Martini Maker
+   (gros grain) : les deux types de systèmes prioritaires marchent tout de suite. Le builder natif vient ensuite,
+   Martini d'abord.
+2. **Ne pas réinventer un ordonnanceur.** Slurm partage déjà les cartes entre Elsa, CryoPlug et les membres.
+   nanoflipper est un **client Slurm**, comme CryoPlug.
+3. **Tout est une « recette » déclarative.** Un système et son protocole se décrivent dans un document YAML/JSON validé
+   par un schéma. L'interface et l'IA éditent la même recette, avec la même validation ; un « compilateur » la
+   transforme en entrées GROMACS. Reproductible, versionnable, testable.
+4. **Une tranche verticale fine avant d'élargir.** D'abord : archive CHARMM-GUI → job Slurm → courbes, de bout en bout.
+   Ensuite seulement le builder natif.
 
 ---
 
-## 2. Contraintes du labo (à respecter dès la conception)
+## 2. Décisions (18/12/2026)
+
+| Question | Décision | Conséquence |
+|---|---|---|
+| Systèmes prioritaires | **Protéines membranaires tout-atome** et **gros grain Martini** | import CHARMM-GUI (les deux) en phase 1 ; builder natif Martini avant le tout-atome ; protéines solubles plus tard |
+| Compte qui soumet à Slurm | **Compte de service** de l'application | un compte Unix dédié sur les trois machines ; Slurm ne voit qu'un utilisateur, donc **quotas gérés par l'app** |
+| Stockage des runs | **Stockage partagé** visible des trois machines | les workers communiquent par fichiers (comme CryoPlug) ; le serveur lit `log`/`edr`/`xtc` directement, sans copie |
+| Hébergement | **nrrf-hpc, en Docker** | `/srv/data/…` monté au même chemin dans le conteneur ; Slurm joint par SSH sur les trois machines, nrrf-hpc compris |
+| Utilisateurs | **Le labo seulement** | pas d'inscription, réseau interne, pas de SSO d'institut |
+| Lien avec CryoPlug et Elsa | **Authentification mutualisée** et **Elsa pilote par MCP** | identité déléguée à CryoPlug (§8) ; le jeton personnel CryoPlug sert aussi pour nanoflipper ; MCP avancé en phase 3 |
+| Moteur | **GROMACS seul** | un seul jeu de protocoles et de parseurs |
+| GROMACS au registre | *en cours de vérification* | voir §12 |
+
+---
+
+## 3. Contraintes du labo
 
 D'après la skill du labo « logiciels-slurm-labo » (décision de Rémi du 16/11/2026) :
 
@@ -43,323 +62,384 @@ D'après la skill du labo « logiciels-slurm-labo » (décision de Rémi du 16/1
 | nrrf-hpc | oui   | `gpu`     | 4 × A40 (partagées avec les services d'Elsa) |
 | rfhpc6   | oui   | `gpu`     | 4 × A40                                      |
 | rfws     | oui   | `gpu`     | 2 × A5000, 1 × A5500                         |
-| flamenco, sevillana | non | — | pas de calcul GPU sans l'accord de Rémi → **exclues** de l'app |
+| flamenco, sevillana | non | — | pas de calcul GPU sans l'accord de Rémi → **exclues** |
 
 - **Une seule installation** des logiciels scientifiques, dans `/srv/data/logiciels/<nom>/<version>/`, lue au
-  **registre** (`registre-labo env <machine> <logiciel>` donne les lignes à mettre dans le job). L'app ne doit **rien
-  installer** sur les machines et ne jamais écrire de chemin de logiciel en dur : elle génère ses scripts Slurm avec les
-  lignes du registre.
-- **Tout calcul passe par Slurm** (`sbatch`) dès qu'il utilise un GPU ou dure plus d'une minute — y compris, donc, les
-  étapes lourdes du builder (packmol, paramétrage de ligands).
-- **Précédent : CryoPlug** est déjà une application web qui soumet à Slurm et expose un serveur MCP avec des jetons
-  personnels (Réglages > AI agents). nanoflipper devrait suivre les mêmes conventions, voire mutualiser l'authentification
-  et les jetons.
-- **À vérifier au registre** : GROMACS (version, build CUDA), PLUMED, packmol, AmberTools (acpype, packmol-memgen),
-  OpenFF. OpenMM et PDBFixer y sont déjà (`openmm`). Ce qui manque passe par Elsa (recette) puis un administrateur.
+  **registre** (`registre-labo env <machine> <logiciel>`). nanoflipper n'installe rien sur les machines et n'écrit aucun
+  chemin de logiciel en dur : ses scripts Slurm contiennent les lignes du registre. (Le conteneur de l'application
+  elle-même n'embarque que des bibliothèques légères de lecture : gemmi, MDAnalysis, panedr. À valider avec Rémi.)
+- **Tout calcul passe par Slurm** dès qu'il utilise un GPU ou dure plus d'une minute — y compris les étapes lourdes du
+  builder (martinize2, insane, grompp sur un gros système).
+- **Ne rien écrire** dans les espaces d'Elsa (`ZONE`, `OUTILS`, `DEPOTS`) : nanoflipper a son propre dossier.
+- Comme pour CryoPlug, il faudra ajouter à la skill du labo une ligne « Pour la dynamique moléculaire, utilise
+  nanoflipper (interface ou MCP) », pour qu'Elsa le préfère à un `gmx` lancé à la main.
 
 ---
 
-## 3. Périmètre : ce qui vient quand
+## 4. Périmètre : ce qui vient quand
 
 | Fonction | v0.1 (MVP) | v0.2 – v0.4 | Plus tard |
 |---|---|---|---|
-| Entrée | upload PDB/mmCIF, RCSB, AlphaFold DB | multimères, sélection de chaînes | séquence → modèle (Boltz/ColabFold du registre) |
-| Systèmes | protéine soluble, eau, ions | ligands (OpenFF / GAFF2), membranes tout-atome | Martini (CG), glycanes, PTM |
-| Import | **archive CHARMM-GUI (GROMACS)** | archives OpenMM Setup / maison | — |
-| Champs de force | CHARMM36m, AMBER ff14SB/ff19SB (portages GROMACS) | Lipid21, Martini 3 | — |
-| Protocole | EM → NVT → NPT → production, mdp générés | restraints graduels (type CHARMM-GUI), REST, extension | PLUMED, FEP, réplicas |
-| Exécution | 1 cluster Slurm, 1 GPU par run | 3 clusters, choix auto, chaînage de jobs | multi-GPU, `-multidir` |
-| Suivi | statut, log, énergie/T/P | live 3D, RMSD/Rg, ns/jour, ETA, alertes | analyses à la demande |
-| Comptes | comptes locaux créés par un admin | projets partagés, rôles, quotas | SSO/LDAP de l'institut |
-| IA | — | **serveur MCP**, jetons personnels | prompts/ressources riches |
+| Entrée | **archive CHARMM-GUI** : Membrane Builder (AA), Martini Maker (CG) | PDB/mmCIF, RCSB, AlphaFold DB, OPM | séquence → modèle (Boltz du registre) |
+| Builder natif | — | **Martini** : martinize2 + orientation + insane | membranes tout-atome natives, ligands, protéines solubles |
+| Champs de force | ceux de l'archive (CHARMM36m, Martini 2/3) | Martini 3 natif | CHARMM36m natif, Lipid21 |
+| Protocole | celui de l'archive, durée et température modifiables | protocoles maison, restraints graduels, HMR (4 fs) | PLUMED, réplicas |
+| Exécution | 1 cluster, 1 GPU par run, production en tranches | 3 clusters, placement auto, quotas | multi-GPU, `-multidir` |
+| Suivi | statut, log, énergie, T, P, boîte | **aire par lipide, épaisseur**, RMSD, ns/jour, ETA, 3D en direct, alertes | analyses à la demande |
+| Comptes | délégués à CryoPlug | projets partagés, rôles | — |
+| IA | — | **MCP + skills** pour Elsa | prompts riches |
 
 ---
 
-## 4. Architecture
+## 5. Architecture
 
 ```mermaid
 flowchart LR
   subgraph clients [Clients]
-    UI["Navigateur<br/>React + Mol*"]
-    AI["IA externe<br/>client MCP"]
+    UI["Navigateur<br/>HTML/JS + Mol*"]
+    AI["Elsa ou autre IA<br/>client MCP"]
   end
-  subgraph srv [Serveur nanoflipper]
-    API["API FastAPI<br/>REST + WebSocket"]
-    MCP["Serveur MCP<br/>/mcp"]
-    CORE["Cœur métier<br/>recettes, builder, protocoles"]
-    WK["Workers<br/>soumission, suivi, parsing"]
-    DB[("PostgreSQL")]
-    RQ[("Redis")]
+  subgraph nrrf [nrrf-hpc]
+    subgraph docker [Conteneur nanoflipper]
+      API["API FastAPI<br/>REST + /mcp"]
+      CORE["Cœur métier<br/>recettes, builder, protocoles"]
+      SCH["Planificateur<br/>soumission, suivi, parsing"]
+      DB[("SQLite")]
+    end
+    CP["CryoPlug<br/>/api/me"]
   end
-  subgraph labo [Labo]
-    S1["nrrf-hpc<br/>Slurm, 4 A40"]
-    S2["rfhpc6<br/>Slurm, 4 A40"]
-    S3["rfws<br/>Slurm, 2 A5000 + A5500"]
-    FS[("Stockage des runs")]
+  subgraph labo [Clusters Slurm]
+    S1["nrrf-hpc<br/>4 A40"]
+    S2["rfhpc6<br/>4 A40"]
+    S3["rfws<br/>2 A5000 + A5500"]
   end
+  FS[("Stockage partagé<br/>/srv/data/nanoflipper")]
   UI --> API
-  AI --> MCP
+  AI --> API
+  API -->|"qui est connecté ?"| CP
   API --> CORE
-  MCP --> CORE
   CORE --> DB
-  API --> RQ
-  RQ --> WK
-  WK -->|"SSH : sbatch, squeue, sacct"| S1
-  WK -->|"SSH"| S2
-  WK -->|"SSH"| S3
+  SCH --> DB
+  SCH -->|"SSH : sbatch, squeue, sacct"| S1
+  SCH -->|"SSH"| S2
+  SCH -->|"SSH"| S3
   S1 --> FS
   S2 --> FS
   S3 --> FS
-  WK --> FS
+  SCH -->|"lecture directe"| FS
 ```
 
-**Principe « API-first »** : l'interface web, le serveur MCP (et plus tard une CLI) appellent la même couche de
-services. Aucune logique métier dans le front ni dans le MCP : le MCP n'est qu'un adaptateur fin, ce qui le rend presque
-gratuit à écrire une fois l'API faite.
+**Principe « API-first »** : l'interface web et le serveur MCP appellent la même couche de services. Aucune logique
+métier dans le front ni dans le MCP.
 
-### Stack proposée
+### Stack : le socle de CryoPlug
 
-| Couche | Choix | Pourquoi |
+Même mainteneur, même serveur, mêmes contraintes : nanoflipper reprend les choix de CryoPlug plutôt qu'une stack
+différente (la v1 de ce plan proposait PostgreSQL, Redis et React ; ils n'apportent rien ici et doubleraient
+l'entretien).
+
+| Couche | Choix | Repris de CryoPlug |
 |---|---|---|
-| Backend | **Python 3.12, FastAPI, Pydantic v2** | tout l'écosystème MD est en Python (MDAnalysis, OpenMM, PDBFixer, OpenFF, gemmi, panedr) ; Pydantic donne le schéma JSON des recettes gratuitement |
-| Base | PostgreSQL + SQLAlchemy 2 + Alembic | relationnel classique, migrations |
-| Tâches | Redis + arq (ou Celery) | soumission, sondage des jobs, parsing en arrière-plan |
-| Exécution | adaptateur `ComputeBackend` : `SlurmSSHBackend` (asyncssh), `LocalBackend` (dev/CI), plus tard `SlurmRestBackend` (slurmrestd) | une interface, plusieurs cibles |
-| Front | **React + TypeScript + Vite**, Mantine (ou shadcn/ui), TanStack Query | standard, bon écosystème de formulaires/wizards |
-| 3D | **Mol\*** (molstar) | le visualiseur du PDB, lit PDB/mmCIF/GRO et les trajectoires XTC/TRR/DCD |
-| Courbes | uPlot (séries longues) ou ECharts | rapide sur des centaines de milliers de points |
-| Temps réel | WebSocket (ou SSE) | statut, métriques et frames poussés au navigateur |
-| MCP | SDK MCP officiel Python (FastMCP), transport Streamable HTTP, monté dans FastAPI | même processus, mêmes services, même auth |
-| Déploiement | Docker Compose derrière un reverse proxy HTTPS, réseau interne | à valider avec Rémi/Elsa |
+| Backend | Python ≥ 3.10, FastAPI, Pydantic (schéma des recettes) | `server/app.py` |
+| Persistance | **SQLite**, écrit par le seul serveur | `db.py` |
+| Workers | communiquent **par fichiers** dans le dossier du run (`run.json`, `state.json`, logs) : sûr sur stockage partagé, rien à ouvrir sur les nœuds | `worker.py`, `scheduler.py` |
+| Exécution | une **lane Slurm par machine**, commandes `ssh <machine> sbatch …`, script = gabarit + lignes du registre | `lanes.py` (`submit_cmd`, `status_cmd`, `kill_cmd`) |
+| Suivi matériel | GPU, file, partitions (`sinfo`, `squeue`, `nvidia-smi` par SSH) | `monitor.py`, page *Resources* |
+| Front | HTML/CSS/JS en modules, **sans étape de build** ; Mol\* servi en local | `web/`, `fetch-viewer` |
+| Courbes | module de courbes de CryoPlug, ou uPlot | `web/js/plots.js` |
+| MCP | serveur maison stdio + Streamable HTTP (`/mcp`), OpenAPI pour Open WebUI, skills | `agent/` |
+| Auth | **déléguée à CryoPlug** (§8) | mécanisme `[external_login]`, dans l'autre sens |
+| Tests | faux exécutables (`gmx`, `sbatch`, `squeue`) + un vrai GROMACS en CI (conda-forge, jamais sur les machines du labo) | `tests/fakes` |
+| Déploiement | Docker sur nrrf-hpc, `/srv/data/nanoflipper` monté **au même chemin** dans le conteneur | (CryoPlug : systemd) |
+
+Si nanoflipper et CryoPlug finissent par dupliquer beaucoup de code (auth, lanes, MCP, moniteur), on en extraira un
+paquet commun — après la phase 4, quand on verra ce qui est vraiment partagé.
 
 ### Modèle de données (première version)
 
-- **User**, **ApiToken** (haché, scopé, révocable), **AuditLog**
-- **Project** (membres, rôles owner/editor/viewer)
-- **Structure** : fichiers d'entrée (upload, RCSB, AlphaFold, archive CHARMM-GUI)
+- **Project** (propriétaire, membres, rôles) — l'utilisateur vient de CryoPlug, nanoflipper ne garde que son nom
+- **Structure** : fichiers d'entrée (archive CHARMM-GUI, PDB, OPM…)
 - **SystemRecipe** : la recette versionnée (immuable une fois construite)
-- **Build** : exécution du builder → artefacts (`.gro`, `topol.top`, `.itp`, `index.ndx`, rapport)
-- **Simulation** : protocole (étapes EM/NVT/NPT/production) attaché à un Build
-- **Job** : un job Slurm (cluster, id, GPU, état, chaînage, temps)
-- **Artifact**, **Analysis** : fichiers produits et analyses
+- **Build** : construction → `.gro`, `topol.top`, `.itp`, `index.ndx`, rapport
+- **Simulation** : protocole (minimisation, équilibrations, production) attaché à un Build
+- **Job** : un job Slurm (lane, id, GPU, état, tranche, chaînage)
+- **Artifact**, **Analysis**, **AuditLog**, **Quota**
 
-### Exemple de recette
+### Exemples de recettes
+
+Import tout-atome (phase 1) :
 
 ```yaml
 system:
-  name: lysozyme-150mM
-  components:
-    - protein: { source: rcsb, id: 1AKI, chains: [A] }
-  forcefield: charmm36m
-  water: tip3p
-  protonation: { method: propka, ph: 7.0 }
-  box: { shape: dodecahedron, padding_nm: 1.2 }
-  ions: { neutralize: true, salt: NaCl, concentration_M: 0.15 }
+  name: maproteine-popc-aa
+  import: { charmm_gui: maproteine_membrane.tgz }   # Membrane Builder, sortie GROMACS
 protocol:
-  - { step: minimization, max_steps: 50000 }
-  - { step: nvt, time_ns: 0.1, temperature_K: 310, restraints: backbone }
-  - { step: npt, time_ns: 1.0, pressure_bar: 1.0, restraints: backbone }
-  - { step: production, time_ns: 500, save_every_ps: 100 }
-resources: { cluster: auto, gpus: 1, chunk_walltime: "24:00:00" }
+  from_import: true             # minimisation + équilibrations de l'archive
+  production: { time_ns: 500, temperature_K: 310 }
+resources: { lane: auto, gpus: 1, chunk_walltime: "24:00:00" }
 ```
 
-Une membrane, plus tard, s'ajoute dans la même recette (`membrane: { lipids: { POPC: 0.7, CHOL: 0.3 }, orientation: ppm }`).
+Builder natif Martini (phase 5) :
+
+```yaml
+system:
+  name: maproteine-popc-chol-cg
+  resolution: martini3
+  components:
+    - protein: { source: upload, file: maproteine.pdb }
+  coarse_grain: { tool: martinize2, elastic_network: true }
+  orientation: { method: opm }                     # ou ppm, ou manuelle dans le visualiseur
+  membrane:
+    upper: { POPC: 0.7, CHOL: 0.3 }
+    lower: { POPC: 0.7, CHOL: 0.3 }
+    box_xy_nm: 15
+  solvent: { ions: { neutralize: true, salt: NaCl, concentration_M: 0.15 } }
+protocol:
+  - { step: minimization }
+  - { step: npt, time_ns: 10, timestep_fs: 10, restraints: protein, pressure: semiisotropic }
+  - { step: production, time_ns: 2000, timestep_fs: 20, pressure: semiisotropic }
+resources: { lane: auto, gpus: 1 }
+```
 
 ### Arborescence du dépôt
 
 ```
 nanoflipper/
-  backend/
-    nanoflipper/
-      recipes/      schémas Pydantic des recettes (le « contrat »)
-      builder/      recette → étapes de construction
-      protocols/    génération des .mdp
-      compute/      slurm_ssh, local
-      monitoring/   parsing log/edr/xtc, métriques
-      api/          routes REST + WebSocket
-      mcp/          outils MCP (adaptateur fin)
-      db/           modèles, migrations
-    tests/
-  frontend/         React + Vite + Mol*
-  reference-systems/ systèmes de test (voir §10)
-  deploy/           docker-compose, reverse proxy
+  nanoflipper/
+    recipes/      schémas des recettes (le « contrat » commun à l'UI et à l'IA)
+    importers/    archives CHARMM-GUI (Membrane Builder, Martini Maker)
+    builder/      recette → étapes de construction
+    protocols/    gabarits .mdp (tout-atome, Martini)
+    lanes.py      Slurm par SSH, script = gabarit + registre
+    scheduler.py  soumission, tranches, suivi
+    monitoring/   parsing log/edr/xtc, métriques membranaires
+    server/       API REST, auth déléguée
+    agent/        MCP, OpenAPI, skills
+    web/          interface (sans build) + Mol*
+  tests/          faux exécutables, systèmes de référence
+  deploy/         Dockerfile, compose, reverse proxy
   docs/
 ```
 
 ---
 
-## 5. Le builder
+## 6. Le builder
 
-### Briques par étape
+### Import CHARMM-GUI (phase 1)
+
+Une archive CHARMM-GUI « GROMACS » contient `topol.top`, `toppar/`, `index.ndx`, la structure d'entrée et des
+`stepN_*.mdp` (minimisation, équilibrations successives à restraints décroissants, production). La numérotation varie
+selon le module (Membrane Builder, Martini Maker…) : l'import détecte les fichiers par motif, montre le système dans
+Mol\*, résume ce qu'il a trouvé (nombre d'atomes ou de billes, lipides par feuillet, ions, boîte, champ de force), et
+lance le protocole tel quel ou avec la durée et la température modifiées.
+
+C'est la fonctionnalité au meilleur rapport valeur/effort du projet, et elle couvre d'emblée les deux priorités.
+
+### Builder natif, Martini d'abord (phase 5)
 
 | Étape | Outils | Remarques |
 |---|---|---|
-| Récupérer la structure | RCSB, AlphaFold DB, upload ; **gemmi** pour lire | sélection de chaînes, hétéroatomes, altlocs |
-| Réparer | **PDBFixer** (au registre, dans `openmm`) | atomes/résidus manquants, terminaisons |
-| Protoner | PROPKA / pdb2pqr | pH choisi, choix manuels HIS/ASP/GLU dans l'UI |
-| Topologie protéine | `gmx pdb2gmx` | CHARMM36m et portages AMBER |
-| Ligands | **OpenFF (Sage) via Interchange**, GAFF2 via **acpype** ; CGenFF en option | CGenFF est sous licence (SilcsBio) : à vérifier |
-| Solvant, ions | `gmx editconf` / `solvate` / `genion` | |
-| Membranes tout-atome | **import CHARMM-GUI** d'abord ; puis packmol-memgen (Lipid21) ou `Modeller.addMembrane` d'OpenMM ; orientation PPM/OPM | c'est la partie la plus dure à faire soi-même |
-| Gros grain | martinize2 + insane (Martini 3) | plus tard |
+| Structure | upload, RCSB, AlphaFold DB, **OPM** (déjà orientée) ; gemmi | chaînes, hétéroatomes |
+| Réparation | PDBFixer (au registre, dans `openmm`) | atomes et boucles manquants |
+| Gros grain | **martinize2** (vermouth), Martini 3 | réseau élastique ou modèle Go ; structure secondaire (DSSP) |
+| Orientation | OPM si la protéine y est, sinon PPM ; ajustement manuel dans Mol\* | plan de membrane affiché en direct |
+| Membrane, solvant, ions | **insane** | composition par feuillet (asymétrie), taille de boîte |
+| Protocole | gabarits Martini 3 : reaction-field, pression semi-isotrope, pas de 20 fs après équilibration | |
 
-**À regarder avant de coder :** les *BioExcel Building Blocks* (biobb_gromacs, biobb_model, biobb_chemistry), qui
-emballent déjà la plupart de ces étapes en Python ; *OpenMM Setup* pour l'ergonomie d'un assistant simple ; *MDsrv*
-pour la visualisation de trajectoires dans le navigateur.
+### Membranes tout-atome natives (phase 6, ouverte)
 
-### Import CHARMM-GUI
+La partie la plus difficile à faire soi-même. Pistes à évaluer sur les systèmes de référence :
 
-Une archive CHARMM-GUI « GROMACS » contient `topol.top`, `toppar/`, `index.ndx`, la structure d'entrée et des
-`stepN_*.mdp` (minimisation, équilibrations successives, production). La numérotation varie selon le module (Solution
-Builder, Membrane Builder…) : l'import détecte les fichiers par motif, montre le système dans Mol\*, et lance le
-protocole tel quel (ou modifié). C'est la fonctionnalité au meilleur rapport valeur/effort de tout le projet.
+- **Rétro-mapping** d'un système Martini équilibré vers le tout-atome (**CG2AT2**) : réutilise tout le builder Martini.
+- **packmol-memgen** (AmberTools, lipides Lipid21) ou `Modeller.addMembrane` d'OpenMM, puis conversion GROMACS.
+- Rester sur l'import CHARMM-GUI pour le tout-atome si ces pistes ne donnent pas des systèmes aussi propres.
 
 ### Expérience utilisateur
 
-- Un assistant en étapes (structure → nettoyage → protonation → environnement → boîte/ions → protocole → ressources),
-  avec à droite un **Mol\* qui se met à jour à chaque étape** : la protéine, les résidus modifiés en surbrillance, le
-  plan de la membrane, la boîte en fil de fer.
-- **Estimations instantanées** côté navigateur, avant tout calcul : nombre d'atomes (≈ 100 atomes/nm³ de solvant),
-  nombre d'ions, et ns/jour attendus sur A40 ou A5000 (d'après une table de benchmarks mesurée une fois pour toutes).
-- La recette est **toujours visible et éditable en YAML** pour les utilisateurs avancés.
-- Les étapes lourdes (packmol, ligands) partent en job Slurm (CPU) ; l'aperçu n'attend pas leur fin.
+- Un assistant en étapes (structure → gros grain → orientation → membrane → solvant/ions → protocole → ressources),
+  avec un **Mol\* qui se met à jour à chaque étape** : la protéine, le plan de la membrane, la boîte en fil de fer,
+  les lipides par feuillet.
+- **Estimations instantanées** avant tout calcul : nombre de lipides par feuillet, de billes ou d'atomes, d'ions, et
+  ns/jour attendus sur A40 ou A5000 (table de benchmarks mesurée une fois sur vos cartes).
+- La recette est **toujours visible et éditable en YAML**.
 
 ---
 
-## 6. Exécution, machines et GPU
+## 7. Exécution, machines et GPU
 
-- **Soumission** : `sbatch --parsable` par SSH, script généré depuis un gabarit qui contient les lignes de
+- **Compte de service** : un compte Unix dédié (par exemple `nanoflipper`) sur les trois machines, avec une clé SSH
+  détenue par le conteneur et une association Slurm. Chaque job porte le nom de la personne (`--job-name=nf-<user>-<run>`,
+  `--comment`) pour qu'on sache à qui il est dans `squeue`.
+- **Quotas** : Slurm ne voit qu'un utilisateur, donc l'équité entre membres passe par l'app (GPU simultanés par
+  personne, file interne).
+- **Soumission** : `ssh <machine> sbatch --parsable <script>` ; le script vient d'un gabarit qui contient les lignes de
   `registre-labo env <machine> gromacs`. Suivi par `squeue` / `sacct`, arrêt par `scancel` — uniquement des jobs de l'app.
-- **Sécurité des commandes** : aucune chaîne utilisateur n'entre dans un shell. Gabarits seulement, identifiants
-  validés par liste blanche, `shlex.quote` partout.
-- **Longs runs** : production découpée en tranches (`gmx mdrun -cpi state.cpt -maxh …`) chaînées par
-  `--dependency=afterok` ; « prolonger » = `gmx convert-tpr -extend` + nouvelle tranche. Un run survit ainsi aux
-  redémarrages et aux limites de temps.
+- **Sécurité des commandes** : aucune chaîne venue d'un utilisateur ou d'une IA n'entre dans un shell. Gabarits
+  seulement, identifiants validés par liste blanche, `shlex.quote` partout.
+- **Longs runs** : production en tranches (`gmx mdrun -cpi state.cpt -maxh …`) chaînées par `--dependency=afterok` ;
+  « prolonger » = `gmx convert-tpr -extend` + nouvelle tranche. Un run survit aux redémarrages et aux limites de temps.
 - **GROMACS sur GPU** : `-nb gpu -pme gpu -bonded gpu -update gpu`, 1 GPU par run au départ.
-- **Tableau de bord** : `sinfo`/`squeue` (GRES) et `registre-labo gpu` → carte par carte, qui l'occupe (y compris les
-  jobs d'Elsa, de CryoPlug et des membres, en lecture seule), file d'attente, charge.
-- **Placement** : « auto » choisit le cluster qui a une carte libre du type demandé ; ensuite c'est Slurm qui arbitre.
-- **Quotas** : nombre maximal de GPU simultanés par utilisateur, géré par l'app.
+- **Tableau de bord** : chaque carte des trois machines, qui l'occupe (y compris les jobs d'Elsa, de CryoPlug et des
+  membres, en lecture seule), la file, la charge.
+- **Placement** : « auto » choisit la machine qui a une carte libre du type demandé ; ensuite Slurm arbitre.
 
 ---
 
-## 7. Suivi et visualisation des simulations
+## 8. Comptes et authentification : déléguées à CryoPlug
+
+nanoflipper **ne gère aucun mot de passe**. Il demande à CryoPlug qui est la personne, avec l'adresse « qui est
+connecté ? » de CryoPlug (`GET /api/me`) — le mécanisme `[external_login]` que CryoPlug offre déjà pour Open WebUI,
+appliqué dans l'autre sens :
+
+- **Navigateur** : le cookie de session de CryoPlug (`cryoplug_session_<port>`) est envoyé à tous les ports d'une même
+  machine. Ouvert avec le même nom de serveur (`https://nrrf-hpc:…`), nanoflipper le transmet à CryoPlug et reçoit le
+  compte. Pas de deuxième connexion ; sans session, la page renvoie vers la connexion de CryoPlug.
+- **IA (Elsa, Claude Code…)** : le **jeton personnel CryoPlug** (*Settings › AI agents*) en `Authorization: Bearer`,
+  vérifié de la même façon. **Un seul jeton pour les deux applications.**
+- Réponse gardée 60 s ; un compte désactivé dans CryoPlug est refusé dans la minute.
+- nanoflipper garde ses propres droits : projets, membres, quotas. Les administrateurs sont ceux de CryoPlug (ou une
+  liste dans la configuration).
+- Un **compte administrateur local de secours** permet d'entrer si CryoPlug est arrêté.
+- Les cookies et jetons ne sont envoyés qu'à l'adresse de CryoPlug configurée (localhost), jamais ailleurs.
+- **Journal d'audit** de toutes les actions, qu'elles viennent de l'interface ou d'une IA.
+
+Vérifié dans le code de CryoPlug (`server/auth.py`, 18/12/2026) : `/api/me` accepte les jetons API (ils ne sont
+refusés que sur les comptes, les jetons, les réglages et les lanes), et le contrôle d'origine ne porte que sur les
+requêtes qui modifient quelque chose, pas sur un `GET`. Rien à changer dans CryoPlug pour démarrer.
+
+---
+
+## 9. Suivi et visualisation des simulations
 
 - **Statut** : état Slurm, étape du protocole, ns simulés, **ns/jour et ETA** (lus dans `md.log`).
-- **Courbes** : lecture incrémentale du `.edr` (panedr/pyedr) → énergie potentielle, T, P, densité, volume de boîte.
-- **Structure** : RMSD, RMSF, rayon de giration calculés avec MDAnalysis sur des frames sous-échantillonnées.
+- **Courbes** : lecture incrémentale du `.edr` (panedr) → énergie potentielle, T, P, densité, **dimensions de boîte
+  x/y/z** (indispensables en pression semi-isotrope).
+- **Membrane** : **aire par lipide**, **épaisseur** de la bicouche, position et inclinaison de la protéine dans la
+  membrane, RMSD ; plus tard paramètres d'ordre des chaînes.
 - **3D en direct** : dernière frame extraite toutes les N minutes et affichée dans Mol\* ; lecture d'une trajectoire
-  allégée (sans eau, ~1 frame/ns) pendant que le run tourne.
-- **Alertes** : job en échec, avertissements LINCS, NaN, dérive de température → bandeau dans l'UI et e-mail.
+  allégée (sans eau, ~1 frame/ns) pendant que le run tourne. Le stockage étant partagé, le serveur lit les fichiers
+  directement.
+- **Alertes** : job en échec, avertissements LINCS, NaN, dérive de température, boîte qui s'effondre → bandeau,
+  notification et réponse claire à l'IA.
 - **Téléchargement** : la recette, les entrées, les sorties, et un script pour tout relancer à la main sans l'app.
 
 ---
 
-## 8. Comptes et sécurité
+## 10. Serveur MCP et skills (pour Elsa)
 
-- **v0.1** : comptes locaux créés par un administrateur (pas d'inscription publique), mots de passe argon2, session en
-  cookie httpOnly. Plus tard : SSO/LDAP de l'institut (OIDC).
-- **Rôles** : admin / utilisateur ; par projet : propriétaire / éditeur / lecteur.
-- **Jetons d'API personnels** : hachés, révocables, avec portée (`lecture` ou `soumission`) — comme CryoPlug.
-- **Journal d'audit** de toutes les actions, qu'elles viennent de l'UI ou d'une IA.
-- Application uniquement sur le réseau interne (ou VPN), derrière HTTPS.
-- **Décision clé à prendre** (§11, question 2) : qui soumet les jobs Slurm — un compte de service de l'app, ou le compte
-  Unix de chaque utilisateur ?
-
----
-
-## 9. Serveur MCP
-
-Outils envisagés (chacun appelle la couche de services, rien de plus) :
+Elsa est la première utilisatrice IA : le MCP arrive en **phase 3**, juste après la tranche verticale. Il reprend
+`cryoplug/agent` (stdio et `/mcp`, OpenAPI pour Open WebUI, descriptions en français et en anglais, erreurs qui disent
+quoi corriger) et ses conventions de noms.
 
 | Outil | Rôle |
 |---|---|
-| `get_recipe_schema` | le schéma JSON des recettes, pour que l'IA sache ce qui est valide |
-| `list_forcefields`, `list_machines` | options disponibles, GPU libres |
-| `fetch_structure` | PDB / AlphaFold / upload |
-| `validate_recipe` | vérification à blanc, avec explications et estimations (atomes, ns/jour) |
+| `server_status` | point de départ : compte, lanes et GPU libres, quotas, projets |
+| `get_recipe_schema` | le schéma des recettes, pour que l'IA sache ce qui est valide |
+| `list_projects`, `get_project`, `create_project` | les projets |
+| `import_charmm_gui` | importer une archive déjà sur le stockage |
+| `validate_recipe` | vérification à blanc, avec explications et estimations (lipides, billes, ns/jour) |
 | `create_system`, `build_system` | créer et construire un système |
 | `submit_simulation` | lancer un protocole sur des ressources |
-| `get_status`, `get_metrics`, `get_log_tail` | suivre un run |
-| `extend_simulation`, `cancel_simulation` | piloter un run |
-| `run_analysis` | RMSD, RMSF, contacts… |
+| `get_simulation`, `get_metrics`, `get_log_tail`, `wait_for_simulations` | suivre un run |
+| `extend_simulation`, `kill_simulation` | piloter un run (`kill` déclaré destructif : le client demande confirmation) |
+| `run_analysis` | aire par lipide, épaisseur, RMSD, contacts… |
 
-- Transport Streamable HTTP, authentification par jeton personnel (puis OAuth selon la spécification MCP).
-- **Garde-fous** : portée du jeton, quotas GPU, `validate_recipe` avant tout `submit`, journal d'audit. Une IA qui
-  lance des jobs GPU doit être bornée exactement comme un humain.
-- Le schéma de recette est le contrat : l'IA produit des recettes, le serveur les valide. C'est ce qui rend le pilotage
-  par IA fiable.
+- **Garde-fous** : droits du jeton, quotas GPU, `validate_recipe` avant tout `submit`, pas de commande arbitraire,
+  journal d'audit. Une IA qui lance des jobs GPU est bornée exactement comme un humain.
+- **Skills** livrées avec nanoflipper (comme celles de CryoPlug) : méthode de travail, valeurs par défaut Martini et
+  CHARMM36m, protocoles d'équilibration des membranes, signaux d'alerte (aire par lipide hors norme, protéine qui
+  sort de la membrane…), et consigne de consulter la personne avant un run GPU long.
 
 ---
 
-## 10. Feuille de route
+## 11. Feuille de route
 
 Durées : ordre de grandeur pour une personne à temps plein, assistée par IA.
 
-**Phase 0 — Cadrage et fondations (1 à 2 semaines)**
-- Réponses aux questions du §11 ; rendez-vous avec Rémi et Elsa (hébergement, compte de soumission, stockage, registre).
-- Squelette du dépôt, Docker Compose de dev (PostgreSQL, Redis), CI (lint, types, tests), comptes locaux, page avec Mol\*.
-- `LocalBackend` qui lance GROMACS en local (conda-forge en CI uniquement, jamais sur les machines du labo).
+**Phase 0 — Cadrage et socle (1 à 2 semaines)**
+- Avec Rémi : compte de service et clés SSH, dossier `/srv/data/nanoflipper`, Docker et port sur nrrf-hpc, outils au
+  registre (§12).
+- Squelette repris de CryoPlug (serveur, SQLite, planificateur, lanes, web sans build, Mol\*), auth déléguée à
+  CryoPlug, CI avec faux exécutables et un vrai GROMACS (conda-forge) sur une petite bicouche Martini.
 
-**Phase 1 — Tranche verticale (3 à 5 semaines)** ← le jalon qui compte
-- Upload/RCSB → recette protéine soluble → build (`pdb2gmx`, `solvate`, `genion`) → EM/NVT/NPT/production →
-  `sbatch` sur **une** machine (rfhpc6 par exemple) → statut, log, courbe d'énergie, téléchargement.
-- **Import CHARMM-GUI.**
-- Livrable : le lysozyme en eau lancé depuis le navigateur, et une membrane CHARMM-GUI lancée telle quelle.
+**Phase 1 — Tranche verticale (3 à 4 semaines)** ← le jalon qui compte
+- Import CHARMM-GUI (Membrane Builder et Martini Maker) → aperçu Mol\* → protocole de l'archive → `sbatch` sur
+  **une** machine (rfhpc6) → statut, log, courbes énergie/T/P/boîte → téléchargement. Production en tranches.
+- Livrable : une protéine membranaire tout-atome et un système Martini lancés depuis le navigateur.
 
 **Phase 2 — Suivi et visualisation (≈ 3 semaines)**
-- Courbes complètes, ns/jour, ETA, 3D en direct, trajectoire allégée, alertes, prolonger/arrêter, chaînage de tranches.
+- Aire par lipide, épaisseur, RMSD, ns/jour, ETA, 3D en direct, trajectoire allégée, alertes, prolonger/arrêter.
 
-**Phase 3 — Multi-machines et GPU (2 à 3 semaines)**
-- Les trois clusters, tableau de bord GPU, placement auto, quotas, projets partagés.
+**Phase 3 — MCP et skills pour Elsa (≈ 2 semaines)**
+- Jeton CryoPlug, outils MCP, skills, essais avec Elsa sur des scénarios réels (« importe cette archive et lance 1 µs
+  sur une A40 libre ») ; ligne ajoutée à la skill du labo.
 
-**Phase 4 — API publique et MCP (≈ 2 semaines)**
-- Jetons personnels, outils MCP, essais avec Claude sur des scénarios réels (« monte et lance le lysozyme à 150 mM
-  pendant 100 ns sur une A40 libre »). Peu coûteux si l'API est propre : peut être avancé.
+**Phase 4 — Trois machines et GPU (2 à 3 semaines)**
+- Lanes nrrf-hpc, rfhpc6 et rfws, tableau de bord GPU, placement automatique, quotas, projets partagés.
 
-**Phase 5 — Builder avancé (continu)**
-- Ligands (OpenFF/GAFF2) → membranes natives (packmol-memgen / OpenMM, orientation PPM) → Martini → le reste.
+**Phase 5 — Builder natif Martini (4 à 6 semaines)**
+- martinize2, orientation OPM/PPM, insane, assistant avec aperçu en direct, protocoles Martini 3.
 
-**Phase 6 — Analyses, partage, reproductibilité**
+**Phase 6 — Builder natif tout-atome (ouverte)**
+- Rétro-mapping CG2AT2 ou packmol-memgen, évalués sur les systèmes de référence ; puis ligands et protéines solubles.
+
+**Phase 7 — Analyses, partage, reproductibilité**
 - Analyses à la demande, figures exportables, export complet d'un projet (recette + entrées + scripts).
 
-Phases 0 à 3 : environ **3 mois** pour un outil utile au quotidien.
+Phases 0 à 4 : environ **3 mois** pour un outil utile au quotidien, MCP compris.
 
 ### Systèmes de référence (tests de non-régression)
 
-Chaque modification du builder est vérifiée sur une petite collection de systèmes : `grompp` sans avertissement, EM qui
-converge, 100 ps de NVT stables en température.
+Chaque modification est vérifiée sur une petite collection : `grompp` sans avertissement, minimisation qui converge,
+équilibration stable (température, dimensions de boîte, aire par lipide dans les valeurs attendues).
 
-- Lysozyme en eau (1AKI, le tutoriel GROMACS classique)
-- T4 lysozyme L99A + benzène (181L) quand les ligands arrivent
-- Une bicouche POPC seule, puis une protéine membranaire issue de CHARMM-GUI
+- Une petite bicouche POPC en Martini 3 construite par insane (test de CI, quelques secondes)
+- Une bicouche POPC tout-atome issue de CHARMM-GUI
+- Une protéine membranaire du labo, en Martini Maker et en Membrane Builder
 
 ---
 
-## 11. Risques
+## 12. Ce qui reste à vérifier ou à demander
+
+**À vérifier au registre** (sur nrrf-hpc) :
+
+```bash
+L=/srv/data/Elsa_AI/infra/claude-science/registre-labo
+for s in gromacs plumed martinize2 vermouth insane cg2at packmol ambertools; do echo "== $s"; "$L" cherche "$s"; done
+```
+
+```bash
+L=/srv/data/Elsa_AI/infra/claude-science/registre-labo; "$L" trouve martini; "$L" trouve membrane
+```
+
+| Outil | Indispensable pour | Si absent |
+|---|---|---|
+| GROMACS (CUDA) | tout | demande à Elsa **avant la phase 1** |
+| martinize2 (vermouth), insane | builder Martini | demande avant la phase 5 |
+| CG2AT2, AmberTools (packmol-memgen) | membranes tout-atome natives | à décider en phase 6 |
+| PLUMED | plus tard | — |
+
+**À demander à Rémi** :
+
+1. Créer le compte de service sur nrrf-hpc, rfhpc6 et rfws (clé SSH, association Slurm).
+2. Un dossier `/srv/data/nanoflipper` en écriture pour ce compte, lisible par les membres (groupe).
+3. Docker et un port sur nrrf-hpc pour le conteneur ; les bibliothèques de lecture (gemmi, MDAnalysis, panedr) dans
+   l'image sont-elles acceptables au regard de la règle « une seule installation » ?
+4. L'adresse de CryoPlug sur nrrf-hpc, et son accord pour s'en servir de fournisseur d'identité.
+
+**À choisir ensemble plus tard** : les protéines membranaires et compositions lipidiques des systèmes de référence.
+
+---
+
+## 13. Risques
 
 | Risque | Effet | Parade |
 |---|---|---|
-| Périmètre du builder | rien ne tourne avant des mois | tranche verticale d'abord, import CHARMM-GUI |
-| Erreurs scientifiques silencieuses | simulations fausses mais « qui tournent » | valeurs par défaut issues de la littérature, avertissements `grompp` affichés, systèmes de référence en CI |
-| Règles du labo | app refusée ou conflits de GPU | Slurm + registre dès la phase 1, validation avec Rémi/Elsa en phase 0 |
-| Sécurité | une app web qui lance des commandes sur les serveurs | gabarits sans interpolation, jetons scopés, réseau interne, audit |
-| Volume de données | trajectoires de 10–100 Go par run | les fichiers restent sur le stockage du labo ; l'app ne garde que métadonnées et extraits |
-| Licences | CGenFF, certains champs de force | outils libres par défaut, options sous licence clairement signalées |
-| Maintenance | une seule personne connaît le code | tests, docs, code simple, conventions communes avec CryoPlug |
-
----
-
-## 12. Questions à trancher avant de coder
-
-1. **Quels systèmes en priorité ?** Protéine soluble ± ligand, protéine membranaire tout-atome, gros grain Martini ?
-   (Cela fixe l'ordre de la phase 5, et peut-être de la phase 1.)
-2. **Qui soumet les jobs Slurm ?** Un compte de service de l'app (simple, comme CryoPlug semble le faire) ou le compte
-   Unix de chaque utilisateur (traçabilité Slurm, mais clés SSH par personne) ?
-3. **Où tourne l'app et où vivent les fichiers ?** Quel serveur, Docker autorisé ? Un stockage visible des trois
-   machines (`/srv/data` ?) ou un dossier par machine ?
-4. **GROMACS est-il au registre** (version, build CUDA) ? Sinon, demande à Elsa.
-5. **Qui sont les utilisateurs ?** Le labo seulement (combien de personnes ?) ou aussi des collaborateurs extérieurs ?
-6. **Lien avec Elsa et CryoPlug** : mutualiser l'authentification et les jetons ? Elsa doit-elle piloter nanoflipper
-   par MCP ?
-7. **Moteurs** : GROMACS seul au départ (recommandé), OpenMM ensuite ?
+| Périmètre du builder | rien ne tourne avant des mois | import CHARMM-GUI d'abord, Martini natif avant le tout-atome |
+| Erreurs scientifiques silencieuses | simulations fausses mais « qui tournent » | valeurs par défaut de la littérature, avertissements `grompp` affichés, systèmes de référence en CI, alertes membranaires |
+| Règles du labo | app refusée ou conflits de GPU | Slurm + registre dès la phase 1, validation avec Rémi en phase 0 |
+| Compte de service unique | un membre peut monopoliser les cartes | quotas dans l'app, nom de la personne sur chaque job |
+| Dépendance à CryoPlug pour la connexion | CryoPlug arrêté = plus de connexion | cache de 60 s, compte administrateur local de secours |
+| Sécurité | une app (et une IA) qui lance des commandes sur les serveurs | gabarits sans interpolation, droits des jetons, réseau interne, audit |
+| Volume de données | trajectoires de 10–100 Go par run | les fichiers restent sur le stockage partagé ; l'app ne garde que métadonnées et extraits |
+| Code dupliqué avec CryoPlug | corrections à faire deux fois | paquet commun extrait après la phase 4 si la duplication se confirme |
