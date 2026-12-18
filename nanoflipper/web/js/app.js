@@ -5,6 +5,7 @@ import * as projects from './views/projects.js';
 import * as project from './views/project.js';
 import * as simulation from './views/simulation.js';
 import * as resources from './views/resources.js';
+import * as agents from './views/agents.js';
 
 const REFRESH_MS = 3000;
 const ROUTES = [
@@ -12,6 +13,7 @@ const ROUTES = [
   [/^#\/projects\/(P\d+)$/, project, 'projects'],
   [/^#\/projects\/?$/, projects, 'projects'],
   [/^#\/resources\/?$/, resources, 'resources'],
+  [/^#\/agents\/?$/, agents, 'agents'],
 ];
 const state = { info: null, view: null, token: 0, offline: false, ticks: 0 };
 const content = document.getElementById('content');

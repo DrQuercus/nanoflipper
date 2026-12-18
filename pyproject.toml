@@ -25,7 +25,7 @@ nanoflipper = "nanoflipper.cli:main"
 include = ["nanoflipper*"]
 
 [tool.setuptools.package-data]
-nanoflipper = ["web/*", "web/**/*"]
+nanoflipper = ["web/*", "web/**/*", "agent/skills/*/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

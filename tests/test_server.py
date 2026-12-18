@@ -21,6 +21,7 @@ ACCOUNTS = {  # what the fake CryoPlug knows: session cookies and API tokens -> 
     "cookie:session-of-bob": {"username": "bob", "full_name": "Bob B.", "email": "", "role": "user"},
     "cookie:session-of-root": {"username": "remi", "full_name": "", "email": "", "role": "admin"},
     "bearer:cpt_token-of-alice": {"username": "alice", "full_name": "Alice A.", "email": "", "role": "user"},
+    "bearer:cpt_token-of-bob": {"username": "bob", "full_name": "Bob B.", "email": "", "role": "user"},
     "cookie:session-must-change": {"username": "carol", "role": "user", "must_change_password": True},
     "cookie:session-builtin": {"username": "", "role": "admin", "builtin": True},
 }

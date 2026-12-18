@@ -1,0 +1,678 @@
+"""The tools an AI agent calls to drive nanoflipper, offered by the MCP server (:mod:`nanoflipper.agent.mcp`).
+
+Each tool is a function of a client of the REST API and of its arguments, answering compact text written for
+language models: one line per simulation, the numbers with their units, and what can be done next. Arguments are
+read leniently ("P1", "p1" or "1"; numbers and booleans given as text), and a mistake is answered with the valid
+choices, so that the agent corrects itself.
+
+Everything goes through the REST API with the rights of the agent's credential: the server checks them as for a
+person. Nothing can be deleted and no command can be run from here.
+"""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import quote
+
+from nanoflipper.agent.client import AgentError, ApiError
+
+ACTIVE = ("queued", "launched", "running")
+DONE = ("completed", "failed", "killed")
+SKILLS_DIR = Path(__file__).resolve().parent / "skills"
+TEXT_SUFFIXES = (".mdp", ".top", ".itp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".gro", ".pdb", ".str", ".prm", ".orig")
+DEFAULT_TERMS = ("Temperature", "Pressure", "Potential", "Density", "Box-X", "Box-Y", "Box-Z")
+
+
+class ToolError(AgentError):
+    """A mistake in the call: the message says how to put it right."""
+
+
+@dataclass
+class Reply:
+    text: str
+    error: bool = False
+
+
+@dataclass
+class Tool:
+    name: str
+    title: str
+    description: str
+    properties: dict[str, dict[str, Any]]
+    required: list[str]
+    run: Callable[[Any, "Args"], Any]
+    read_only: bool = True
+    destructive: bool = False
+
+    def definition(self) -> dict[str, Any]:
+        return {"name": self.name, "title": self.title, "description": self.description,
+                "inputSchema": {"type": "object", "properties": self.properties, "required": self.required,
+                                "additionalProperties": False},
+                "annotations": {"title": self.title, "readOnlyHint": self.read_only,
+                                "destructiveHint": self.destructive, "idempotentHint": self.read_only,
+                                "openWorldHint": False}}
+
+
+TOOLS: dict[str, Tool] = {}
+
+
+def tool(name: str, title: str, description: str, properties: dict[str, dict[str, Any]] | None = None,
+         required: list[str] | None = None, read_only: bool = True, destructive: bool = False) -> Callable:
+    def register(fn: Callable) -> Callable:
+        TOOLS[name] = Tool(name, title, " ".join(description.split()), properties or {}, required or [], fn, read_only, destructive)
+        return fn
+    return register
+
+
+def _string(description: str) -> dict[str, Any]:
+    return {"type": "string", "description": description}
+
+
+def _integer(description: str) -> dict[str, Any]:
+    return {"type": "integer", "description": description}
+
+
+def _number(description: str) -> dict[str, Any]:
+    return {"type": "number", "description": description}
+
+
+def _boolean(description: str) -> dict[str, Any]:
+    return {"type": "boolean", "description": description}
+
+
+def _strings(description: str) -> dict[str, Any]:
+    return {"type": "array", "items": {"type": "string"}, "description": description}
+
+
+PROJECT = _string("Project id, e.g. P1")
+SIMULATION = _string("Simulation id, e.g. S3 (or P1/S3, which also gives the project)")
+
+
+class Args:
+    """The arguments of a call, read leniently; the ones a tool did not read are reported as ignored."""
+
+    def __init__(self, raw: dict[str, Any] | None = None, progress: Callable[[float, float | None, str], None] | None = None,
+                 cancelled: Callable[[], bool] | None = None):
+        self.raw = raw or {}
+        self.used: set[str] = set()
+        self._progress, self._cancelled = progress, cancelled
+
+    def _get(self, name: str) -> Any:
+        self.used.add(name)
+        return self.raw.get(name)
+
+    def given(self, name: str) -> bool:
+        return self.raw.get(name) not in (None, "")
+
+    def str(self, name: str, default: str = "") -> str:
+        value = self._get(name)
+        return default if value is None else str(value).strip()
+
+    def need(self, name: str) -> str:
+        value = self.str(name)
+        if not value:
+            raise ToolError(f"Give '{name}'")
+        return value
+
+    def number(self, name: str, default: float | None = None, lo: float | None = None, hi: float | None = None) -> float | None:
+        value = self._get(name)
+        if value is None or value == "":
+            return default
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ToolError(f"'{name}' must be a number, not {value!r}") from None
+        if isinstance(value, bool) or (lo is not None and number < lo) or (hi is not None and number > hi):
+            raise ToolError(f"'{name}' must be between {lo} and {hi}")
+        return number
+
+    def int(self, name: str, default: int | None = None, lo: int | None = None, hi: int | None = None) -> int | None:
+        number = self.number(name, default, lo, hi)
+        if number is None:
+            return None
+        if number != int(number):
+            raise ToolError(f"'{name}' must be a whole number")
+        return int(number)
+
+    def bool(self, name: str, default: bool = False) -> bool:
+        value = self._get(name)
+        if value is None or value == "":
+            return default
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in ("true", "yes", "1", "on"):
+            return True
+        if text in ("false", "no", "0", "off"):
+            return False
+        raise ToolError(f"'{name}' must be true or false")
+
+    def list(self, name: str) -> list[str]:
+        value = self._get(name)
+        if value is None or value == "":
+            return []
+        if isinstance(value, (list, tuple)):
+            return [str(v).strip() for v in value if str(v).strip()]
+        return [part for part in re.split(r"[,\s]+", str(value).strip()) if part]
+
+    def progress(self, done: float, total: float | None = None, message: str = "") -> None:
+        if self._progress:
+            self._progress(done, total, message)
+
+    def cancelled(self) -> bool:
+        return bool(self._cancelled and self._cancelled())
+
+
+# -------------------------------------------------------------------- helpers
+def project_uid(value: str) -> str:
+    match = re.fullmatch(r"[Pp]?(\d+)", value.strip())
+    if not match:
+        raise ToolError(f"{value!r} is not a project id (like P1): list_projects gives them")
+    return f"P{match.group(1)}"
+
+
+def simulation_ref(args: Args) -> tuple[str, str]:
+    """(project, simulation) from 'simulation' given as S3 or P1/S3, and 'project'."""
+    text = args.need("simulation")
+    match = re.fullmatch(r"(?:[Pp]?(\d+)\s*/\s*)?[Ss]?(\d+)", text)
+    if not match:
+        raise ToolError(f"{text!r} is not a simulation id (like S3 or P1/S3)")
+    project = f"P{match.group(1)}" if match.group(1) else project_uid(args.need("project"))
+    args.used.add("project")
+    return project, f"S{match.group(2)}"
+
+
+def sim_path(project: str, simulation: str) -> str:
+    return f"/api/projects/{project}/simulations/{simulation}"
+
+
+def when(ts: Any) -> str:
+    return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M") if ts else ""
+
+
+def duration(seconds: Any) -> str:
+    seconds = max(0, round(float(seconds)))
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    if seconds < 86400:
+        return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min"
+    return f"{seconds // 86400} d {seconds % 86400 // 3600} h"
+
+
+def size(n: Any) -> str:
+    n = float(n)
+    for unit in ("B", "kB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def sim_time(ps: Any) -> str:
+    ps = float(ps)
+    if ps >= 1e6:
+        return f"{ps / 1e6:g} µs"
+    if ps >= 1e3:
+        return f"{ps / 1e3:g} ns"
+    return f"{ps:g} ps"
+
+
+def num(value: Any) -> str:
+    return "–" if value is None else f"{float(value):.6g}"
+
+
+def step_text(step: dict[str, Any]) -> str:
+    if step.get("kind") == "minimization":
+        return f"minimization ({step.get('integrator')}), up to {step.get('nsteps')} steps"
+    length = sim_time(step["time_ps"]) if step.get("time_ps") else f"{step.get('nsteps')} steps"
+    return f"{length} of molecular dynamics (time step {float(step.get('dt_ps') or 0) * 1000:g} fs)"
+
+
+def progress_text(sim: dict[str, Any]) -> str:
+    now = sim.get("current") or {}
+    parts = [f"{sim.get('progress', 0) * 100:.0f} % of the whole simulation"]
+    if now.get("step"):
+        parts.append(f"{now['step']} at {now.get('fraction', 0) * 100:.0f} %")
+    if now.get("ns_per_day"):
+        parts.append(f"{now['ns_per_day']:g} ns/day")
+    if now.get("eta_seconds") is not None:
+        parts.append(f"about {duration(now['eta_seconds'])} left")
+    return ", ".join(parts)
+
+
+def sim_line(sim: dict[str, Any]) -> str:
+    steps = sim.get("steps") or []
+    done = sum(1 for s in steps if s.get("state") == "completed")
+    line = f"{sim['project_uid']}/{sim['uid']}  {sim['status']:<9}  {done}/{len(steps)} steps  lane {sim.get('lane')}  \"{sim.get('title')}\""
+    if sim["status"] in ("launched", "running"):
+        line += f"  [{progress_text(sim)}]"
+    elif sim.get("message") and sim["status"] != "completed":
+        line += f"  [{sim['message']}]"
+    return line
+
+
+# ---------------------------------------------------------------------- tools
+@tool("server_status", "Server status",
+      """What this nanoflipper server offers: who you act as, the lanes (machines) with their load and limits, the quota
+      per person and what waits or runs. Call it first.""")
+def server_status(client: Any, args: Args) -> str:
+    info = client.request("GET", "/api/info")
+    queue = client.request("GET", "/api/queue")
+    user = info.get("user") or {}
+    who = user.get("full_name") or user.get("username") or "the local owner (no login on this server)"
+    lines = [f"nanoflipper {info['version']}. You act as {who}{' (administrator)' if user.get('role') == 'admin' else ''}.",
+             f"Simulations are stored under {info['projects_root']}.", "Lanes:"]
+    for lane in info["lanes"]:
+        where = f"Slurm on {lane['machine'] or 'the server'}, partition {lane['partition'] or 'default'}, time limit {lane['time_limit']}" \
+            if lane["type"] == "slurm" else "on the server itself"
+        lines.append(f"  {lane['name']}{' (default)' if lane.get('default') else ''}: {where}; runs {lane['running']} of "
+                     f"{lane['max_jobs']} simulations, {lane['queued']} queued; {lane['cpus']} CPU threads by default")
+    quota = info["quotas"]["max_running_per_user"]
+    lines.append(f"Quota: {quota} simulation{'s' if quota != 1 else ''} running per person." if quota else "No quota per person.")
+    if queue:
+        lines.append(f"{len(queue)} simulation{'s' if len(queue) != 1 else ''} waiting or running:")
+        for entry in queue[:30]:
+            what = f"{entry['project_uid']}/{entry['uid']} \"{entry['title']}\"" if entry.get("uid") else "a simulation of someone else"
+            lines.append(f"  {entry['status']:<9} {what} on {entry['lane']} ({entry.get('created_by') or 'local'})")
+    else:
+        lines.append("Nothing waits or runs.")
+    return "\n".join(lines)
+
+
+@tool("list_projects", "List projects", "The projects you work in, with the number of simulations of each by status.")
+def list_projects(client: Any, args: Args) -> str:
+    projects = client.request("GET", "/api/projects")
+    if not projects:
+        return "No project yet. create_project makes one."
+    lines = []
+    for p in projects:
+        counts = ", ".join(f"{n} {status}" for status, n in sorted(p["status_counts"].items())) or "no simulation"
+        lines.append(f"{p['uid']}  \"{p['title']}\"  owner {p['owner'] or 'local'}  ({counts})")
+    return "\n".join(lines)
+
+
+@tool("get_project", "Get a project", "A project and its simulations, one line each (status, steps done, lane, title).",
+      {"project": PROJECT}, ["project"])
+def get_project(client: Any, args: Args) -> str:
+    p = client.request("GET", f"/api/projects/{project_uid(args.need('project'))}")
+    lines = [f"{p['uid']} \"{p['title']}\" — owner {p['owner'] or 'local'}"
+             + (f", shared with {', '.join(p['members'])}" if p.get("members") else ""),
+             f"Folder: {p['dir']}"]
+    if p.get("description"):
+        lines.append(f"Description: {p['description']}")
+    sims = p.get("simulations") or []
+    lines.append(f"{len(sims)} simulation{'s' if len(sims) != 1 else ''}:" if sims else "No simulation yet: browse_inputs, then create_simulation.")
+    lines += ["  " + sim_line(sim) for sim in sims]
+    return "\n".join(lines)
+
+
+@tool("create_project", "Create a project", "Create a project (a folder of simulations). Only when the person asks for one.",
+      {"title": _string("Title of the project"), "description": _string("What the project is about")}, ["title"], read_only=False)
+def create_project(client: Any, args: Args) -> str:
+    p = client.request("POST", "/api/projects", body={"title": args.need("title"), "description": args.str("description")})
+    return f"Created project {p['uid']} \"{p['title']}\" in {p['dir']}."
+
+
+@tool("browse_inputs", "Browse input folders",
+      """Look for GROMACS inputs on the server. Without a path: the folders you may import from. With a path: its
+      sub-folders and files, and what was recognized there (starting structure, topology, index, steps, the -maxwarn
+      a CHARMM-GUI README uses), or where inputs are below.""",
+      {"path": _string("Absolute path of a folder on the server; leave it out to list the allowed folders")})
+def browse_inputs(client: Any, args: Args) -> str:
+    path = args.str("path")
+    listing = client.request("GET", "/api/fs", params={"path": path})
+    if not listing["path"]:
+        roots = [f["path"] for f in listing["folders"]]
+        return "Folders you may import from:\n" + "\n".join(f"  {r}" for r in roots) if roots else \
+            "No folder to import from: the administrator sets [server] import_roots, and each project folder is allowed."
+    lines = [f"{listing['path']}:"]
+    lines += [f"  {f['name']}/" for f in listing["folders"][:60]]
+    lines += [f"  {f['name']}  ({size(f['size'])})" for f in listing["files"][:80]]
+    if len(listing["folders"]) > 60 or len(listing["files"]) > 80:
+        lines.append("  … (more entries not shown)")
+    found = listing.get("detected") or {}
+    if found.get("steps"):
+        lines.append(f"GROMACS inputs recognized here{' (' + found['source'] + ')' if found.get('source') else ''}:")
+        lines.append(f"  starting structure: {found['structure'] or 'several candidates: ' + ', '.join(found['structures'])}")
+        lines.append(f"  topology: {found['topology'] or 'several candidates: ' + ', '.join(found['topologies'])}")
+        lines.append(f"  index file: {found['index'] or 'none'}")
+        if found.get("maxwarn"):
+            lines.append(f"  its README lets grompp accept {found['maxwarn']} warning(s): pass maxwarn={found['maxwarn']}")
+        lines.append("  steps, in order:")
+        lines += [f"    {s['name']}: {step_text(s)}" for s in found.get("step_details") or []]
+        lines.append(f"Use create_simulation with input_dir=\"{listing['path']}\".")
+    elif listing.get("inputs"):
+        lines.append("No .mdp file here. Inputs found below:")
+        lines += [f"  {i['path']}  ({i['steps']} steps{', ' + i['source'] if i.get('source') else ''})" for i in listing["inputs"]]
+    else:
+        lines.append("No GROMACS input (.mdp) here.")
+    return "\n".join(lines)
+
+
+@tool("create_simulation", "Create a simulation",
+      """Create a simulation in a project from a folder of GROMACS inputs (see browse_inputs): the folder is copied
+      into the project and its steps (.mdp files) are run in order. What is left out is taken from what was
+      recognized. The simulation is queued only when queue is true: ask the person before queueing a long run.""",
+      {"project": PROJECT, "title": _string("Title of the simulation"),
+       "input_dir": _string("Absolute path of the folder of GROMACS inputs on the server"),
+       "lane": _string("Where it runs (see server_status); the default lane when left out"),
+       "structure": _string("Starting structure (.gro or .pdb file of the folder)"),
+       "topology": _string("Topology (.top file of the folder)"),
+       "index": _string("Index file (.ndx); an empty text for none"),
+       "steps": _strings("The .mdp files to run, in order; all of them when left out"),
+       "maxwarn": _integer("Warnings grompp accepts (0 to 20)"),
+       "production_ns": _number("Simulated time of the last molecular dynamics step, in nanoseconds"),
+       "num_gpus": _integer("GPUs asked for"), "num_cpus": _integer("CPU threads"),
+       "time": _string("Time limit of each job, as Slurm writes it (24:00:00, 2-00:00:00)"),
+       "queue": _boolean("Queue it right away (default false)")},
+      ["project", "title", "input_dir"], read_only=False)
+def create_simulation(client: Any, args: Args) -> str:
+    project = project_uid(args.need("project"))
+    input_dir = args.need("input_dir")
+    body: dict[str, Any] = {"title": args.need("title"), "input_dir": input_dir, "queue": args.bool("queue")}
+    for key in ("lane", "structure", "topology"):
+        if args.given(key):
+            body[key] = args.str(key)
+    if "index" in args.raw and args.raw["index"] is not None:
+        body["index"] = args.str("index")
+    if args.given("steps"):
+        body["steps"] = [s if s.endswith(".mdp") else f"{s}.mdp" for s in args.list("steps")]
+    if args.given("maxwarn"):
+        body["maxwarn"] = args.int("maxwarn", lo=0, hi=20)
+    resources = {key: args.int(key, lo=0, hi=1024) for key in ("num_gpus", "num_cpus") if args.given(key)}
+    if args.given("time"):
+        resources["time"] = args.str("time")
+    if resources:
+        body["resources"] = resources
+    wanted = args.number("production_ns", lo=1e-6, hi=1e6)
+    if wanted is not None:
+        found = (client.request("GET", "/api/fs", params={"path": input_dir}).get("detected") or {}).get("step_details") or []
+        chosen = set(body.get("steps") or [s["mdp"] for s in found])
+        last = next((s for s in reversed(found) if s["kind"] == "md" and s.get("dt_ps") and s["mdp"] in chosen), None)
+        if last is None:
+            raise ToolError("production_ns sets the length of the last molecular dynamics step, and this folder has none")
+        body["nsteps"] = {last["name"]: max(1, round(wanted * 1000 / last["dt_ps"]))}
+    sim = client.request("POST", f"/api/projects/{project}/simulations", body=body)
+    lines = [f"Created {project}/{sim['uid']} \"{sim['title']}\" on lane {sim['lane']}: {sim['status']}.",
+             f"Inputs: {sim['spec']['structure']}, {sim['spec']['topology']}" + (f", {sim['spec']['index']}" if sim["spec"].get("index") else ""),
+             "Steps:"]
+    lines += [f"  {s['name']}: {step_text(s)}" for s in sim["steps"]]
+    lines.append(f"Folder: {sim['folder']}")
+    lines.append("It is queued: follow it with get_simulation or wait_for_simulations." if sim["status"] == "queued"
+                 else "It is not queued yet: queue_simulation starts it.")
+    return "\n".join(lines)
+
+
+@tool("get_simulation", "Get a simulation",
+      """The state of a simulation: status, progress, speed (ns/day) and time left, each step with its state, where
+      it runs, the message of the last event and the error if it failed.""",
+      {"project": PROJECT, "simulation": SIMULATION}, ["simulation"])
+def get_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    sim = client.request("GET", sim_path(project, uid))
+    where = f"lane {sim['lane']}" + (f", Slurm job {sim['cluster_job_id']}" if sim.get("cluster_job_id") else "") \
+        + (f", on {sim['host']}" if sim.get("host") else "")
+    lines = [f"{project}/{uid} \"{sim['title']}\" — {sim['status']} ({where}; launch {sim.get('launches') or 0})"]
+    if sim["status"] in ("launched", "running"):
+        lines.append(f"Progress: {progress_text(sim)}")
+    if sim.get("message"):
+        lines.append(f"Message: {sim['message']}")
+    if sim.get("error"):
+        lines.append(f"Error: {sim['error']}")
+    lines.append("Steps:")
+    for step in sim.get("steps") or []:
+        extra = f", {step['ns_per_day']:g} ns/day" if step.get("ns_per_day") else ""
+        took = f", took {duration(step['ended_at'] - step['started_at'])}" if step.get("started_at") and step.get("ended_at") else ""
+        lines.append(f"  {step['name']:<28} {step.get('state', ''):<10} {step_text(step)}{took}{extra}")
+    r = sim.get("resources") or {}
+    lines.append(f"Resources: {r.get('num_cpus')} CPU threads, {r.get('num_gpus')} GPU(s)" + (f", time limit {r['time']}" if r.get("time") else ""))
+    times = [f"created {when(sim.get('created_at'))}" + (f" by {sim['created_by']}" if sim.get("created_by") else "")]
+    if sim.get("started_at"):
+        times.append(f"started {when(sim['started_at'])}")
+    if sim.get("ended_at"):
+        times.append(f"ended {when(sim['ended_at'])}")
+    lines.append("Times: " + ", ".join(times))
+    lines.append(f"Folder: {sim['folder']}")
+    if sim["status"] in ("failed", "killed"):
+        lines.append("queue_simulation continues it: finished steps are skipped, the interrupted one resumes from its checkpoint.")
+    elif sim["status"] == "building":
+        lines.append("Not queued yet: queue_simulation starts it.")
+    return "\n".join(lines)
+
+
+@tool("queue_simulation", "Queue or continue a simulation",
+      """Put a simulation in the queue of its lane: a new one starts, a failed or stopped one continues (finished
+      steps are skipped, the interrupted step resumes from its checkpoint). Ask before queueing long runs.""",
+      {"project": PROJECT, "simulation": SIMULATION}, ["simulation"], read_only=False)
+def queue_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    sim = client.request("POST", sim_path(project, uid) + "/queue")
+    return f"{project}/{uid} is {sim['status']} on lane {sim['lane']}. Follow it with get_simulation or wait_for_simulations."
+
+
+@tool("stop_simulation", "Stop a simulation",
+      """Stop a waiting or running simulation. GROMACS writes a checkpoint, so queue_simulation continues it later.
+      Ask the person first: it interrupts their run.""",
+      {"project": PROJECT, "simulation": SIMULATION}, ["simulation"], read_only=False, destructive=True)
+def stop_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    sim = client.request("POST", sim_path(project, uid) + "/kill")
+    return f"{project}/{uid}: {sim['message'] or sim['status']} (status {sim['status']})."
+
+
+@tool("extend_simulation", "Extend a simulation",
+      """Make the last molecular dynamics step of a completed simulation run longer, and queue it: it continues
+      from its last checkpoint and its files grow, nothing is run again.""",
+      {"project": PROJECT, "simulation": SIMULATION, "time_ns": _number("Simulated time to add, in nanoseconds")},
+      ["simulation", "time_ns"], read_only=False)
+def extend_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    sim = client.request("POST", sim_path(project, uid) + "/extend", body={"time_ns": args.number("time_ns", lo=1e-6, hi=1e6)})
+    last = sim["steps"][-1]
+    return f"{project}/{uid}: {last['name']} now runs to {sim_time(last['time_ps'])}; the simulation is {sim['status']}."
+
+
+@tool("get_simulation_log", "Read the log of a simulation",
+      """The end of the job log (what the script, grompp and mdrun printed), or only its lines matching a search.
+      The place to look when a simulation failed: GROMACS says "Fatal error" and names the file and the cause.""",
+      {"project": PROJECT, "simulation": SIMULATION, "lines": _integer("Lines from the end (default 60, at most 400)"),
+       "search": _string("Keep only the lines holding this text (case ignored), e.g. error")}, ["simulation"])
+def get_simulation_log(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    count = args.int("lines", 60, 1, 400)
+    search = args.str("search").lower()
+    data = client.request("GET", sim_path(project, uid) + "/log", params={"max_bytes": 400_000})
+    lines = data["text"].splitlines()
+    if not lines:
+        return f"The log of {project}/{uid} is empty: the job has not started writing."
+    if search:
+        kept = [f"{i + 1}: {line}" for i, line in enumerate(lines) if search in line.lower()]
+        head = f"{len(kept)} line(s) of the log of {project}/{uid} hold \"{search}\"" + (", the last ones:" if len(kept) > count else ":")
+        return head + "\n" + "\n".join(kept[-count:]) if kept else f"No line of the log of {project}/{uid} holds \"{search}\"."
+    shown = lines[-count:]
+    head = f"Last {len(shown)} lines of the log of {project}/{uid}" + (" (the log is longer)" if len(lines) > count or data["truncated"] else "") + ":"
+    return head + "\n" + "\n".join(shown)
+
+
+@tool("get_energies", "Energies of a step",
+      """Temperature, pressure, potential energy, density and box of a step, read from its energy file: last value,
+      mean and standard deviation over the frames written, and the mean of the first and second half to see a drift.
+      Other terms can be asked by name; the answer lists the ones the file holds.""",
+      {"project": PROJECT, "simulation": SIMULATION,
+       "step": _string("Step name; the running step, else the last one that started, when left out"),
+       "terms": _strings("Names of energy terms as GROMACS writes them (Temperature, Pressure, Potential, Density, Box-X…)")},
+      ["simulation"])
+def get_energies(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    sim = client.request("GET", sim_path(project, uid))
+    steps = sim.get("steps") or []
+    step = args.str("step")
+    if not step:
+        started = [s for s in steps if s.get("state") != "pending"]
+        chosen = next((s for s in steps if s.get("state") == "running"), started[-1] if started else None)
+        if chosen is None:
+            return f"No step of {project}/{uid} has started: there is no energy yet."
+        step = chosen["name"]
+    step = step[:-4] if step.endswith(".mdp") else step
+    terms = args.list("terms") or list(DEFAULT_TERMS)
+    data = client.request("GET", sim_path(project, uid) + "/energies", params={"step": step, "terms": ",".join(terms)})
+    if data.get("error"):
+        return f"The energy file of {step} cannot be read: {data['error']}"
+    if not data["frames"]:
+        return f"{step} ({data.get('state')}) has not written any energy yet."
+    span = f"{sim_time(data['times'][0] if data['times'] else 0)} to {sim_time(data['last_time'])}"
+    lines = [f"Energies of {project}/{uid} {step} ({data.get('state')}): {data['frames']} frames, {span}.",
+             f"{'term':<16}{'last':>14}{'mean':>14}{'sd':>12}{'first half':>14}{'second half':>14}  unit"]
+    for term in data["terms"]:
+        values = [v for v in term["values"] if v is not None]
+        half = len(values) // 2
+        first = sum(values[:half]) / half if half else None
+        second = sum(values[half:]) / (len(values) - half) if len(values) - half > 0 and half else None
+        lines.append(f"{term['name']:<16}{num(term['last']):>14}{num(term['mean']):>14}{num(term['sd']):>12}"
+                     f"{num(first):>14}{num(second):>14}  {term['unit']}")
+    missing = [t for t in terms if t not in {term["name"] for term in data["terms"]}]
+    if missing:
+        lines.append(f"Not in this file: {', '.join(missing)}.")
+    if args.given("terms") is False or missing:
+        lines.append("Terms of this file: " + ", ".join(t["name"] for t in data["available"]))
+    return "\n".join(lines)
+
+
+@tool("list_simulation_files", "List the files of a simulation",
+      "The files of the run folder of a simulation, with their sizes.",
+      {"project": PROJECT, "simulation": SIMULATION}, ["simulation"])
+def list_simulation_files(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    files = client.request("GET", sim_path(project, uid) + "/files")
+    if not files:
+        return f"The run folder of {project}/{uid} is empty."
+    lines = [f"{len(files)} files in the run folder of {project}/{uid} ({size(sum(f['size'] for f in files))} in all):"]
+    lines += [f"  {f['path']}  ({size(f['size'])}, {when(f['modified_at'])})" for f in files[:300]]
+    if len(files) > 300:
+        lines.append("  … (more files not shown)")
+    return "\n".join(lines)
+
+
+@tool("read_simulation_file", "Read a text file of a simulation",
+      """The text of a file of the run folder: a .mdp, the topology, the job script, the GROMACS log of a step
+      (step.log)… Binary files (trajectories, checkpoints, energy files) are not read: get_energies reads energies.""",
+      {"project": PROJECT, "simulation": SIMULATION, "path": _string("Path of the file in the run folder, e.g. step7_production.mdp"),
+       "max_chars": _integer("Characters returned at most (default 6000, at most 30000)"),
+       "tail": _boolean("Read the end of the file instead of its start (for logs)")}, ["simulation", "path"])
+def read_simulation_file(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    path = args.need("path")
+    limit = args.int("max_chars", 6000, 100, 30_000)
+    tail = args.bool("tail")
+    if not path.lower().endswith(TEXT_SUFFIXES):
+        raise ToolError(f"{path} is not a text file this tool reads ({', '.join(TEXT_SUFFIXES)})")
+    content, _ = client.request("GET", sim_path(project, uid) + "/file", params={"path": path}, raw=True,
+                                max_bytes=None if tail else limit * 4)
+    text = content.decode(errors="replace")
+    shown = text[-limit:] if tail else text[:limit]
+    note = "" if len(text) <= limit else f" (the {'last' if tail else 'first'} {limit} characters)"
+    return f"{project}/{uid} {path}{note}:\n{shown}"
+
+
+@tool("wait_for_simulations", "Wait for simulations",
+      """Wait until the simulations given have ended (completed, failed or stopped) or the time is up, then give the
+      state of each. For runs of minutes; for long productions, come back later with get_simulation instead.""",
+      {"simulations": _strings("Simulation ids with their project, e.g. P1/S3"),
+       "timeout_minutes": _number("How long to wait at most (default 10, at most 60)")}, ["simulations"])
+def wait_for_simulations(client: Any, args: Args) -> str:
+    refs = []
+    for text in args.list("simulations"):
+        match = re.fullmatch(r"[Pp]?(\d+)\s*/\s*[Ss]?(\d+)", text)
+        if not match:
+            raise ToolError(f"{text!r}: give each simulation with its project, like P1/S3")
+        refs.append((f"P{match.group(1)}", f"S{match.group(2)}"))
+    if not refs:
+        raise ToolError("Give 'simulations', e.g. [\"P1/S3\"]")
+    deadline = time.time() + (args.number("timeout_minutes", 10, 0.01, 60) or 10) * 60
+    started = time.time()
+    while True:
+        sims = [client.request("GET", sim_path(project, uid)) for project, uid in refs]
+        ended = [sim for sim in sims if sim["status"] in DONE or sim["status"] == "building"]
+        args.progress(len(ended), len(sims), ", ".join(f"{s['project_uid']}/{s['uid']} {s['status']}" for s in sims))
+        if len(ended) == len(sims) or time.time() >= deadline or args.cancelled():
+            break
+        time.sleep(min(10.0, max(1.0, (time.time() - started) / 10)))
+    head = "All ended" if len(ended) == len(sims) else f"Still running after {duration(time.time() - started)}"
+    return head + ":\n" + "\n".join("  " + sim_line(sim) + (f"  error: {sim['error']}" if sim.get("error") else "") for sim in sims)
+
+
+@tool("lane_overview", "Queue of a machine",
+      """What Slurm says of the machine of a lane: its partitions (state, time limit, CPUs used, GPUs) and every job
+      in its queue, the ones of other people and programs included. To choose where to run, or see why a run waits.""",
+      {"lane": _string("Name of the lane (see server_status)")}, ["lane"])
+def lane_overview(client: Any, args: Args) -> str:
+    lane = args.need("lane")
+    data = client.request("GET", f"/api/lanes/{quote(lane, safe='')}/overview")
+    if not data.get("available"):
+        return f"Lane {lane}: {data.get('message') or 'no overview'}"
+    lines = [f"Slurm of lane {lane}:"]
+    for part in data["partitions"]:
+        nodes = ", ".join(f"{n} {state}" for state, n in part["nodes"].items())
+        lines.append(f"  partition {part['name']}{' (default)' if part['default'] else ''}: {part['available']}, time limit {part['time_limit']}, "
+                     f"nodes {nodes}, CPUs {part['cpus']['allocated']}/{part['cpus']['total']} used, GPUs {', '.join(part['gres']) or 'none'}")
+    jobs = data["jobs"]
+    lines.append(f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} in its queue:" if jobs else "No job in its queue.")
+    lines += [f"  {j['id']}  {j['state'].lower():<9} {j['user']:<12} {j['name']}  {'' if j['gres'] == 'N/A' else j['gres']}  "
+              f"{j['elapsed']} of {j['time_limit']}" for j in jobs[:60]]
+    return "\n".join(lines)
+
+
+def skill_names() -> list[str]:
+    return sorted(p.name for p in SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file()) if SKILLS_DIR.is_dir() else []
+
+
+def skill_text(name: str) -> str:
+    if name not in skill_names():
+        raise KeyError(f"No skill named {name!r}. Skills: {', '.join(skill_names())}")
+    return (SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def skill_description(name: str) -> str:
+    match = re.search(r"^description:\s*(.+)$", skill_text(name), re.M)
+    return match.group(1).strip() if match else ""
+
+
+@tool("list_skills", "List skills", "The skills (how-to guides for agents) this server ships. Read \"nanoflipper\" before planning.")
+def list_skills(client: Any, args: Args) -> str:
+    return "\n".join(f"{name}: {skill_description(name)}" for name in skill_names()) or "No skill."
+
+
+@tool("read_skill", "Read a skill", "The text of a skill: how nanoflipper is organised, the usual path, the rules to follow.",
+      {"name": _string("Name of the skill (default: nanoflipper)")})
+def read_skill(client: Any, args: Args) -> str:
+    try:
+        return skill_text(args.str("name") or "nanoflipper")
+    except KeyError as exc:
+        raise ToolError(str(exc).strip("'\"")) from None
+
+
+def call(client: Any, name: str, arguments: dict[str, Any] | None = None, **hooks: Any) -> Reply:
+    """Run a tool; mistakes and refusals of the server become error replies the agent can read."""
+    found = TOOLS.get(name)
+    if found is None:
+        return Reply(f"Unknown tool '{name}'. Tools: {', '.join(TOOLS)}", error=True)
+    args = Args(arguments if isinstance(arguments, dict) else {}, **hooks)
+    try:
+        result = found.run(client, args)
+    except ApiError as exc:
+        if exc.status == 401:
+            return Reply(str(exc), error=True)
+        return Reply(f"nanoflipper refused: {exc}" if exc.status < 500 else f"nanoflipper server error: {exc}", error=True)
+    except AgentError as exc:
+        return Reply(str(exc), error=True)
+    reply = result if isinstance(result, Reply) else Reply(str(result))
+    unknown = [key for key in args.raw if key not in args.used]
+    if unknown:
+        reply.text += f"\n(Ignored unknown argument{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}.)"
+    return reply

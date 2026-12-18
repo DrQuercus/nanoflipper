@@ -381,6 +381,11 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         require_admin(request)
         return manager.db.list_audit(limit)
 
+    # ------------------------------------------------------ for AI agents
+    from nanoflipper.agent import http as agent_http
+
+    agent_http.install(app)
+
     # ------------------------------------------------------- static files
     if config.molstar_dir.is_dir():
         app.mount("/viewer-assets", StaticFiles(directory=str(config.molstar_dir)), name="viewer-assets")

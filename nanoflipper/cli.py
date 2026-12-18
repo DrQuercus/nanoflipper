@@ -1,4 +1,4 @@
-"""Command-line interface: ``nanoflipper init | start | check | lanes | fetch-viewer | rescue-password``."""
+"""Command-line interface: ``nanoflipper init | start | check | lanes | fetch-viewer | rescue-password | mcp``."""
 from __future__ import annotations
 
 import argparse
@@ -103,6 +103,12 @@ def cmd_rescue_password(args: argparse.Namespace) -> None:
           f"password_hash = \"{hash_password(password)}\"")
 
 
+def cmd_mcp(args: argparse.Namespace) -> None:
+    from nanoflipper.agent.mcp import stdio_main
+
+    stdio_main(args.url, args.token, args.token_file)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="nanoflipper", description="Molecular dynamics in the browser, on the lab's Slurm machines.")
     parser.add_argument("--version", action="version", version=f"nanoflipper {__version__}")
@@ -123,6 +129,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--dest", help="Folder to install it in (default: [server] viewer_dir, or data_dir/viewer)")
     p.set_defaults(func=cmd_fetch_viewer)
     sub.add_parser("rescue-password", help="Hash a password for the [auth.rescue] account").set_defaults(func=cmd_rescue_password)
+    p = sub.add_parser("mcp", help="MCP server for AI agents, on stdin/stdout (started by the AI client)")
+    p.add_argument("--url", help="Address of the nanoflipper server (default: $NANOFLIPPER_URL or http://127.0.0.1:39600)")
+    p.add_argument("--token", help="CryoPlug API token (better: --token-file, or $NANOFLIPPER_TOKEN)")
+    p.add_argument("--token-file", help="File holding the CryoPlug API token")
+    p.set_defaults(func=cmd_mcp)
     args = parser.parse_args(argv)
     try:
         args.func(args)
