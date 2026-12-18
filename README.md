@@ -186,7 +186,8 @@ Vérifié dans l'environnement de développement :
 
 - la chaîne complète avec **GROMACS 2026.3** (conda-forge, CPU) sur une lane locale, arrêt et reprise compris ;
 - l'interface dans un navigateur (Chromium) : création de projet, import d'un dossier, suivi, arrêt, reprise, vue 3D ;
-- l'image Docker : construction, démarrage, écriture sur le volume avec l'utilisateur du compte de service.
+- l'image Docker : construction, démarrage, écriture sur le volume avec l'utilisateur du compte de service ;
+- la CI sur GitHub Actions : les trois versions de Python, le vrai GROMACS et l'image Docker.
 
 **Pas encore vérifié, faute d'accès au labo** : le vrai Slurm et le vrai SSH (testés avec des faux exécutables qui
 imitent `sbatch --parsable`, `squeue`, `sacct`, `scancel`), le registre du labo, un vrai CryoPlug (testé contre un

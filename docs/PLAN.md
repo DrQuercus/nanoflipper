@@ -377,7 +377,7 @@ Durées : ordre de grandeur pour une personne à temps plein, assistée par IA.
 | Auth déléguée à CryoPlug (cookie ou jeton), compte de secours | fait ; testée contre un faux CryoPlug |
 | Interface (projets, simulation, ressources) et page 3D Mol\* | fait, vérifiée dans un navigateur |
 | Image Docker, compose, exemple de configuration nrrf-hpc | fait ; image construite et démarrée, pas encore sur nrrf-hpc |
-| CI : tests, vrai GROMACS, image Docker | écrite |
+| CI : tests (Python 3.10, 3.12, 3.13), vrai GROMACS, image Docker | en place, verte |
 
 Écarts au plan :
 
