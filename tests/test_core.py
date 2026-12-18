@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -745,3 +746,41 @@ def test_a_stop_signals_each_process_once(make_manager, inputs, tmp_path):
                      "nf_stop\n")
     subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=20)
     assert (tmp_path / "signals").read_text().split() == ["-TERM", (tmp_path / "pids").read_text().strip()]
+
+
+def test_a_stop_ends_after_mdrun_even_when_bash_has_lost_track_of_it(make_manager, inputs, tmp_path):
+    """Seen once on a machine of the CI: the "wait" of bash, given no process, turned for ever on a job it believed
+    running ("pid … is not a child of this shell"), and the stopped job never ended. The script now waits for each
+    process by its number, then looks in /proc whether mdrun is over: it ends, and after mdrun."""
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    run_dir = Path(manager.describe(sim)["folder"])
+    manager.write_script(sim, run_dir)
+    text = (run_dir / "job.sh").read_text()
+    stop = text.split("nf_stop() {")[1].split("\n}\n")[0]
+    assert "wait \"$pid\"" in stop and not re.search(r"(?m)^\s*wait\s*(\|\||;|$)", stop)       # no "wait" without a process
+    prologue = text.split("\nset -u\n")[0]
+    # a process that is not a child of the script stands for the mdrun bash has lost track of: "wait" refuses it at once
+    stray = subprocess.Popen(["sleep", "1.5"])
+    probe = tmp_path / "probe.sh"
+    probe.write_text(prologue + "\nset -u\n"
+                     "kill() { :; }\n"                       # the signal is not passed on: this mdrun ends when it wants
+                     f"NF_MDRUN={stray.pid}\n"
+                     "nf_stop\n")
+    start = time.time()
+    done = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=30)
+    waited = time.time() - start
+    ended = stray.poll() is not None
+    stray.wait()
+    assert done.returncode == 143 and "not a child" not in done.stderr, done.stderr
+    if Path(f"/proc/{os.getpid()}/stat").exists():          # where the script can see processes, it ends after mdrun
+        assert waited > 1.0 and ended, waited
+    assert (run_dir / "events.tsv").read_text().splitlines()[-1].split("\t")[1:3] == ["job", "killed"]
+    # the same with a mdrun that has ended and that nobody collects: it is over, the script does not wait for it
+    zombie = subprocess.Popen(["true"])
+    time.sleep(0.3)
+    probe.write_text(prologue + f"\nset -u\nkill() {{ :; }}\nNF_MDRUN={zombie.pid}\nnf_stop\n")
+    start = time.time()
+    done = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 143 and time.time() - start < 5
+    zombie.wait()

@@ -97,8 +97,10 @@ On compose le système comme on le voit : ce qui est dessiné est ce qui sera co
 
 Le build enchaîne tleap (hydrogènes), packmol-memgen (bicouche et eau : **de quelques minutes à plus d'une heure**
 pour une grande membrane), tleap (ions, topologie), la conversion vers GROMACS et une vérification par `grompp`. Les
-tailles affichées sont celles **après équilibration** : la boîte sort plus grande de la construction (les lipides et
-l'eau sont posés avec du jeu) et se resserre dans les premières centaines de picosecondes.
+tailles affichées sont celles attendues **après équilibration**, à quelques pour cent près : la boîte sort plus grande
+de la construction (les lipides et l'eau sont posés avec du jeu) et se resserre dans les premières centaines de
+picosecondes. Sur un essai (rhodopsine dans POPC et cholestérol, 59 000 atomes), la boîte passe de 8,8 à 8,0 nm de
+côté en 100 ps pendant que la densité monte de 780 à 975 kg/m³ : ne pas raccourcir les équilibrations.
 
 Le protocole écrit avec le système relâche les contraintes pas à pas, comme celui de CHARMM-GUI : minimisation, puis
 six équilibrations pour une membrane (trois à 1 fs, d'abord à volume constant, puis trois à 2 fs), trois dans l'eau,

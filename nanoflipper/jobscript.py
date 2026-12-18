@@ -163,6 +163,14 @@ nf_end() {
   fi
   exit "$code"
 }
+# nf_over PID: true once a process is over: gone, or ended and not yet collected. Read in /proc, where there is one.
+nf_over() {
+  local stat=
+  [ -r "/proc/$1/stat" ] || return 0
+  read -r stat < "/proc/$1/stat" 2>/dev/null || return 0
+  case "$stat" in *") Z "*) return 0;; esac
+  return 1
+}
 # A signal (stop asked in nanoflipper, scancel, time limit) is passed on to mdrun, which stops at its next
 # step and writes a checkpoint; the end is reported only once mdrun has really stopped.
 nf_stop() {
@@ -170,10 +178,14 @@ nf_stop() {
   NF_KILLED=1
   trap '' TERM INT
   # each process once: mdrun stops with a checkpoint at a first or second signal, without one at a third
-  local last=${!:-}
+  local last=${!:-} pid= turns=0
   for pid in $NF_MDRUN $NF_HELPER; do kill -TERM "$pid" 2>/dev/null || true; done
-  if [ -n "$last" ] && [ "$last" != "$NF_MDRUN" ] && [ "$last" != "$NF_HELPER" ]; then kill -TERM "$last" 2>/dev/null || true; fi
-  wait || true
+  if [ -n "$last" ] && [ "$last" != "$NF_MDRUN" ] && [ "$last" != "$NF_HELPER" ]; then kill -TERM "$last" 2>/dev/null || true; else last=; fi
+  # Each process is waited for by its number. A plain "wait" was seen to turn for ever, printing "pid … is not a
+  # child of this shell": bash then holds a job it believes running whose process it no longer knows.
+  for pid in $NF_MDRUN $NF_HELPER $last; do wait "$pid" 2>/dev/null || true; done
+  # and should bash have lost track of mdrun, the script still ends after it (within two minutes)
+  while [ -n "$NF_MDRUN" ] && ! nf_over "$NF_MDRUN" && [ "$turns" -lt 240 ]; do sleep 0.5; (( ++turns )); done
   exit 143
 }
 trap nf_end EXIT
