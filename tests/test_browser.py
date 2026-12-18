@@ -1,0 +1,265 @@
+"""The scene editor in a real browser (Chromium driven by Playwright), against a server whose builds use the fake
+tools; and the search for the orientation of a protein in a bilayer, run by node on proteins made for the test.
+
+Skipped without Playwright, or without three.js in NANOFLIPPER_VIEWER_DIR (nanoflipper fetch-viewer --dest …).
+NANOFLIPPER_CHROMIUM gives the browser to use when it is not the one Playwright installs.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from conftest import make_config
+from nanoflipper import structures
+
+VILLIN = Path(__file__).parent / "data" / "1vii.pdb"
+WEB = Path(structures.__file__).parent / "web" / "js"
+VIEWER = os.environ.get("NANOFLIPPER_VIEWER_DIR", "")
+GL = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]   # WebGL without a graphics card
+
+
+# ------------------------------------------------- proteins made for the test
+def helix(residues: list[str], start: tuple[float, float, float], up: bool, facing: float, chain: str, first: int, serial: int) -> list[str]:
+    """An ideal alpha helix along z, as PDB records with N, CA, C, O and CB: 1.5 Å and 100 degrees per residue."""
+    lines = []
+    for i, name in enumerate(residues):
+        angle = math.radians(facing + 100 * i)
+        z = start[2] + (1 if up else -1) * 1.5 * i
+        for atom, radius, turn, rise in (("N", 1.6, -0.5, -0.9), ("CA", 2.3, 0.0, 0.0), ("C", 1.7, 0.45, 1.0), ("O", 2.0, 0.5, 2.2), ("CB", 3.3, 0.25, -0.4)):
+            if atom == "CB" and name == "GLY":
+                continue
+            x = start[0] + radius * math.cos(angle + turn)
+            y = start[1] + radius * math.sin(angle + turn)
+            serial += 1
+            lines.append(f"ATOM  {serial:>5}  {atom:<3} {name:>3} {chain}{first + i:>4}    {x:8.3f}{y:8.3f}{z + (1 if up else -1) * rise:8.3f}  1.00  0.00           {atom[0]}")
+    return lines
+
+
+def bundle(membrane: bool) -> str:
+    """Seven helices in a ring. For a membrane protein, their middle is leucine and valine all around and their
+    ends are charged; for a soluble one, charged and polar residues are everywhere outside."""
+    lines: list[str] = []
+    for k in range(7):
+        middle = (["LEU", "VAL", "ILE", "PHE", "ALA", "LEU"] * 4)[:20] if membrane else (["LYS", "GLU", "SER", "ASP", "GLN", "ARG", "LEU"] * 3)[:20]
+        residues = ["LYS", "ASP", "ARG"] + middle + ["GLU", "LYS", "ASN"]
+        angle = 2 * math.pi * k / 7
+        lines += helix(residues, (10 * math.cos(angle), 10 * math.sin(angle), -19.5 if k % 2 == 0 else 19.5), k % 2 == 0, 40 * k, "ABCDEFG"[k], 1,
+                       len(lines))
+        lines.append("TER")
+    return "\n".join(lines) + "\nEND\n"
+
+
+def orientation(text: str, tmp_path: Path) -> dict | None:
+    """What the editor finds for a molecule: the search of scene3d.js, run by node."""
+    molecule = structures.prepare_molecule(text)
+    module = tmp_path / "scene3d.mjs"
+    shutil.copy(WEB / "scene3d.js", module)
+    (tmp_path / "molecule.json").write_text(json.dumps({"text": molecule.text(), "center": molecule.report["center_nm"]}))
+    script = ("import { readFileSync } from 'node:fs';\n"
+              f"import {{ parseMolecule, findMembraneOrientation }} from '{module.as_posix()}';\n"
+              f"const given = JSON.parse(readFileSync('{(tmp_path / 'molecule.json').as_posix()}', 'utf8'));\n"
+              "const molecule = parseMolecule(given.text, given.center);\n"
+              "console.log(JSON.stringify({ found: findMembraneOrientation(molecule), residues: molecule.residues.length, radius: molecule.radius }));\n")
+    done = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_orientation_of_a_membrane_protein_is_found_whatever_the_way_its_file_has_it(tmp_path):
+    protein = bundle(membrane=True)
+    straight = orientation(protein, tmp_path)
+    assert straight["residues"] == 7 * 26 and straight["found"] is not None
+    normal, offset = straight["found"]["normal"], straight["found"]["offset"]
+    assert abs(normal[2]) > math.cos(math.radians(8)) and abs(offset) < 0.35       # the axis of the bundle, its middle
+    # the same protein turned and moved: the same belt, seen in the frame of the file
+    molecule = structures.prepare_molecule(protein)
+    turn = structures.quaternion_from_degrees([63, -41, 128])
+    moved = structures.place(molecule, [3.1, -2.2, 4.4], turn)
+    turned = orientation(structures._pdb_text([(segment, None) for segment in moved]), tmp_path)
+    axis = [row[2] for row in structures.rotation_matrix(turn)]                      # where the turn sends z
+    found = turned["found"]["normal"]
+    assert abs(sum(a * b for a, b in zip(axis, found))) > math.cos(math.radians(8)) and abs(turned["found"]["offset"]) < 0.35
+    assert turned["found"]["score"] == pytest.approx(straight["found"]["score"], rel=0.1)
+    # a protein with nothing hydrophobic to bury has no place in a bilayer
+    assert orientation(bundle(membrane=False), tmp_path)["found"] is None
+    assert orientation(VILLIN.read_text(), tmp_path)["found"] is None
+
+
+# ------------------------------------------------------------------ browser
+def browser_reason() -> str:
+    import importlib.util
+
+    if importlib.util.find_spec("playwright") is None:
+        return "needs the Python package playwright"
+    if not VIEWER or not (Path(VIEWER) / "three" / "three.module.js").is_file():
+        return "needs three.js: nanoflipper fetch-viewer --dest DIR, then NANOFLIPPER_VIEWER_DIR=DIR"
+    return ""
+
+
+@pytest.fixture
+def server(tmp_path, fakes, monkeypatch):
+    """A nanoflipper server on a free port, its builds run by the fake tools; yields its address."""
+    import uvicorn
+
+    from nanoflipper.server.app import create_app
+
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "0.05")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config = make_config(tmp_path, builder={"ambertools": True, "amber_python": "amber-python"},
+                         server={"viewer_dir": VIEWER, "host": "127.0.0.1", "port": port})
+    config.scheduler_interval = 0.2
+    app = create_app(config)
+    app.state.manager.create_project("Scenes", owner="")
+    runner = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=runner.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if runner.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    runner.should_exit = True
+    thread.join(timeout=10)
+    manager = app.state.manager
+    for sim in manager.db.list_simulations(statuses=("launched", "running")):
+        manager.lanes[sim["lane"]].kill(sim)
+
+
+@pytest.fixture
+def page(server):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(args=GL, executable_path=os.environ.get("NANOFLIPPER_CHROMIUM") or None)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.errors = []
+        page.on("console", lambda message: page.errors.append(message.text) if message.type == "error" else None)
+        page.on("pageerror", lambda error: page.errors.append(str(error)))
+        page.set_default_timeout(20000)
+        page.goto(f"{server}/#/projects/P1/scene")
+        page.wait_for_selector(".scene-canvas canvas")
+        yield page
+        browser.close()
+
+
+def numbers(page) -> list[float]:
+    """Position (nm) then rotation (degrees) of the selected molecule, as the panel shows them."""
+    return [float(value) for value in page.eval_on_selector_all(".scene-numbers input", "els => els.map(e => e.value)")]
+
+
+def objects(page) -> int:
+    return page.locator(".scene-objects li button.scene-object").count()
+
+
+browser = pytest.mark.skipif(bool(browser_reason()), reason=browser_reason() or "browser")
+
+
+@browser
+def test_molecules_are_added_moved_and_turned_in_the_editor(page):
+    assert "No molecule" in page.text_content(".scene-status") and "bilayer" in page.text_content(".scene-status")
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    assert objects(page) == 1 and "36 residues" in page.text_content(".scene-objects")
+    x, y, z = numbers(page)[:3]
+    assert (x, y) == (0, 0) and z > 2.3 + 1.0                       # a soluble protein is put in the water, above the bilayer
+    # with the keyboard, in the scene
+    page.locator(".scene-canvas").focus()
+    for _ in range(3):
+        page.keyboard.press("ArrowRight")
+    page.keyboard.press("PageUp")
+    assert numbers(page)[:3] == [pytest.approx(0.3), 0, pytest.approx(z + 0.1)]
+    # by its numbers
+    page.fill('.scene-numbers input[aria-label="Position along y, in nm"]', "1.5")
+    page.fill('.scene-numbers input[aria-label="Rotation about z, in degrees"]', "90")
+    assert numbers(page) == [pytest.approx(0.3), 1.5, pytest.approx(z + 0.1), 0, 0, 90]
+    # with the mouse: the red arrow of the handles moves it along x
+    page.wait_for_timeout(500)
+    handle = page.evaluate("""() => {
+      const canvas = document.querySelector('.scene-canvas canvas');
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width; copy.height = canvas.height;
+      const context = copy.getContext('2d');
+      context.drawImage(canvas, 0, 0);
+      const data = context.getImageData(0, 0, copy.width, copy.height).data;
+      let sx = 0, sy = 0, n = 0;
+      for (let y = 0; y < copy.height; y += 1) for (let x = 0; x < copy.width; x += 1) {
+        const i = 4 * (y * copy.width + x);
+        if (data[i] > 230 && data[i + 1] < 40 && data[i + 2] < 40) { sx += x; sy += y; n += 1; }
+      }
+      const rect = canvas.getBoundingClientRect();
+      return n ? [rect.left + (sx / n) * rect.width / copy.width, rect.top + (sy / n) * rect.height / copy.height] : null;
+    }""")
+    assert handle, "the handles of the selected molecule are not drawn"
+    page.mouse.move(*handle)
+    page.mouse.down()
+    page.mouse.move(handle[0] + 40, handle[1], steps=5)
+    page.mouse.move(handle[0] + 80, handle[1], steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    dragged = numbers(page)
+    assert dragged[0] > 0.8 and dragged[1:3] == [1.5, pytest.approx(z + 0.1)]       # along x only
+    # undo, redo
+    page.click('button:has-text("Undo")')
+    assert numbers(page)[0] == pytest.approx(0.3)
+    page.click('button:has-text("Redo")')
+    assert numbers(page)[0] == pytest.approx(dragged[0])
+    # a copy, put on top of the original: said before any build; removed with the keyboard
+    page.click('.scene-objects li.on button[title^="Duplicate"]')
+    page.wait_for_function("document.querySelectorAll('.scene-objects li button.scene-object').length === 2")
+    page.fill('.scene-numbers input[aria-label="Position along x, in nm"]', str(dragged[0]))
+    page.wait_for_selector(".scene-panel .alert.warn")
+    assert "on top of each other" in page.text_content(".scene-panel .alert.warn")
+    page.locator(".scene-canvas").focus()
+    page.keyboard.press("Delete")
+    page.wait_for_function("document.querySelectorAll('.scene-objects li button.scene-object').length === 1")
+    page.wait_for_function("document.querySelectorAll('.scene-panel .alert.warn').length === 0")
+    assert page.errors == []
+
+
+@browser
+def test_the_scene_of_the_editor_is_built_and_opened_again(page, server):
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    with_bilayer = page.text_content(".scene-status")
+    page.click('.scene-panel button:has-text("Add a lipid") >> nth=0')
+    page.select_option('.scene-panel select[aria-label="Lipid"] >> nth=1', "CHL1")
+    assert "CHL1" in page.text_content(".scene-legend >> nth=-1")
+    page.uncheck("#s-membrane")
+    page.wait_for_function("!document.querySelector('.scene-status').textContent.includes('bilayer')")
+    page.check("#s-membrane")
+    assert page.text_content(".scene-status").split(" · about")[0] == with_bilayer.split(" · about")[0]     # the same box, other lipids in it
+    page.fill('.scene-numbers input[aria-label="Position along z, in nm"]', "5")
+    page.click('summary:has-text("Protocol")')
+    page.fill("#s-production_ns", "2")
+    page.fill("#s-title", "Villin over a bilayer")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    page.wait_for_selector(".chip.completed", timeout=60000)
+    assert "Villin over a bilayer" in page.text_content(".page-head")
+    import httpx
+
+    build = httpx.get(f"{server}/api/projects/P1/simulations/S1").json()
+    recipe = build["spec"]["recipe"]
+    assert [step["name"] for step in build["steps"]] == ["molecules", "membrane", "topology", "convert", "check"]
+    assert recipe["objects"][0]["position"] == [0, 0, 5] and recipe["production_ns"] == 2
+    assert [lipid["name"] for lipid in recipe["lipids_upper"]] == ["POPC", "CHL1"]
+    # back in the editor, with the scene of the build
+    page.click('a:has-text("Edit a copy of the scene")')
+    page.wait_for_selector(".scene-canvas canvas")
+    page.wait_for_function("document.querySelectorAll('.scene-objects li button.scene-object').length === 1")
+    assert page.input_value("#s-title") == "Villin over a bilayer" and page.is_checked("#s-membrane")
+    page.click(".scene-object")
+    assert numbers(page)[:3] == [0, 0, 5]
+    assert page.errors == []

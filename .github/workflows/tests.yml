@@ -58,6 +58,20 @@ jobs:
           echo "NANOFLIPPER_MARTINI_DIR=$RUNNER_TEMP/martini-forcefields/martini_forcefields/regular/v3.0.0/gmx_files" >> "$GITHUB_ENV"
       - run: pytest -q -m gromacs -rs
 
+  browser:
+    name: The scene editor in Chromium (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test]" playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: nanoflipper fetch-viewer --dest "$RUNNER_TEMP/viewer"
+      - run: NANOFLIPPER_VIEWER_DIR="$RUNNER_TEMP/viewer" pytest -q tests/test_browser.py -rs
+
   ambertools:
     name: Real AmberTools and GROMACS (conda-forge), for the all-atom scenes
     runs-on: ubuntu-latest
