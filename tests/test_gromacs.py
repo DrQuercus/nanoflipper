@@ -2,6 +2,7 @@
 equilibrated and run through a local lane, stopped, then continued from its checkpoint."""
 from __future__ import annotations
 
+import subprocess
 import time
 from pathlib import Path
 
@@ -30,6 +31,23 @@ def run_dir(manager: Manager, sim: dict) -> Path:
     return Path(manager.describe(sim)["folder"])
 
 
+@pytest.fixture(scope="session")
+def steps_for(tmp_path_factory):
+    """Gives the number of steps the toy system needs to run for some seconds on this machine, measured on a run of
+    two seconds. A test that needs a run to outlast a pause or a job sizes it with this: a fixed number of steps is
+    over before the job is cut on a fast machine, and takes minutes on a slow one."""
+    folder = toy_bilayer.write(tmp_path_factory.mktemp("speed") / "bilayer", production_steps=50_000_000)
+    for args in (["grompp", "-f", "step3_npt.mdp", "-c", "conf.gro", "-p", "topol.top", "-n", "index.ndx", "-o", "speed.tpr", "-maxwarn", "1"],
+                 ["mdrun", "-deffnm", "speed", "-ntmpi", "1", "-ntomp", "2", "-maxh", "0.0006"]):     # 0.0006 h: two seconds
+        subprocess.run(["gmx", *args], cwd=folder, check=True, capture_output=True)
+    per_second = max(1000.0, gmxfiles.read_log(folder / "speed.log")["step"] / 2.0)
+
+    def steps(seconds: float, at_least: int) -> int:
+        return max(at_least, round(per_second * seconds / 1000) * 1000)
+
+    return steps
+
+
 def test_a_toy_bilayer_runs_from_minimization_to_npt(manager, tmp_path):
     inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=2000)
     sim = new_simulation(manager, inputs, resources={"num_cpus": 2, "num_gpus": 0})
@@ -48,8 +66,8 @@ def test_a_toy_bilayer_runs_from_minimization_to_npt(manager, tmp_path):
     assert "GROMACS" in manager.log_tail("P1", sim["uid"])["text"]
 
 
-def test_a_stopped_simulation_continues_from_its_checkpoint(manager, tmp_path):
-    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=120_000)
+def test_a_stopped_simulation_continues_from_its_checkpoint(manager, tmp_path, steps_for):
+    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=steps_for(8, 120_000))     # stopped after 1.5 s
     sim = new_simulation(manager, inputs, resources={"num_cpus": 2, "num_gpus": 0})
     manager.queue("P1", sim["uid"])
     scheduler = Scheduler(manager, interval=0.05)
@@ -92,9 +110,10 @@ def test_an_error_of_grompp_fails_the_step_and_shows_in_the_log(manager, tmp_pat
     assert "does not match" in manager.log_tail("P1", sim["uid"])["text"]
 
 
-def test_a_run_cut_by_the_time_limit_reaches_its_end_in_several_jobs(manager, tmp_path, monkeypatch):
+def test_a_run_cut_by_the_time_limit_reaches_its_end_in_several_jobs(manager, tmp_path, monkeypatch, steps_for):
     monkeypatch.setattr(jobscript, "MIN_SLICE_SECONDS", 1)
-    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=100_000)
+    nsteps = steps_for(10, 100_000)                             # ten seconds of run, in jobs of five
+    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=nsteps)
     sim = new_simulation(manager, inputs, resources={"num_cpus": 2, "num_gpus": 0, "time": "0:05"})   # 5 s per job
     manager.queue("P1", sim["uid"])
     sim = run_until(manager, "P1", sim["uid"], ("completed", "failed", "killed"), timeout=600)
@@ -102,10 +121,10 @@ def test_a_run_cut_by_the_time_limit_reaches_its_end_in_several_jobs(manager, tm
     folder = run_dir(manager, sim)
     log = (folder / "step3_npt.log").read_text(errors="replace")
     assert log.count("Restarting from checkpoint") >= 1 and (folder / "step3_npt.gro").is_file()
-    assert gmxfiles.read_log(folder / "step3_npt.log")["step"] == 100_000
+    assert gmxfiles.read_log(folder / "step3_npt.log")["step"] == nsteps
     # one continuous series of energies, whatever the number of jobs
     energies = manager.step_energies("P1", sim["uid"], "step3_npt", ["Temperature"])
-    assert energies["frames"] == 101 and energies["times"][-1] == 2000.0
+    assert energies["frames"] == nsteps // 1000 + 1 and energies["times"][-1] == pytest.approx(nsteps * 0.02)
     assert energies["times"] == sorted(set(energies["times"]))
 
 

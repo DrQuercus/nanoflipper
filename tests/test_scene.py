@@ -232,7 +232,7 @@ def test_the_box_of_a_scene_follows_the_molecules_or_is_given():
     # with a bilayer: square in x and y around the farthest atom, water above the leaflets or the molecule
     scene_ = scene({"objects": [here], "box_margin": 2.0, "water_thickness": 1.5})[0]["scene"]
     assert scene_["fixed"] is False and scene_["box_nm"][0] == scene_["box_nm"][1]
-    assert 2 * 2.0 + size[0] * 0.9 < scene_["box_nm"][0] < 2 * 2.0 + 2 * report["radius_nm"] + 0.01
+    assert 2 * 2.0 + size[0] * 0.9 < scene_["box_nm"][0] < 2 * 2.0 + 2 * (report["radius_nm"] + builder.HYDROGEN_NM) + 0.01
     assert scene_["box_nm"][2] == pytest.approx(2 * (builder.LEAFLET_NM + 1.5), abs=0.01)
     high = scene({"objects": [{"structure": "villin", "position": [0, 0, 6]}], "water_thickness": 1.5})[0]["scene"]
     assert high["box_nm"][2] == pytest.approx(high["high_nm"][2] + 1.5 + builder.LEAFLET_NM + 1.5, abs=0.01)

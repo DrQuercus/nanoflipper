@@ -41,6 +41,7 @@ AMBER_WATERS = {"tip3p": "TIP3PBOX", "opc": "OPCBOX"}
 AMBER_CATIONS = ("Na+", "K+")
 LEAFLET_NM = 2.3            # half the thickness packmol-memgen gives a bilayer
 TLEAP_SHRINK = 0.92         # a box of water from tleap shrinks by this much along each axis in the first picoseconds
+HYDROGEN_NM = 0.12          # how much farther the hydrogens of a protein reach than its other atoms
 TLEAP_PAD = 0.7             # nm: what tleap adds to the box besides twice its buffer (hydrogens, radii of the atoms)
 PROTEIN_NM3_PER_ATOM = 0.017  # volume of a protein, per atom other than hydrogen
 MAX_OBJECTS = 60
@@ -665,7 +666,7 @@ class AllAtomScene(Builder):
         scene.update({"low_nm": low, "high_nm": high})
         if recipe["membrane"]:
             z = (max(high[2], LEAFLET_NM) + water) - (min(low[2], -LEAFLET_NM) - water)
-            side = 2 * (summary["radius_xy_nm"] + margin)
+            side = 2 * (summary["radius_xy_nm"] + HYDROGEN_NM + margin)     # as packmol-memgen measures the molecules, hydrogens included
             box = [recipe["box_x"], recipe["box_y"], z] if fixed else [side, side, z]
         else:
             # in water molecules turn every way: a cube, wide enough for their longest side

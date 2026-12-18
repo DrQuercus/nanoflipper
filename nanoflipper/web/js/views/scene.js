@@ -179,7 +179,7 @@ export async function mount(ctx, puid, fromUid) {
       for (const world of worlds.values()) {
         for (let i = 0; i < world.length; i += 3) radius = Math.max(radius, Math.hypot(world[i] - sumX / count, world[i + 1] - sumY / count));
       }
-      const side = 2 * (radius + margin);
+      const side = 2 * (radius + 0.12 + margin);      // hydrogens reach 0.12 nm farther: as the build measures the molecules
       size = sized ? [recipe.box_x, recipe.box_y, z1 - z0] : [side, side, z1 - z0];
       center = [center[0], center[1], (z0 + z1) / 2];
     } else {
@@ -193,7 +193,7 @@ export async function mount(ctx, puid, fromUid) {
   function refreshNumbers(beadCounts) {
     const { recipe, count, box, low, high } = measured;
     const [x, y, z] = box.size;
-    const lines = [`Box: ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
+    const lines = [`Box: about ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
     const heavy = objects.reduce((sum, object) => sum + structures.get(object.structure).report.atoms, 0);
     const charge = objects.reduce((sum, object) => sum + structures.get(object.structure).report.charge, 0);
     let atoms = heavy * 2;
