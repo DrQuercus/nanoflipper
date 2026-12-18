@@ -309,3 +309,18 @@ def test_a_small_molecule_follows_the_protein_whose_file_holds_it(page, server):
     assert not page.is_disabled('.scene-numbers input[aria-label="Position along x, in nm"]')
     assert numbers(page)[:3] == [pytest.approx(1.8, abs=0.01), pytest.approx(1.95, abs=0.01), pytest.approx(0.1, abs=0.01)]
     assert page.errors == []
+
+
+@browser
+def test_the_states_of_a_protein_are_set_by_pka_from_its_panel(page):
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    before = numbers(page)
+    assert "charge +2" in page.text_content(".scene-panel")
+    page.fill('input[aria-label="pH"]', "1.5")
+    page.click('button:has-text("States by pKa")')
+    page.wait_for_selector(".toast.ok")
+    assert "becomes GLH" in page.text_content(".toast.ok")
+    page.wait_for_function("document.querySelector('.scene-panel').textContent.includes('not in their usual state')")
+    assert "charge +2" not in page.text_content(".scene-panel") and numbers(page) == before        # the same place, other names
+    assert objects(page) == 1 and page.errors == []

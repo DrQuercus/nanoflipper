@@ -13,6 +13,9 @@ Lengths are in nanometres in what is exchanged with the outside, in ångströms 
 """
 from __future__ import annotations
 
+import contextlib
+import io
+import logging
 import math
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -188,8 +191,122 @@ def _pdb_text(segments: list[tuple[list[list[Atom]], str | None]], more: str = "
     return "\n".join(lines) + ("\n" if lines else "") + more + "END\n"
 
 
-def prepare_molecule(text: str) -> Molecule:
-    """The protein of a PDB file as an all-atom scene uses it, and a report of what was found and done."""
+def _from_three(a: tuple[float, float, float], b: tuple[float, float, float], c: tuple[float, float, float],
+                length: float, angle: float, dihedral: float) -> tuple[float, float, float]:
+    """The point at ``length`` from c, making ``angle`` (degrees) with b–c and ``dihedral`` with a–b–c."""
+    def minus(u, v):
+        return (u[0] - v[0], u[1] - v[1], u[2] - v[2])
+
+    def cross(u, v):
+        return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+    def unit(u):
+        n = math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) or 1.0
+        return (u[0] / n, u[1] / n, u[2] / n)
+
+    bc = unit(minus(c, b))
+    n = unit(cross(minus(b, a), bc))
+    m = cross(n, bc)
+    theta, phi = math.radians(angle), math.radians(dihedral)
+    d = (-length * math.cos(theta), length * math.sin(theta) * math.cos(phi), length * math.sin(theta) * math.sin(phi))
+    return tuple(c[i] + d[0] * bc[i] + d[1] * m[i] + d[2] * n[i] for i in range(3))
+
+
+def _cap(segments: list[list[list[Atom]]]) -> int:
+    """Closes the ends that missing residues left open inside a chain with the neutral groups ACE and NME, placed
+    where the next residue would start. The true ends of a chain are left as they are. Returns how many were added."""
+    added = 0
+
+    def xyz(atom: Atom) -> tuple[float, float, float]:
+        return (atom.x, atom.y, atom.z)
+
+    def new(model: Atom, name: str, resname: str, at: tuple[float, float, float], shift: int) -> Atom:
+        number = model.resid[:4].strip()
+        resid = f"{int(number) + shift:>4} " if number.lstrip("-").isdigit() else model.resid
+        return Atom(f" {name:<3}", resname, model.chain, resid, at[0], at[1], at[2], "")
+
+    for index, segment in enumerate(segments):
+        before = segments[index - 1] if index else None
+        after = segments[index + 1] if index + 1 < len(segments) else None
+        first, last = segment[0], segment[-1]
+        if before and before[-1][0].chain == first[0].chain and first[0].resname not in CAPS:
+            n, ca, c = (_atom(first, name) for name in ("N", "CA", "C"))
+            carbon = _from_three(xyz(c), xyz(ca), xyz(n), 1.335, 121.9, -60.0)
+            oxygen = _from_three(xyz(ca), xyz(n), carbon, 1.229, 122.9, 0.0)
+            methyl = _from_three(xyz(ca), xyz(n), carbon, 1.522, 116.6, 180.0)
+            segment.insert(0, [new(n, "CH3", "ACE", methyl, -1), new(n, "C", "ACE", carbon, -1), new(n, "O", "ACE", oxygen, -1)])
+            added += 1
+        if after and after[0][0].chain == last[0].chain and last[0].resname not in CAPS:
+            n, ca, c, o = (_atom(last, name) for name in ("N", "CA", "C", "O"))
+            # opposite the oxygen, as the nitrogen of a next residue would be
+            opposite = _dihedral(xyz(n), xyz(ca), xyz(c), xyz(o)) + 180.0 if o is not None else 180.0
+            nitrogen = _from_three(xyz(n), xyz(ca), xyz(c), 1.335, 116.6, opposite)
+            methyl = _from_three(xyz(ca), xyz(c), nitrogen, 1.449, 121.9, 180.0)
+            segment.append([new(c, "N", "NME", nitrogen, 1), new(c, "C", "NME", methyl, 1)])
+            added += 1
+    return added
+
+
+def _dihedral(a, b, c, d) -> float:
+    def minus(u, v):
+        return (u[0] - v[0], u[1] - v[1], u[2] - v[2])
+
+    def cross(u, v):
+        return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+    def dot(u, v):
+        return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+
+    b1, b2, b3 = minus(b, a), minus(c, b), minus(d, c)
+    n1, n2 = cross(b1, b2), cross(b2, b3)
+    length = math.sqrt(dot(b2, b2)) or 1.0
+    return math.degrees(math.atan2(dot(cross(n1, n2), b2) / length, dot(n1, n2)))
+
+
+PROTONATED_ABOVE = {"ASP": "ASH", "GLU": "GLH", "HIS": "HIP"}     # the state of a residue whose pKa is above the pH
+DEPROTONATED_BELOW = {"LYS": "LYN", "CYS": "CYM"}                 # and of one whose pKa is below it
+UNUSUAL = frozenset({"ASH", "GLH", "HIP", "LYN", "CYM"})
+
+
+def _protonate(segments: list[list[list[Atom]]], ph: float) -> list[dict[str, Any]]:
+    """Names each residue that takes or gives a proton by its state at this pH, from the pKa PROPKA estimates in the
+    structure. A histidine left neutral stays as the file names it (HIS is read as HIE by tleap). Returns the
+    residues PROPKA looked at whose state is not the usual one, with their pKa."""
+    try:
+        import propka.run
+    except ImportError:
+        raise RecipeError("PROPKA is not installed on the server (pip install propka): the names of the residues decide their state") from None
+    logging.getLogger("propka").setLevel(logging.CRITICAL)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):     # it comments every residue it finds incomplete
+            found = propka.run.single("molecule.pdb", optargs=["--quiet"], stream=io.StringIO(_pdb_text([(segment, None) for segment in segments])),
+                                      write_pka=False)
+        groups = [group for group in found.conformations["AVR"].groups if group.titratable]
+    except Exception as exc:      # PROPKA gives up on some structures: say so, do not guess
+        raise RecipeError(f"PROPKA could not estimate the pKa of this structure ({type(exc).__name__}: {exc})") from None
+    residues = {(residue[0].chain, residue[0].resid.strip()): residue for segment in segments for residue in segment}
+    changes = []
+    for group in groups:
+        key = (group.atom.chain_id, f"{group.atom.res_num}{(getattr(group.atom, 'icode', '') or '').strip()}")
+        residue = residues.get(key)
+        kind = group.residue_type.strip()
+        if residue is None or residue[0].resname != kind:
+            continue
+        name = None
+        if kind in PROTONATED_ABOVE and group.pka_value > ph:
+            name = PROTONATED_ABOVE[kind]
+        elif kind in DEPROTONATED_BELOW and group.pka_value < ph:
+            name = DEPROTONATED_BELOW[kind]
+        if name:
+            residue[:] = [atom._replace(resname=name) for atom in residue]
+            changes.append({"residue": f"{key[0].strip() or '-'} {key[1]}", "from": kind, "to": name, "pka": round(group.pka_value, 1)})
+    return changes
+
+
+def prepare_molecule(text: str, caps: bool = False, ph: float | None = None) -> Molecule:
+    """The protein of a PDB file as an all-atom scene uses it, and a report of what was found and done. With
+    ``caps``, the ends left by missing residues are closed with ACE and NME; with ``ph``, residues are named by the
+    state PROPKA gives them at that pH."""
     atoms, removed = _protein_atoms(text, AMINO_ACIDS | CAPS)
     if not atoms:
         raise RecipeError("No protein in this file: a PDB file with ATOM records of standard amino acids is needed")
@@ -242,6 +359,8 @@ def prepare_molecule(text: str) -> Molecule:
                 residue.remove(extra)
                 unknown += 1
     bridges = _disulfides(segments)
+    capped = _cap(segments) if caps else 0
+    estimated = _protonate(segments, float(ph)) if ph is not None else None
     kept = [atom for segment in segments for residue in segment for atom in residue]
     points = [(a.x, a.y, a.z) for a in kept]
     low, high, diameter = _extent(points)
@@ -253,7 +372,15 @@ def prepare_molecule(text: str) -> Molecule:
               "removed": removed, "center_nm": [round(c / 10, 4) for c in center], "radius_nm": round(radius / 10, 3),
               "segments": len(segments), "gaps": gaps, "disulfides": bridges, "hydrogens_removed": hydrogens,
               "atoms_removed": unknown, "residues_removed": incomplete,
+              "caps": sum(1 for segment in segments for residue in (segment[0], segment[-1]) if residue[0].resname in CAPS),
+              # the residues whose name gives them a state that is not the usual one near pH 7
+              "protonation": [{"residue": f"{residue[0].chain.strip() or '-'} {residue[0].resid.strip()}", "state": residue[0].resname}
+                              for segment in segments for residue in segment if residue[0].resname in UNUSUAL],
               "charge": sum(CHARGES.get(residue[0].resname, 0) for segment in segments for residue in segment)}
+    if capped:
+        report["caps_added"] = capped
+    if estimated is not None:
+        report["pka"] = {"ph": float(ph), "changes": estimated}
     return Molecule(segments, report)
 
 

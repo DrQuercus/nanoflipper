@@ -453,8 +453,9 @@ def _structure(value: Any, what: str) -> Any:
                 raise ToolError(f"{what}: not a JSON object") from None
         else:
             return {"path": value}
-    if not isinstance(value, dict) or set(value) - {"path", "source", "id"} or not value:
-        raise ToolError(f"{what} is {{\"path\": a .pdb file of the server}} or {{\"source\": \"rcsb\" or \"opm\", \"id\": a PDB code}}")
+    if not isinstance(value, dict) or set(value) - {"path", "source", "id", "caps", "ph"} or not set(value) & {"path", "source", "id"}:
+        raise ToolError(f"{what} is {{\"path\": a file of the server}} or {{\"source\": \"rcsb\" or \"opm\", \"id\": a PDB code}}, "
+                        "with \"caps\": true or \"ph\": 7 for a protein if wanted")
     return value
 
 
@@ -478,6 +479,13 @@ def _molecule_lines(report: dict[str, Any], indent: str = "") -> list[str]:
         lines.append(f"{indent}left out (not standard amino acids): {left}")
     if report["residues_removed"]:
         lines.append(f"{indent}left out: {report['residues_removed']} residue(s) without their backbone")
+    if report.get("caps"):
+        lines.append(f"{indent}{report['caps']} end(s) closed with ACE or NME" + (f" ({report['caps_added']} added now)" if report.get("caps_added") else ""))
+    if report.get("pka"):
+        changes = ", ".join(f"{c['from']} {c['residue']} to {c['to']} (pKa {c['pka']})" for c in report["pka"]["changes"]) or "none"
+        lines.append(f"{indent}states by pKa at pH {report['pka']['ph']:g} (PROPKA), where they differ from the usual ones: {changes}")
+    elif report.get("protonation"):
+        lines.append(f"{indent}residues named in a state that is not the usual one: " + ", ".join(f"{c['state']} {c['residue']}" for c in report["protonation"]))
     return lines
 
 
@@ -487,7 +495,9 @@ def _molecule_lines(report: dict[str, Any], indent: str = "") -> list[str]:
       residues, what is left out. For a small molecule with its hydrogens (SDF, MOL2 or PDB): formula, net charge. The file is on the server, or is downloaded from the PDB (source rcsb) or from OPM (source opm), where
       membrane proteins are already oriented: the bilayer in the plane z = 0.""",
       {"path": _string("A file of the server (in a folder browse_inputs allows): .pdb, or .sdf or .mol2 for a small molecule"),
-       "source": _string("\"rcsb\" (the Protein Data Bank) or \"opm\" (membrane proteins, oriented)"), "id": _string("PDB code, as 1vii")})
+       "source": _string("\"rcsb\" (the Protein Data Bank) or \"opm\" (membrane proteins, oriented)"), "id": _string("PDB code, as 1vii"),
+       "ph": {"type": "number", "description": "For a protein: name its residues by the state PROPKA gives them at this pH (ASH, GLH, HIP, LYN, CYM)"},
+       "caps": _boolean("For a protein: close the ends left by missing residues with ACE and NME, instead of charged ends")})
 def inspect_structure(client: Any, args: Args) -> str:
     body: dict[str, Any] = {"scene": True}
     if args.given("path"):
@@ -497,10 +507,15 @@ def inspect_structure(client: Any, args: Args) -> str:
             body[key] = args.str(key)
     if len(body) == 1:
         raise ToolError("Give 'path', or 'source' and 'id'")
+    if args.given("ph"):
+        body["ph"] = args._get("ph")
+    if args.given("caps"):
+        body["caps"] = args.bool("caps", False)
     report = client.request("POST", "/api/builders/inspect", body=body)
     lines = _molecule_lines(report)
     lines.append("In a scene (builder all_atom_scene), an object without position leaves the molecule where the file puts it; "
-                 "with a bilayer, the plane z = 0 is its middle.")
+                 "with a bilayer, the plane z = 0 is its middle. To build with these states or caps, give the same \"ph\" or \"caps\" "
+                 "with the structure in create_build.")
     return "\n".join(lines)
 
 

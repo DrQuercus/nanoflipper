@@ -676,3 +676,80 @@ def test_ambertools_build_a_bilayer_around_a_peptide_that_runs(amber_manager):
     job = manager.log_tail("P1", build["uid"], 200000)["text"]
     assert "water molecules:" in job and "net charge +0.000" in job
     assert built["box_nm"][0] == pytest.approx(4.6, rel=0.35)      # larger than asked until the lipids settle
+
+
+# ------------------------------------------- cut ends and states of protonation
+def test_the_ends_left_by_missing_residues_are_closed_on_request():
+    plain = structures.prepare_molecule(peptide())
+    capped = structures.prepare_molecule(peptide(), caps=True)
+    report = capped.report
+    assert plain.report["caps"] == 0 and "caps_added" not in plain.report
+    assert report["caps"] == report["caps_added"] == 2 and report["segments"] == 3 and report["gaps"] == plain.report["gaps"]
+    assert report["charge"] == plain.report["charge"] and report["atoms"] == plain.report["atoms"] + 5      # ACE has three atoms, NME two
+    first, second, other = capped.segments
+    assert [residue[0].resname for residue in first] == ["CYX", "MET", "ILE", "NME"]
+    assert [residue[0].resname for residue in second] == ["ACE", "HID", "CYX"] and [residue[0].resname for residue in other] == ["LYS"]
+
+    def atom_of(residue, name):
+        return next((a.x, a.y, a.z) for a in residue if a.label == name)
+
+    def distance(a, b):
+        return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
+
+    # each cap is bonded to its residue: 1.335 Å, where the peptide bond of the missing residue would be
+    assert distance(atom_of(first[3], "N"), atom_of(first[2], "C")) == pytest.approx(1.335, abs=1e-3)
+    assert distance(atom_of(second[0], "C"), atom_of(second[1], "N")) == pytest.approx(1.335, abs=1e-3)
+    assert distance(atom_of(first[3], "N"), atom_of(first[2], "O")) > 2.0 and distance(atom_of(second[0], "CH3"), atom_of(second[0], "C")) == pytest.approx(1.522, abs=1e-3)
+    assert [a.label for a in second[0]] == ["CH3", "C", "O"] and [a.label for a in first[3]] == ["N", "C"]
+    # prepared again, nothing is added twice, and the caps do not pass for residues to cut around
+    again = structures.prepare_molecule(capped.text(), caps=True)
+    assert again.report["caps"] == 2 and "caps_added" not in again.report and again.report["atoms"] == report["atoms"]
+    assert again.report["segments"] == 3 and structures.prepare_molecule(capped.text()).report["caps"] == 2
+    # the true ends of the chains are left as they are
+    assert structures.prepare_molecule(VILLIN.read_text(), caps=True).report["caps"] == 0
+
+
+def test_residues_are_named_by_their_state_at_a_ph():
+    usual = structures.prepare_molecule(VILLIN.read_text())
+    assert usual.report["protonation"] == [] and "pka" not in usual.report and usual.report["charge"] == 2
+    acid = structures.prepare_molecule(VILLIN.read_text(), ph=1.5)             # below the pKa of every carboxylic acid
+    changes = acid.report["pka"]["changes"]
+    carboxyls = sum(1 for residue in usual.segments[0] if residue[0].resname in ("ASP", "GLU"))
+    assert acid.report["pka"]["ph"] == 1.5 and len(changes) == carboxyls > 0
+    assert {change["to"] for change in changes} == {"ASH", "GLH"} and all(change["pka"] > 1.5 for change in changes)
+    assert acid.report["charge"] == usual.report["charge"] + carboxyls
+    assert [entry["state"] for entry in acid.report["protonation"]] == [change["to"] for change in changes]
+    assert "ASH" in acid.text() and "ASP" not in acid.text()
+    basic = structures.prepare_molecule(VILLIN.read_text(), ph=13.5)            # above the pKa of the lysines
+    assert {change["to"] for change in basic.report["pka"]["changes"]} == {"LYN"} and basic.report["charge"] < usual.report["charge"]
+    neutral = structures.prepare_molecule(VILLIN.read_text(), ph=7.0)
+    assert neutral.report["pka"]["changes"] == [] and neutral.report["charge"] == 2
+    # the names stay when the text is read again: the scene builds what was shown
+    again = structures.prepare_molecule(acid.text())
+    assert again.report["charge"] == acid.report["charge"] and len(again.report["protonation"]) == carboxyls and "pka" not in again.report
+    clean = scene({"membrane": False, "objects": [{"structure": "villin"}]}, {"villin": acid.text()})
+    assert clean[2]["charge"] == acid.report["charge"] and "GLH" in clean[1]["solute.pdb"]
+
+
+def test_caps_and_states_are_asked_with_the_structure(make_app, inputs):
+    client = make_app(builder=AMBER)
+    client.post("/api/projects", json={"title": "Scenes"})
+    (inputs / "villin.pdb").write_text(VILLIN.read_text())
+    seen = client.post("/api/builders/inspect", json={"structure": peptide(), "scene": True, "caps": True, "ph": 1.5}).json()
+    assert seen["caps"] == 2 and seen["pka"]["ph"] == 1.5 and "ACE" in seen["text"] and "NME" in seen["text"]
+    for body, message in [({"structure": peptide(), "scene": True, "ph": 15}, "ph is a number between 0 and 14"),
+                          ({"structure": peptide(), "scene": True, "caps": "yes"}, "caps is true or false")]:
+        refused = client.post("/api/builders/inspect", json=body)
+        assert refused.status_code == 400 and message in refused.json()["detail"]
+    built = client.post("/api/projects/P1/builds", json={
+        "builder": "all_atom_scene", "title": "Acid villin", "recipe": {"membrane": False, "objects": [{"structure": "v"}]},
+        "structures": {"v": {"path": str(inputs / "villin.pdb"), "ph": 1.5}}})
+    assert built.status_code == 200, built.text
+    kept = (Path(built.json()["folder"]) / "input" / "v.pdb").read_text()
+    assert "GLH" in kept and "GLU" not in kept and built.json()["spec"]["molecule"]["charge"] > 2
+    listed, error = call(client, "inspect_structure", {"path": str(inputs / "villin.pdb"), "ph": 1.5})
+    assert not error and "states by pKa at pH 1.5 (PROPKA), where they differ from the usual ones: " in listed and " to ASH (pKa " in listed
+    made, error = call(client, "create_build", {"project": "P1", "builder": "all_atom_scene", "title": "By an agent", "queue": False,
+                                                "structures": {"v": {"path": str(inputs / "villin.pdb"), "ph": 1.5, "caps": True}},
+                                                "recipe": {"membrane": False, "objects": [{"structure": "v"}]}})
+    assert not error and "residues named in a state that is not the usual one: " in made, made

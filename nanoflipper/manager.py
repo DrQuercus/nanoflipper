@@ -420,20 +420,43 @@ class Manager:
             raise ManagerError(str(exc)) from exc
 
     def given_structure(self, value: Any, roots: list[Path]) -> str:
-        """One structure of a request: its text, or {text}, {path} of a file of the server, {source, id} of a database."""
+        """One structure of a request: its text, or {text}, {path} of a file of the server, {source, id} of a database.
+        With {caps: true} or {ph: 7}, a protein comes out with its cut ends closed, or its residues named by the state
+        PROPKA gives them at that pH: what a scene then builds as it is."""
         if isinstance(value, str):
             return self.read_structure(value, None, roots)
-        if isinstance(value, dict) and not set(value) - {"text", "path", "source", "id"}:
+        if isinstance(value, dict) and not set(value) - {"text", "path", "source", "id", "caps", "ph"}:
             if value.get("source") or value.get("id"):
-                return self.fetch_structure(value.get("source"), value.get("id"))
-            if value.get("text") or value.get("path"):
-                return self.read_structure(value.get("text"), value.get("path"), roots)
+                text = self.fetch_structure(value.get("source"), value.get("id"))
+            elif value.get("text") or value.get("path"):
+                text = self.read_structure(value.get("text"), value.get("path"), roots)
+            else:
+                text = None
+            if text is not None:
+                caps, ph = self._options(value)
+                if (caps or ph is not None) and text and ligands.kind_of(text) == "protein":
+                    try:
+                        return structures.prepare_molecule(text, caps=caps, ph=ph).text()
+                    except buildermod.RecipeError as exc:
+                        raise ManagerError(str(exc)) from exc
+                return text
         raise ManagerError("A structure is the text of a PDB file, or {path: a .pdb file of the server}, "
-                           "or {source: 'rcsb' or 'opm', id: a PDB code}")
+                           "or {source: 'rcsb' or 'opm', id: a PDB code}; with caps: true or ph: a number, for a protein")
+
+    @staticmethod
+    def _options(value: dict[str, Any]) -> tuple[bool, float | None]:
+        caps, ph = value.get("caps", False), value.get("ph")
+        if not isinstance(caps, bool):
+            raise ManagerError("caps is true or false")
+        if ph is not None and (isinstance(ph, bool) or not isinstance(ph, (int, float)) or not 0 <= ph <= 14):
+            raise ManagerError("ph is a number between 0 and 14")
+        return caps, ph
 
     def inspect_structure(self, value: Any, roots: list[Path], scene: bool = False) -> dict[str, Any]:
         """What a builder keeps of a structure. For a scene: the molecule as tleap will receive it, with its text."""
-        text = self.given_structure(value, roots)
+        options = value if isinstance(value, dict) else {}
+        caps, ph = self._options(options)
+        text = self.given_structure({key: item for key, item in options.items() if key not in ("caps", "ph")} if options else value, roots)
         if not text:
             raise ManagerError("Give a structure: the text of a PDB file, a path, or a code of the PDB or of OPM")
         try:
@@ -443,7 +466,7 @@ class Manager:
                 # "text" is what the editor draws; "original" what it gives back for the build
                 small = ligands.read_ligand(text)
                 return {**small.report, "text": small.view(), "original": text}
-            molecule = structures.prepare_molecule(text)
+            molecule = structures.prepare_molecule(text, caps=caps, ph=ph)
         except buildermod.RecipeError as exc:
             raise ManagerError(str(exc)) from exc
         return {**molecule.report, "text": molecule.text()}

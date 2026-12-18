@@ -329,10 +329,13 @@ export async function mount(ctx, puid, fromUid) {
       if (report.charge === null) notes.push('its file does not give its charge');
     } else if (report.disulfides.length) notes.push(`${report.disulfides.length} disulfide bridge${report.disulfides.length === 1 ? '' : 's'} (${report.disulfides.map((pair) => pair.join('–')).join(', ')})`);
     if (!small && report.gaps.length) notes.push(`residues are missing: the chain is cut ${report.gaps.map((gap) => `between ${gap.after} and ${gap.before} (${gap.chain})`).join(', ')}, the ends become chain ends`);
+    if (!small && report.caps) notes.push(`${report.caps} end${report.caps === 1 ? '' : 's'} closed with ACE or NME`);
+    if (!small && report.protonation.length) notes.push(`not in their usual state: ${report.protonation.map((entry) => `${entry.state} ${entry.residue}`).join(', ')}`);
     const left = Object.entries(report.removed || {}).map(([resname, n]) => `${n} ${resname}`);
     if (left.length) notes.push(`left out: ${left.join(', ')}`);
     if (report.residues_removed) notes.push(`${report.residues_removed} residue${report.residues_removed === 1 ? '' : 's'} without backbone left out`);
     const membrane = recipeNow().membrane;
+    const ph = h('input', { type: 'number', step: '0.5', min: '0', max: '14', value: String((report.pka && report.pka.ph) || 7), 'aria-label': 'pH' });
     const charge = small ? h('input', { type: 'number', step: '1', min: '-12', max: '12', value: String(chargeOf(object.structure)), id: 's-charge',
       oninput: () => {
         if (charge.value === '' || !Number.isInteger(Number(charge.value))) return;
@@ -367,6 +370,13 @@ export async function mount(ctx, puid, fromUid) {
         button('As in the file', { small: true, title: 'Put it back where and how its file has it', onclick: () => {
           object.position = [...report.center_nm]; object.rotation = [0, 0, 0, 1]; applyTransform(object);
         } })),
+      small ? null : h('div', { class: 'row wrap', style: 'margin-top: 8px' },
+        h('label', { class: 'scene-number', style: 'max-width: 96px', title: 'The pH at which the states are chosen' }, h('span', {}, 'pH'), ph),
+        button('States by pKa', { small: true, title: 'Name ASP, GLU, HIS, LYS and CYS by the state PROPKA gives them at this pH, from their surroundings in the structure',
+          onclick: () => { if (ph.value !== '' && Number(ph.value) >= 0 && Number(ph.value) <= 14) prepareAgain(object.structure, { ph: Number(ph.value) }); } }),
+        report.gaps.length && report.caps < 2 * report.gaps.length ? button('Close the cut ends', { small: true,
+          title: 'Where residues are missing, end the chain with the neutral groups ACE and NME instead of charged ends',
+          onclick: () => prepareAgain(object.structure, { caps: true }) }) : null),
       h('div', { class: 'help', style: 'margin-top: 8px' }, small ? `${report.formula}: ${notes.join('; ')}.`
         : `${report.residues} residues in ${Object.keys(report.chains).length} chain${Object.keys(report.chains).length === 1 ? '' : 's'}, `
         + `${report.atoms.toLocaleString('en-GB')} atoms without hydrogens, charge ${report.charge > 0 ? '+' : ''}${report.charge}`
@@ -477,6 +487,39 @@ export async function mount(ctx, puid, fromUid) {
     renderBoxFields();
     refreshLayout();
     refreshWarnings();
+  }
+
+  /** The same protein prepared again by the server (ends closed, states by pKa): its atoms stay where they are. */
+  async function prepareAgain(key, options) {
+    const structure = structures.get(key);
+    error.hidden = true;
+    let inspected;
+    try {
+      inspected = await api('/api/builders/inspect', { method: 'POST', body: { structure: structure.text, scene: true, ...options } });
+    } catch (failure) { fail(failure); return; }
+    const { text, original, ...report } = inspected;
+    const before = structure.report.center_nm;
+    const shift = report.center_nm.map((value, index) => value - before[index]);       // its middle moves when atoms are added
+    Object.assign(structure, { text, report: { ...report, pka: report.pka || structure.report.pka }, molecule: parseMolecule(text, report.center_nm) });
+    for (const object of objects.filter((other) => other.structure === key)) {
+      if (!object.attachedTo) object.position = stage ? stage.follow(object.position, object.rotation, shift) : object.position.map((value, index) => value + shift[index]);
+      if (stage) {
+        stage.removeObject(object.id);
+        stage.addObject(object.id, structure.molecule, objectColor(object), object.position, object.rotation);
+      }
+    }
+    for (const object of objects) if (object.attachedTo) follow(object);
+    const chosen = find(selected);
+    if (stage) stage.select(chosen && chosen.attachedTo ? chosen.attachedTo : selected);
+    renderList();
+    renderEditor();
+    refreshLayout();
+    refreshWarnings();
+    if (options.ph !== undefined) {
+      const changes = report.pka ? report.pka.changes : [];
+      toast(changes.length ? `${structure.label}: ${changes.map((change) => `${change.from} ${change.residue} becomes ${change.to} (pKa ${change.pka})`).join(', ')}`
+        : `${structure.label}: at pH ${options.ph}, every residue PROPKA looked at keeps its usual state`, 'ok');
+    }
   }
 
   /** A molecule read by the server (what it keeps of the file, and its text): in the scene, placed where it makes sense. */

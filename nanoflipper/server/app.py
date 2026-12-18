@@ -249,13 +249,19 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         """What a builder would keep of a PDB file: chains, residues, size, and what is left out. The file is given as
         ``structure`` (its text), ``structure_path`` (a file of the server) or ``source`` and ``id`` (an entry of the
         PDB, ``rcsb``, or of OPM, ``opm``). With ``scene``, the answer is the molecule as an all-atom scene places it:
-        its middle, its disulfide bridges, where its chains are cut, and its text."""
+        its middle, its disulfide bridges, where its chains are cut, and its text. ``caps`` closes the ends missing
+        residues left open (ACE, NME); ``ph`` names the residues by the state PROPKA gives them at that pH."""
         user = current_user(request)
-        unknown = set(body) - {"structure", "structure_path", "source", "id", "scene"}
+        unknown = set(body) - {"structure", "structure_path", "source", "id", "scene", "caps", "ph"}
         if unknown:
             raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
         given = {"text": body.get("structure"), "path": body.get("structure_path"), "source": body.get("source"), "id": body.get("id")}
-        return manager.inspect_structure({key: value for key, value in given.items() if value}, roots_for(user), scene=bool(body.get("scene")))
+        given = {key: value for key, value in given.items() if value}
+        if body.get("caps") is not None:
+            given["caps"] = body["caps"]
+        if body.get("ph") is not None:
+            given["ph"] = body["ph"]
+        return manager.inspect_structure(given, roots_for(user), scene=bool(body.get("scene")))
 
     @app.post("/api/projects/{puid}/builds")
     def create_build(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
