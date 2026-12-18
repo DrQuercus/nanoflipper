@@ -29,7 +29,7 @@ if "--pdb" in args:
         sys.exit(f"packmol-memgen (fake): {solute} not found")
     if "--preoriented" not in args:
         sys.exit("packmol-memgen (fake): MEMEMBED would turn the protein: --preoriented is expected")
-    lines += [line for line in solute.read_text().splitlines() if line.startswith(("ATOM", "TER"))]
+    lines += [line for line in solute.read_text().splitlines() if line.startswith(("ATOM", "HETATM", "TER"))]
 serial = 90000
 lower, upper = (side.split(":") for side in lipids[0].split("//"))
 for name in [*lower, *upper]:

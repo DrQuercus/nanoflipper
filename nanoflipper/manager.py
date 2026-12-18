@@ -15,7 +15,7 @@ from typing import Any
 import json
 
 from nanoflipper import builder as buildermod
-from nanoflipper import structures
+from nanoflipper import ligands, structures
 from nanoflipper import gmxfiles, jobscript
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
@@ -403,8 +403,8 @@ class Manager:
             return text
         if path:
             source = self.resolve_allowed(path, roots)
-            if not source.is_file() or source.suffix.lower() not in (".pdb", ".ent"):
-                raise ManagerError("structure_path is a .pdb file of the server", 404)
+            if not source.is_file() or source.suffix.lower() not in (".pdb", ".ent", ".sdf", ".mol", ".mol2"):
+                raise ManagerError("structure_path is a file of the server: .pdb for a protein, .sdf, .mol2 or .pdb for a small molecule", 404)
             if source.stat().st_size > buildermod.MAX_STRUCTURE_BYTES:
                 raise ManagerError(f"{source.name} is larger than {buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB")
             return source.read_text(errors="replace")
@@ -439,6 +439,10 @@ class Manager:
         try:
             if not scene:
                 return buildermod.clean_pdb(text)[1]
+            if ligands.kind_of(text) == "ligand":
+                # "text" is what the editor draws; "original" what it gives back for the build
+                small = ligands.read_ligand(text)
+                return {**small.report, "text": small.view(), "original": text}
             molecule = structures.prepare_molecule(text)
         except buildermod.RecipeError as exc:
             raise ManagerError(str(exc)) from exc

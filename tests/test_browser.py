@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from conftest import make_config
-from nanoflipper import structures
+from nanoflipper import ligands, structures
 
 VILLIN = Path(__file__).parent / "data" / "1vii.pdb"
 WEB = Path(structures.__file__).parent / "web" / "js"
@@ -262,4 +262,50 @@ def test_the_scene_of_the_editor_is_built_and_opened_again(page, server):
     assert page.input_value("#s-title") == "Villin over a bilayer" and page.is_checked("#s-membrane")
     page.click(".scene-object")
     assert numbers(page)[:3] == [0, 0, 5]
+    assert page.errors == []
+
+
+@browser
+def test_a_small_molecule_follows_the_protein_whose_file_holds_it(page, server):
+    import httpx
+
+    page.uncheck("#s-membrane")
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    # benzamidine, written in the coordinates of the file of the protein: 1.95 nm from its middle along x
+    ligand = ligands.read_ligand((Path(__file__).parent / "data" / "benzamidine.sdf").read_text())
+    middle = structures.prepare_molecule(VILLIN.read_text()).center
+    shift = [middle[i] + (19.5, 2.0, 1.0)[i] - ligand.center[i] for i in range(3)]
+    moved = [(name, element, x + shift[0], y + shift[1], z + shift[2]) for name, element, x, y, z in ligand.atoms]
+    page.set_input_files("input[type=file]", files=[{"name": "ben.pdb", "mimeType": "chemical/x-pdb",
+                                                    "buffer": (ligands.pdb_records(moved, "BEN", 1) + "END\n").encode()}])
+    page.wait_for_function("document.querySelectorAll('.scene-objects li button.scene-object').length === 2")
+    page.wait_for_selector(".scene-objects li.attached")
+    assert "follows it" in page.text_content(".toast") and "C7H9N2" in page.text_content(".scene-objects li.attached")
+    # moving and turning the protein takes its ligand along
+    page.click(".scene-objects li:not(.attached) .scene-object")
+    page.fill('.scene-numbers input[aria-label="Position along x, in nm"]', "2")
+    page.fill('.scene-numbers input[aria-label="Rotation about z, in degrees"]', "90")
+    page.click(".scene-objects li.attached .scene-object")
+    assert numbers(page)[:3] == [pytest.approx(2 - 0.2, abs=0.01), pytest.approx(1.95, abs=0.01), pytest.approx(0.1, abs=0.01)]
+    assert page.is_disabled('.scene-numbers input[aria-label="Position along x, in nm"]')          # it has no place of its own
+    assert page.input_value("#s-charge") == "0"                                                    # a PDB file gives no charge
+    page.fill("#s-charge", "1")
+    page.fill("#s-title", "Villin and its ligand")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    page.wait_for_selector(".chip.completed", timeout=60000)
+    build = httpx.get(f"{server}/api/projects/P1/simulations/S1").json()
+    recipe = build["spec"]["recipe"]
+    assert [step["name"] for step in build["steps"]] == ["ligands", "topology", "convert", "check"]
+    assert recipe["objects"][1]["attached_to"] == "1vii" and recipe["ligand_charges"] == {"ben": 1}
+    assert recipe["objects"][1]["position"] == pytest.approx([1.8, 1.95, 0.1], abs=0.01)
+    # set free, it keeps its place and takes a position of its own
+    page.click('a:has-text("Edit a copy of the scene")')
+    page.wait_for_selector(".scene-objects li.attached")
+    page.click(".scene-objects li.attached .scene-object")
+    page.select_option("#s-attach", "")
+    page.wait_for_function("document.querySelectorAll('.scene-objects li.attached').length === 0")
+    assert not page.is_disabled('.scene-numbers input[aria-label="Position along x, in nm"]')
+    assert numbers(page)[:3] == [pytest.approx(1.8, abs=0.01), pytest.approx(1.95, abs=0.01), pytest.approx(0.1, abs=0.01)]
     assert page.errors == []

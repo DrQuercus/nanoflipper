@@ -184,3 +184,22 @@ def cryoplug_auth(server, **more) -> dict:
 
 def as_user(client: TestClient, server, name: str) -> dict:
     return {"Cookie": f"cryoplug_session_{server.server_port}=session-of-{name}"}
+
+
+@pytest.fixture
+def amber_calls(monkeypatch, tmp_path) -> Path:
+    path = tmp_path / "amber_calls.jsonl"
+    monkeypatch.setenv("FAKE_AMBER_CALLS", str(path))
+    return path
+
+
+@pytest.fixture
+def amber_manager(tmp_path):
+    lane = {"name": "local", "type": "local", "max_jobs": 1, "cpus": 2, "gmx": "gmx", "mdrun_flags": "-ntmpi 1"}
+    section = {"ambertools": True, "amber_python": os.environ.get("NANOFLIPPER_AMBER_PYTHON", "python3"),
+               "packmol_memgen_options": "--nloop 5 --nloop_all 10 --writeout 4"}       # a quick packing: the test is of the chain, not of the bilayer
+    manager = Manager(make_config(tmp_path, [lane], builder=section))
+    yield manager
+    for sim in manager.db.list_simulations(statuses=("launched", "running")):
+        manager.lanes[sim["lane"]].kill(sim)
+    manager.db.close()

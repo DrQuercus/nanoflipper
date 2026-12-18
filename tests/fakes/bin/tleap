@@ -27,13 +27,20 @@ def run(lines):
             state["sources"].append(words[1])
         elif words[0] == "source":
             run(Path(words[1]).read_text().splitlines())
+        elif "loadmol2" in words or words[0] == "loadamberparams":
+            path = Path(words[-1])
+            if not path.is_file():
+                print(f"Could not open file {path}: No such file or directory")
+                state["missing"] = str(path)
+            elif "loadmol2" in words:
+                state.setdefault("ligands", []).append(words[0])
         elif "loadpdb" in words:
             path = Path(words[-1])
             if not path.is_file():
                 print(f"Could not open file {path}: No such file or directory")
                 continue
             state["pdb"] = str(path)
-            state["atoms"] = [[line[12:16].strip(), line[17:20].strip()] for line in path.read_text().splitlines() if line.startswith("ATOM")]
+            state["atoms"] = [[line[12:16].strip(), line[17:20].strip()] for line in path.read_text().splitlines() if line.startswith(("ATOM", "HETATM"))]
         elif words[0] == "bond" and not os.environ.get("FAKE_TLEAP_NO_BOND"):
             state["bonds"].append(words[1:3])
         elif words[0] == "solvatebox":
@@ -47,9 +54,12 @@ def run(lines):
                 state["atoms"] += [[ion, ion]] * int(count)
         elif words[0] == "savepdb" and state["pdb"]:
             source = Path(state["pdb"]).read_text().splitlines()
-            Path(words[2]).write_text("\n".join(line for line in source if line.startswith(("ATOM", "TER"))) + "\nEND\n")
+            Path(words[2]).write_text("\n".join(line for line in source if line.startswith(("ATOM", "HETATM", "TER"))) + "\nEND\n")
         elif words[0] == "saveamberparm":
-            if state["pdb"] is None or os.environ.get("FAKE_TLEAP_FAIL"):
+            unknown = sorted({res for _, res in state["atoms"] if res.startswith("L") and res[1:].isdigit()} - set(state.get("ligands", [])))
+            if unknown:
+                print(f"FATAL:  Atom .R<{unknown[0]} 1>.A<C1 1> does not have a type.")
+            if state["pdb"] is None or os.environ.get("FAKE_TLEAP_FAIL") or state.get("missing") or unknown:
                 print("FATAL:  Atom .R<XYZ 5>.A<CD 9> does not have a type.\nFailed to generate parameters\n"
                       "Warning!\nParameter file was not saved.")
                 continue

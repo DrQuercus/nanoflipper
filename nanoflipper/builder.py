@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nanoflipper import ligands as ligandmod
 from nanoflipper import structures
 from nanoflipper.structures import RecipeError, clean_pdb
 
@@ -64,6 +65,8 @@ class BuilderSettings:
     packmol_memgen: str = "packmol-memgen"
     packmol_memgen_options: str = ""
     tleap: str = "tleap"
+    antechamber: str = "antechamber"
+    parmchk2: str = "parmchk2"
     amber_python: str = "python3"   # a Python that has ParmEd: the one of AmberTools
     amber_lipids: list[str] = field(default_factory=lambda: list(AMBER_LIPIDS))
     fetch: bool = True              # the server may download structures from the PDB and from OPM
@@ -477,10 +480,10 @@ _RELEASE_WATER = ((4000, 2000, 0), (1000, 500, 0), (200, 50, 0))
 class AllAtomScene(Builder):
     name = "all_atom_scene"
     title = "All-atom scene"
-    description = ("Proteins placed freely in space, with or without a lipid bilayer, in water with ions, all-atom: AMBER "
-                   "ff14SB or ff19SB for the proteins, Lipid21 for the lipids. Built with AmberTools (packmol-memgen packs "
-                   "the bilayer and the water, tleap writes the topology), then converted to GROMACS with a protocol that "
-                   "lets the restraints go step by step.")
+    description = ("Proteins and small molecules placed freely in space, with or without a lipid bilayer, in water with ions, "
+                   "all-atom: AMBER ff14SB or ff19SB for the proteins, Lipid21 for the lipids, GAFF2 with AM1-BCC charges for the "
+                   "small molecules. Built with AmberTools (antechamber, packmol-memgen, tleap), then converted to GROMACS with a "
+                   "protocol that lets the restraints go step by step.")
     structure = "scene"
 
     def available(self, settings: BuilderSettings) -> tuple[bool, str]:
@@ -501,7 +504,12 @@ class AllAtomScene(Builder):
              "help": "Each object places one of the structures given with the recipe: {structure, name, position [x, y, z] in nm, "
                      "rotation [x, y, z, w] (a quaternion) or rotation_deg [about x, then y, then z]}. The position is where the "
                      "middle of the molecule goes; left out, the molecule stays where its file puts it. The bilayer is the plane "
-                     "z = 0, its normal along z."},
+                     "z = 0, its normal along z. A structure is a protein (PDB) or a small molecule with all its hydrogens (SDF, "
+                     "MOL2 or PDB). An object may instead be {structure, name, attached_to: the name of another object}: its file "
+                     "is in the coordinates of the file of that object, which it follows (a ligand in its protein)."},
+            {"name": "ligand_charges", "label": "Net charge of the small molecules", "type": "charges", "default": {}, "group": "Molecules",
+             "help": "By the name of their structure, as {\"ligand\": -1}. Left out: the charge the file gives (the formal charges "
+                     "of an SDF file), else 0. A wrong charge makes antechamber fail."},
             {"name": "membrane", "label": "A lipid bilayer in the plane z = 0", "type": "boolean", "default": True, "group": "Membrane"},
             {"name": "lipids_upper", "label": "Upper leaflet", "type": "lipids", "choices": lipids,
              "default": [{"name": "POPC", "ratio": 1}], "group": "Membrane"},
@@ -559,7 +567,7 @@ class AllAtomScene(Builder):
             raise RecipeError(f"{key}: give at least one lipid")
         return out
 
-    def _objects(self, recipe: dict[str, Any], molecules: dict[str, structures.Molecule]) -> list[dict[str, Any]]:
+    def _objects(self, recipe: dict[str, Any], molecules: dict[str, Any]) -> list[dict[str, Any]]:
         value = recipe.get("objects") or []
         if not isinstance(value, list) or len(value) > MAX_OBJECTS:
             raise RecipeError(f"objects is a list of at most {MAX_OBJECTS} placed molecules")
@@ -569,9 +577,10 @@ class AllAtomScene(Builder):
             what = f"objects[{index}]"
             if not isinstance(item, dict):
                 raise RecipeError(f"{what} is an object: {{structure, name, position, rotation}}")
-            unknown = set(item) - {"structure", "name", "position", "rotation", "rotation_deg"}
+            unknown = set(item) - {"structure", "name", "position", "rotation", "rotation_deg", "attached_to"}
             if unknown:
-                raise RecipeError(f"{what}: unknown key(s) {', '.join(sorted(unknown))} (keys: structure, name, position, rotation, rotation_deg)")
+                raise RecipeError(f"{what}: unknown key(s) {', '.join(sorted(unknown))} "
+                                  "(keys: structure, name, position, rotation, rotation_deg, attached_to)")
             key = str(item.get("structure") or "")
             if key not in molecules:
                 raise RecipeError(f"{what}: structure {key!r} is not one of the structures given with the recipe "
@@ -584,6 +593,11 @@ class AllAtomScene(Builder):
                 n += 1
                 name = f"{base} ({n})"
             names.add(name)
+            if item.get("attached_to") is not None:
+                if any(item.get(k) is not None for k in ("position", "rotation", "rotation_deg")):
+                    raise RecipeError(f"{what}: an attached object has no position or rotation of its own: it follows {item['attached_to']!r}")
+                out.append({"structure": key, "name": name, "attached_to": " ".join(str(item["attached_to"]).split())})
+                continue
             position = item.get("position")
             if position is None:
                 position = molecules[key].report["center_nm"]
@@ -603,18 +617,32 @@ class AllAtomScene(Builder):
         unused = set(molecules) - {item["structure"] for item in out}
         if unused:
             raise RecipeError(f"No object places the structure(s) {', '.join(sorted(unused))}")
+        # an attached object is where its own file puts it, in the frame of the file of the object it follows
+        free = {item["name"]: item for item in out if "attached_to" not in item}
+        for item in out:
+            if "attached_to" not in item:
+                continue
+            parent = free.get(item["attached_to"])
+            if parent is None:
+                raise RecipeError(f"{item['name']}: attached_to names {item['attached_to']!r}, which is not an object with a position of "
+                                  f"its own ({', '.join(free) or 'there is none'})")
+            matrix = structures.rotation_matrix(tuple(parent["rotation"]))
+            own, other = molecules[item["structure"]].report["center_nm"], molecules[parent["structure"]].report["center_nm"]
+            delta = [own[i] - other[i] for i in range(3)]
+            item["position"] = [round(parent["position"][i] + sum(matrix[i][j] * delta[j] for j in range(3)), 4) for i in range(3)]
+            item["rotation"] = list(parent["rotation"])
         return out
 
     def prepare(self, recipe: dict[str, Any], settings: BuilderSettings, given: dict[str, str]) -> tuple[dict[str, Any], dict[str, str], Any]:
         ok, reason = self.available(settings)
         if not ok:
             raise RecipeError(reason)
-        molecules: dict[str, structures.Molecule] = {}
+        molecules: dict[str, Any] = {}           # proteins and small molecules, by the name of their structure
         for name, text in given.items():
             if not _NAME_RE.fullmatch(name):
                 raise RecipeError(f"Structure name {name!r}: letters, digits, '.', '_' and '-', at most 40 characters")
             try:
-                molecules[name] = structures.prepare_molecule(text)
+                molecules[name] = ligandmod.read_ligand(text) if ligandmod.kind_of(text) == "ligand" else structures.prepare_molecule(text)
             except RecipeError as exc:
                 raise RecipeError(f"Structure {name}: {exc}") from None
         allowed = list(settings.amber_lipids)
@@ -638,26 +666,58 @@ class AllAtomScene(Builder):
         }
         if not clean["objects"] and not membrane:
             raise RecipeError("An empty scene: place at least one molecule, or ask for a bilayer")
-        placed = [(item["name"], structures.place(molecules[item["structure"]], item["position"], tuple(item["rotation"])))
-                  for item in clean["objects"]]
-        solute, summary = structures.assemble(placed)
+        small = {name: molecule for name, molecule in molecules.items() if isinstance(molecule, ligandmod.Ligand)}
+        charges = self._charges(recipe, small)
+        clean["ligand_charges"] = charges
+        used = list(dict.fromkeys(item["structure"] for item in clean["objects"] if item["structure"] in small))
+        if len(used) > 99:
+            raise RecipeError("A scene holds at most 99 different small molecules")
+        resnames = {name: f"L{index:02d}" for index, name in enumerate(used, 1)}
+        placed, moved = [], []
+        for item in clean["objects"]:
+            molecule = molecules[item["structure"]]
+            if item["structure"] in small:
+                matrix = structures.rotation_matrix(tuple(item["rotation"]))
+                moved.append((item["name"], resnames[item["structure"]], molecule.moved(molecule.center, item["position"], matrix),
+                              charges[item["structure"]]))
+            else:
+                placed.append((item["name"], structures.place(molecule, item["position"], tuple(item["rotation"]))))
+        solute, summary = structures.assemble(placed, moved)
         clean["scene"] = self._measure(clean, summary)
-        files = {f"input/{name}.pdb": molecule.text() for name, molecule in molecules.items()}
+        clean["scene"]["ligands"] = [{"structure": name, "resname": resnames[name], "charge": charges[name],
+                                      "input": small[name].antechamber_input(resnames[name])[1], "format": small[name].report["format"],
+                                      "atoms": small[name].report["atoms"]} for name in used]
+        files = {f"input/{name}.{molecule.report['format'] if name in small else 'pdb'}": (given[name] if name in small else molecule.text())
+                 for name, molecule in molecules.items()}
+        for entry in clean["scene"]["ligands"]:
+            files[f"ligands/{entry['resname']}.{entry['input']}"] = small[entry["structure"]].antechamber_input(entry["resname"])[0]
         if solute:
             files["solute.pdb"] = solute
         files.update(self.helper_files(clean))
         report = {"structures": {name: molecule.report for name, molecule in molecules.items()}, **clean["scene"]}
         return clean, files, report
 
+    def _charges(self, recipe: dict[str, Any], small: dict[str, Any]) -> dict[str, int]:
+        """The net charge of each small molecule: what the recipe says, else what its file gives, else none."""
+        given = recipe.get("ligand_charges") or {}
+        if not isinstance(given, dict):
+            raise RecipeError("ligand_charges is an object: the net charge of small molecules, by the name of their structure")
+        for name, charge in given.items():
+            if name not in small:
+                raise RecipeError(f"ligand_charges: {name!r} is not a small molecule of this scene ({', '.join(small) or 'it has none'})")
+            if isinstance(charge, bool) or not isinstance(charge, int) or not -12 <= charge <= 12:
+                raise RecipeError(f"ligand_charges: the charge of {name} is a whole number between -12 and 12")
+        return {name: int(given[name]) if name in given else int(molecule.report["charge"] or 0) for name, molecule in small.items()}
+
     def _measure(self, recipe: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
         """The box the scene will have, closely, and what the build needs to know of the molecules."""
         scene: dict[str, Any] = {"atoms": summary["atoms"], "residues": summary["residues"], "segments": summary["segments"],
-                                 "bonds": summary["bonds"], "charge": summary.get("charge", 0)}
+                                 "bonds": summary["bonds"], "charge": summary.get("charge", 0), "small_atoms": summary.get("small_atoms", 0)}
         margin, water = recipe["box_margin"], recipe["water_thickness"]
         fixed = recipe["box_x"] > 0 or recipe["box_y"] > 0
         if fixed and not (recipe["box_x"] >= 3.0 and recipe["box_y"] >= 3.0):
             raise RecipeError("box_x and box_y go together: both 0 (the box follows the molecules) or both at least 3 nm")
-        if not summary["atoms"]:
+        if "low_nm" not in summary:
             if not fixed:
                 raise RecipeError("A bilayer alone needs a size: give box_x and box_y")
             box = [recipe["box_x"], recipe["box_y"], 2 * (LEAFLET_NM + water)]
@@ -680,7 +740,7 @@ class AllAtomScene(Builder):
         scene.update({"box_nm": [round(v, 2) for v in box], "fixed": fixed})
         if not recipe["membrane"]:
             # ions of the salt, from the volume of water the box holds once equilibrated (tleap neutralizes by itself)
-            volume = box[0] * box[1] * box[2] - summary["atoms"] * PROTEIN_NM3_PER_ATOM
+            volume = box[0] * box[1] * box[2] - (summary["atoms"] + summary.get("small_atoms", 0) / 2) * PROTEIN_NM3_PER_ATOM
             scene["salt_pairs"] = max(0, round(recipe["salt"] * 0.6022 * volume))
             # what tleap is asked, in Å: its box starts larger and shrinks to this one as the water settles
             scene["buffer"] = [round(max(8.0, (box[i] / TLEAP_SHRINK - (high[i] - low[i]) - TLEAP_PAD) / 2 * 10), 2) for i in range(3)]
@@ -694,9 +754,12 @@ class AllAtomScene(Builder):
         return " : ".join(f"{lipid['name']} {lipid['ratio']:g}" for lipid in recipe["lipids_upper"])
 
     def stages(self, recipe: dict[str, Any]) -> list[dict[str, Any]]:
-        model = f"{recipe['force_field']}, {'Lipid21, ' if recipe['membrane'] else ''}{recipe['water'].upper()}"
+        model = (f"{recipe['force_field']}, {'Lipid21, ' if recipe['membrane'] else ''}{'GAFF2, ' if recipe['scene'].get('ligands') else ''}"
+                 f"{recipe['water'].upper()}")
         molecules = bool(recipe["objects"])
         out = []
+        if recipe["scene"].get("ligands"):
+            out.append({"name": "ligands", "title": "Parameters of the small molecules: GAFF2, AM1-BCC charges (antechamber)"})
         if recipe["membrane"]:
             if molecules:
                 out.append({"name": "molecules", "title": "Hydrogens of the molecules (tleap)"})
@@ -711,6 +774,10 @@ class AllAtomScene(Builder):
         """The inputs of tleap: one that gives the molecules their hydrogens before the packing, one for the topology."""
         scene = recipe["scene"]
         sources = [f"source leaprc.protein.{recipe['force_field']}", "source leaprc.lipid21", f"source leaprc.water.{recipe['water']}"]
+        if scene.get("ligands"):       # what antechamber and parmchk2 wrote in the stage before
+            sources.append("source leaprc.gaff2")
+            for entry in scene["ligands"]:
+                sources += [f"{entry['resname']} = loadmol2 {entry['resname']}.gaff.mol2", f"loadamberparams {entry['resname']}.frcmod"]
         bonds = [f"bond sys.{i}.SG sys.{j}.SG" for i, j in scene["bonds"]]
         anion, cation = "Cl-", recipe["cation"]
         neutralize = [f"addionsrand sys {cation} 0", f"addionsrand sys {anion} 0"]
@@ -729,7 +796,8 @@ class AllAtomScene(Builder):
                                       f"solvatebox sys {AMBER_WATERS[recipe['water']]} {{ {buffer} }}", *neutralize, *salt, *save]) + "\n"}
 
     def helper_files(self, recipe: dict[str, Any]) -> dict[str, str]:
-        helpers = ["amber_to_gromacs.py"] + (["amber_salt.py"] if recipe["membrane"] and recipe["salt"] > 0 else [])
+        helpers = (["amber_to_gromacs.py"] + (["amber_salt.py"] if recipe["membrane"] and recipe["salt"] > 0 else [])
+                   + (["amber_charges.py"] if recipe["scene"].get("ligands") else []))
         return {**self._leap(recipe), **{name: (_HELPERS / name).read_text() for name in helpers}}
 
     def protocol(self, recipe: dict[str, Any]) -> dict[str, str]:
@@ -775,6 +843,18 @@ class AllAtomScene(Builder):
     def script(self, recipe: dict[str, Any], settings: BuilderSettings, gmx: str) -> str:
         scene = recipe["scene"]
         stages = []
+        if scene.get("ligands"):
+            lines = []
+            for entry in scene["ligands"]:
+                res, name = entry["resname"], entry["structure"]
+                lines += [f"  {settings.antechamber} -i ../ligands/{res}.{entry['input']} -fi {entry['input']} -o {res}.gaff.mol2 -fo mol2 -c bcc "
+                          f"-nc {entry['charge']:d} -at gaff2 -rn {res} -an n -s 2 -pf y",
+                          f"  if [ ! -s {res}.gaff.mol2 ]; then echo \"antechamber gave no parameters for {name}: its messages above say why "
+                          f"(often a net charge that is not the one of the molecule, or missing hydrogens)\"; exit 1; fi",
+                          f"  {settings.amber_python} ../amber_charges.py {res}.gaff.mol2 {entry['charge']:d}",
+                          f"  {settings.parmchk2} -i {res}.gaff.mol2 -f mol2 -o {res}.frcmod -s gaff2",
+                          f"  if [ ! -s {res}.frcmod ]; then echo \"parmchk2 gave no parameters for {name}\"; exit 1; fi"]
+            stages.append("stage_ligands() {\n" + "\n".join(lines) + "\n}\n")
         if recipe["membrane"]:
             def leaflet(key: str, what: str) -> str:
                 return ":".join((lipid["name"] if what == "name" else f"{lipid['ratio']:g}") for lipid in recipe[key])
@@ -810,7 +890,7 @@ class AllAtomScene(Builder):
   if [ ! -s system.prmtop ] || [ ! -s system.inpcrd ]; then echo "tleap wrote no topology: its messages above say why (they are also in work/leap.log)"; exit 1; fi
 }}
 stage_convert() {{
-  {settings.amber_python} ../amber_to_gromacs.py system.prmtop system.inpcrd {len(scene['bonds'])}
+  {settings.amber_python} ../amber_to_gromacs.py system.prmtop system.inpcrd {len(scene['bonds'])} {','.join(entry['resname'] for entry in scene.get('ligands', []))}
 }}
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/

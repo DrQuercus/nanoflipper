@@ -3,15 +3,19 @@ index.ndx, in the current folder.
 
 Run by the build job with the Python of AmberTools (it needs ParmEd, which AmberTools ships):
 
-    python amber_to_gromacs.py system.prmtop system.inpcrd [number of disulfide bridges expected]
+    python amber_to_gromacs.py system.prmtop system.inpcrd [number of disulfide bridges expected] [L01,L02]
+
+The last argument names the residues of the small molecules of the scene (their parameters come from antechamber).
 
 In topol.top, the restraints that the equilibration lets go step by step are added to the molecules, all under
 -DPOSRES: the backbone of each protein (force constant POSRES_FC_BB), its other heavy atoms (POSRES_FC_SC), and for
 each lipid a restraint along z on its phosphorus, or on its oxygen for cholesterol (POSRES_FC_LIPID), which keeps
-the bilayer flat while water and lipids settle. The .mdp files give the constants: define = -DPOSRES
+the bilayer flat while water and lipids settle. A small molecule is held like a side chain (POSRES_FC_SC): it keeps
+its place in its protein while the rest settles. The .mdp files give the constants: define = -DPOSRES
 -DPOSRES_FC_BB=4000.0 …
 
-index.ndx holds the groups the protocol couples to the thermostat: Protein, Membrane, Solvent (those that exist).
+index.ndx holds the groups the protocol couples to the thermostat: Protein (with the small molecules), Membrane,
+Solvent (those that exist).
 """
 import re
 import sys
@@ -35,10 +39,11 @@ DEFAULTS = """; Restraints of the equilibration: switched on by -DPOSRES, their 
 """
 
 
-def restraints(top):
+def restraints(top, ligands=()):
     """The topology with the restraints added to its molecule types, and how many atoms each kind holds."""
     parts = re.split(r"(?m)^(?=\[ *moleculetype *\])", top)
-    counts = {"backbone": 0, "side chains": 0, "lipids": 0}
+    counts = {"backbone": 0, "side chains": 0, "lipids": 0, "small molecules": 0}
+    solute = AMINO_ACIDS | set(ligands)
     out = [parts[0], DEFAULTS]
     for block in parts[1:]:
         tail = ""
@@ -50,12 +55,12 @@ def restraints(top):
         rows = [row for row in rows if len(row) >= 8 and row[0].isdigit()]   # nr type resnr residue atom cgnr charge mass
         residues = {row[3] for row in rows}
         lines = []
-        if residues and residues <= AMINO_ACIDS:
+        if residues and residues <= solute:
             for row in rows:
                 if float(row[7]) <= 1.5:   # hydrogens are free
                     continue
-                kind = "BB" if row[4] in BACKBONE else "SC"
-                counts["backbone" if kind == "BB" else "side chains"] += 1
+                kind = "BB" if row[4] in BACKBONE and row[3] in AMINO_ACIDS else "SC"
+                counts["small molecules" if row[3] in ligands else "backbone" if kind == "BB" else "side chains"] += 1
                 lines.append(f"{row[0]:>6} 1 POSRES_FC_{kind} POSRES_FC_{kind} POSRES_FC_{kind}\n")
         elif residues and not residues & WATER_AND_IONS:
             for row in rows:
@@ -67,11 +72,12 @@ def restraints(top):
     return "".join(out), counts
 
 
-def groups(residue_names):
+def groups(residue_names, ligands=()):
     """Index groups from the residue name of each atom, in order: the whole system, then the groups that exist."""
     found = {"System": list(range(1, len(residue_names) + 1)), "Protein": [], "Membrane": [], "Solvent": []}
+    solute = AMINO_ACIDS | set(ligands)
     for number, name in enumerate(residue_names, 1):
-        found["Protein" if name in AMINO_ACIDS else "Solvent" if name in WATER_AND_IONS else "Membrane"].append(number)
+        found["Protein" if name in solute else "Solvent" if name in WATER_AND_IONS else "Membrane"].append(number)
     return {name: numbers for name, numbers in found.items() if numbers}
 
 
@@ -88,6 +94,7 @@ def main():
 
     prmtop, inpcrd = sys.argv[1:3]
     expected_bridges = int(sys.argv[3]) if len(sys.argv) > 3 else None
+    ligands = tuple(name for name in (sys.argv[4].split(",") if len(sys.argv) > 4 else []) if name)
     system = parmed.load_file(prmtop, inpcrd)
     bridges = sum(1 for bond in system.bonds if bond.atom1.name == "SG" and bond.atom2.name == "SG")
     if expected_bridges is not None and bridges != expected_bridges:
@@ -97,17 +104,17 @@ def main():
     system.save("system.gro", overwrite=True)
     system.save("topol.raw.top", overwrite=True)
     with open("topol.raw.top") as source:
-        top, counts = restraints(source.read())
+        top, counts = restraints(source.read(), ligands)
     with open("topol.top", "w") as target:
         target.write(top)
-    found = groups([atom.residue.name for atom in system.atoms])
+    found = groups([atom.residue.name for atom in system.atoms], ligands)
     with open("index.ndx", "w") as target:
         target.write(index_text(found))
     box = ", ".join(f"{length / 10:.2f}" for length in system.box[:3]) if system.box is not None else "none"
     print(f"{len(system.atoms)} atoms, {len(system.residues)} residues, box {box} nm, net charge {charge:+.3f}")
     print("groups: " + ", ".join(f"{name} {len(numbers)}" for name, numbers in found.items()))
     print(f"disulfide bridges: {bridges}; restraints under -DPOSRES: {counts['backbone']} backbone atoms, "
-          f"{counts['side chains']} side-chain atoms, {counts['lipids']} kind(s) of lipid")
+          f"{counts['side chains']} side-chain atoms, {counts['small molecules']} atoms of small molecules, {counts['lipids']} kind(s) of lipid")
     if abs(charge) > 0.01:
         print("WARNING: the system is not neutral: grompp will say so")
 

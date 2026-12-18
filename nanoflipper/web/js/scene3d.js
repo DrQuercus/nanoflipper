@@ -7,6 +7,7 @@ export const LIPID_COLORS = ['#e3a13c', '#8a6fc2', '#6fae4f', '#d9788f', '#4ba3a
 export const LEAFLET_NM = 2.3;      // half the thickness of the bilayer packmol-memgen builds
 const HEADS_NM = 1.9;               // where the head groups are drawn
 const BEAD_SPACING = 0.82;          // one bead stands for one lipid: about 0.65 nm² each
+const ELEMENT_COLORS = { H: '#f2f2f2', N: '#3d6fd6', O: '#d9483b', S: '#d9b21c', P: '#e08a2d', F: '#5fc26a', Cl: '#3fb55a', Br: '#a8552d', I: '#8a4fb5' };
 const CLASS_COLORS = { hydrophobic: '#e0a23a', polar: '#9fb3ad', positive: '#3d6fd6', negative: '#d9483b' };
 const RESIDUE_CLASS = {
   ALA: 'hydrophobic', VAL: 'hydrophobic', LEU: 'hydrophobic', ILE: 'hydrophobic', MET: 'hydrophobic', PHE: 'hydrophobic',
@@ -42,19 +43,23 @@ export function loadThree(urls) {
 export function parseMolecule(text, centerNm) {
   const xyz = [];
   const classes = [];
+  const elements = [];          // for the atoms of a small molecule: their element; null for those of a protein
   const segments = [[]];        // alpha carbons of each continuous chain, as [x, y, z]
   const residues = [];          // one per residue: its name, its alpha carbon and the middle of its side chain
   let last = null;
   let radius = 0;
   for (const line of text.split('\n')) {
     if (line.startsWith('TER')) { if (segments[segments.length - 1].length) segments.push([]); continue; }
-    if (!line.startsWith('ATOM')) continue;
+    const small = line.startsWith('HETATM');
+    if (!small && !line.startsWith('ATOM')) continue;
     const name = line.slice(12, 16).trim();
     const resname = line.slice(17, 20).trim();
     const p = [Number(line.slice(30, 38)) / 10 - centerNm[0], Number(line.slice(38, 46)) / 10 - centerNm[1], Number(line.slice(46, 54)) / 10 - centerNm[2]];
     xyz.push(p[0], p[1], p[2]);
     classes.push(RESIDUE_CLASS[resname] || 'polar');
+    elements.push(small ? line.slice(76, 78).trim() || name.replace(/[^A-Za-z]/g, '').slice(0, 1) : null);
     radius = Math.max(radius, Math.hypot(p[0], p[1], p[2]));
+    if (small) continue;          // a small molecule has no residue to weigh, no chain to trace
     const key = line.slice(21, 27);
     if (key !== last) { residues.push({ name: resname, ca: p, sum: [0, 0, 0], n: 0 }); last = key; }
     const residue = residues[residues.length - 1];
@@ -63,7 +68,7 @@ export function parseMolecule(text, centerNm) {
     }
   }
   for (const residue of residues) residue.side = residue.n ? residue.sum.map((v) => v / residue.n) : residue.ca;
-  return { xyz: new Float32Array(xyz), classes, segments: segments.filter((s) => s.length), residues, radius };
+  return { xyz: new Float32Array(xyz), classes, elements, segments: segments.filter((s) => s.length), residues, radius };
 }
 
 /** What each residue weighs in the search: how well it sits among lipids, times how much it shows at the surface. */
@@ -212,7 +217,10 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
     const one = new THREE.Color();
     const pointColors = atoms.isPoints ? atoms.geometry.getAttribute('color') : null;
     for (let i = 0; i < molecule.classes.length; i += 1) {
-      if (coloring === 'objects') one.copy(base); else one.set(CLASS_COLORS[molecule.classes[i]]);
+      const element = molecule.elements[i];
+      if (element && element !== 'C') one.set(ELEMENT_COLORS[element] || '#999999');      // a small molecule shows its atoms
+      else if (coloring === 'objects') one.copy(base);
+      else one.set(element ? '#8a8a85' : CLASS_COLORS[molecule.classes[i]]);
       if (pointColors) pointColors.setXYZ(i, one.r, one.g, one.b); else atoms.setColorAt(i, one);
     }
     if (pointColors) pointColors.needsUpdate = true; else atoms.instanceColor.needsUpdate = true;
@@ -223,7 +231,7 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
       material.emissiveIntensity = chosen ? 0.16 : 0;
     }
     for (const tube of tubes) tube.material.color.set(coloring === 'objects' ? base : '#77776f');
-    atoms.visible = display === 'atoms';
+    atoms.visible = display === 'atoms' || !tubes.length;       // what has no backbone keeps its atoms
     for (const tube of tubes) tube.visible = display === 'backbone';
   }
 
@@ -236,7 +244,8 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
       atoms = new THREE.InstancedMesh(count > 9000 ? atomCoarse : atomFine, new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.02 }), count);
       const matrix = new THREE.Matrix4();
       for (let i = 0; i < count; i += 1) {
-        atoms.setMatrixAt(i, matrix.makeTranslation(molecule.xyz[3 * i], molecule.xyz[3 * i + 1], molecule.xyz[3 * i + 2]));
+        const size = molecule.elements[i] === 'H' ? 0.6 : 1;
+        atoms.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(molecule.xyz[3 * i], molecule.xyz[3 * i + 1], molecule.xyz[3 * i + 2]));
         atoms.setColorAt(i, new THREE.Color(color));
       }
       atoms.computeBoundingSphere();
@@ -487,6 +496,11 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
       const sign = tip.z >= 0 ? 1 : -1;
       const fix = new THREE.Quaternion().setFromUnitVectors(tip, new THREE.Vector3(0, 0, sign));
       return { quaternion: fix.multiply(now).normalize().toArray(), sign };
+    },
+    /** Where an attached molecule goes: its parent's position plus the turned offset between their middles. */
+    follow: (parentPosition, parentQuaternion, offset) => {
+      const v = new THREE.Vector3(...offset).applyQuaternion(new THREE.Quaternion().fromArray(parentQuaternion));
+      return [parentPosition[0] + v.x, parentPosition[1] + v.y, parentPosition[2] + v.z];
     },
     multiply: (first, second) => new THREE.Quaternion().fromArray(first).multiply(new THREE.Quaternion().fromArray(second)).normalize().toArray(),
     dispose: () => {

@@ -433,6 +433,8 @@ def list_builders(client: Any, args: Args) -> str:
                 what = "true or false"
             elif f["type"] == "objects":
                 what = "list of placed molecules. " + f["help"]
+            elif f["type"] == "charges":
+                what = "object. " + f["help"]
             else:
                 what = f"number from {f['min']:g} to {f['max']:g}" + (f" {f['unit']}" if f.get("unit") else "")
             lines.append(f"    {f['name']}: {f['label']} — {what}; default {json.dumps(f['default'])}")
@@ -457,6 +459,10 @@ def _structure(value: Any, what: str) -> Any:
 
 
 def _molecule_lines(report: dict[str, Any], indent: str = "") -> list[str]:
+    if report.get("kind") == "ligand":
+        charge = "not given by the file (taken as 0 unless ligand_charges says otherwise)" if report["charge"] is None else f"{report['charge']:+d} from the file"
+        return [f"{indent}a small molecule: {report['formula']} ({report['atoms']} atoms with its hydrogens, {report['mass']} g/mol), net charge {charge}",
+                f"{indent}middle at {report['center_nm']} nm in the file, all within {report['radius_nm']} nm of the middle"]
     chains = ", ".join(f"{chain}: {n}" for chain, n in report["chains"].items())
     lines = [f"{indent}{report['residues']} residues in {len(report['chains'])} chain(s) ({chains}), {report['atoms']} atoms without hydrogens, "
              f"net charge {report['charge']:+d}",
@@ -476,11 +482,11 @@ def _molecule_lines(report: dict[str, Any], indent: str = "") -> list[str]:
 
 
 @tool("inspect_structure", "Look at a structure",
-      """What an all-atom scene keeps of a PDB file, before placing it: chains, size, where the middle of the molecule
-      is in the file (the point a position of the scene moves), disulfide bridges, missing residues, what is left
-      out. The file is on the server, or is downloaded from the PDB (source rcsb) or from OPM (source opm), where
+      """What an all-atom scene keeps of a file, before placing it. For a protein (PDB): chains, size, where the
+      middle of the molecule is in the file (the point a position of the scene moves), disulfide bridges, missing
+      residues, what is left out. For a small molecule with its hydrogens (SDF, MOL2 or PDB): formula, net charge. The file is on the server, or is downloaded from the PDB (source rcsb) or from OPM (source opm), where
       membrane proteins are already oriented: the bilayer in the plane z = 0.""",
-      {"path": _string("A .pdb file of the server (in a folder browse_inputs allows)"),
+      {"path": _string("A file of the server (in a folder browse_inputs allows): .pdb, or .sdf or .mol2 for a small molecule"),
        "source": _string("\"rcsb\" (the Protein Data Bank) or \"opm\" (membrane proteins, oriented)"), "id": _string("PDB code, as 1vii")})
 def inspect_structure(client: Any, args: Args) -> str:
     body: dict[str, Any] = {"scene": True}
@@ -549,7 +555,8 @@ def create_build(client: Any, args: Args) -> str:
             lines.append(f"Structure {name}:")
             lines += _molecule_lines(report, "  ")
         box = " × ".join(f"{v:g}" for v in molecule["box_nm"])
-        lines.append(f"Scene: {len(sim['spec']['recipe']['objects'])} object(s), {molecule['atoms']} atoms without hydrogens; "
+        lines.append(f"Scene: {len(sim['spec']['recipe']['objects'])} object(s), {molecule['atoms']} protein atoms without hydrogens"
+                     + (f", {len(molecule['ligands'])} kind(s) of small molecule" if molecule.get("ligands") else "") + "; "
                      f"box about {box} nm before water and lipids settle.")
     elif molecule:
         left = ", ".join(f"{n} {name}" for name, n in molecule["removed"].items())

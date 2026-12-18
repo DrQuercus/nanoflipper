@@ -374,3 +374,5 @@ input[type=file] { font-size: 13px; }
 i.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
 .scene-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--ink-2); }
 .scene-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.scene-objects li.attached { margin-left: 18px; }
+.scene-objects li.attached .scene-object::before { content: "↳"; color: var(--ink-3); }

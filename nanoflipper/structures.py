@@ -169,9 +169,9 @@ def _distance(a: Atom, b: Atom) -> float:
     return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
 
 
-def _pdb_text(segments: list[tuple[list[list[Atom]], str | None]]) -> str:
+def _pdb_text(segments: list[tuple[list[list[Atom]], str | None]], more: str = "") -> str:
     """PDB records of segments, a TER after each. A chain letter may be imposed on a segment; residues are then
-    numbered in sequence over the file, as tleap counts them."""
+    numbered in sequence over the file, as tleap counts them. ``more`` holds records to add before the end."""
     lines: list[str] = []
     serial = number = 0
     for residues, chain in segments:
@@ -185,7 +185,7 @@ def _pdb_text(segments: list[tuple[list[list[Atom]], str | None]]) -> str:
                 lines.append(f"ATOM  {serial % 100000:>5} {name} {atom.resname:>3} {atom.chain if chain is None else chain}{resid}"
                              f"   {atom.x:8.3f}{atom.y:8.3f}{atom.z:8.3f}  1.00  0.00          {element:>2}")
         lines.append("TER")
-    return "\n".join([*lines, "END"]) + "\n"
+    return "\n".join(lines) + ("\n" if lines else "") + more + "END\n"
 
 
 def prepare_molecule(text: str) -> Molecule:
@@ -248,7 +248,7 @@ def prepare_molecule(text: str) -> Molecule:
     center = [sum(p[i] for p in points) / len(points) for i in range(3)]
     radius = max(math.dist(p, center) for p in points)
     chains = _chains(kept)
-    report = {"chains": chains, "residues": sum(chains.values()), "atoms": len(kept),
+    report = {"kind": "protein", "chains": chains, "residues": sum(chains.values()), "atoms": len(kept),
               "size_nm": [round((high[i] - low[i]) / 10, 2) for i in range(3)], "diameter_nm": round(diameter / 10, 2),
               "removed": removed, "center_nm": [round(c / 10, 4) for c in center], "radius_nm": round(radius / 10, 3),
               "segments": len(segments), "gaps": gaps, "disulfides": bridges, "hydrogens_removed": hydrogens,
@@ -391,15 +391,22 @@ def _clashes(first: list[Atom], second: list[Atom]) -> int:
     return count
 
 
-def assemble(placed: list[tuple[str, list[list[list[Atom]]]]]) -> tuple[str, dict[str, Any]]:
-    """One PDB file of the molecules of a scene, each given by its name and its placed segments, and what the
-    whole measures. Residues are numbered in sequence, as tleap counts them; ``bonds`` gives the disulfide bridges
+def assemble(placed: list[tuple[str, list[list[list[Atom]]]]],
+             small: list[tuple[str, str, list[tuple[str, str, float, float, float]], int]] | None = None) -> tuple[str, dict[str, Any]]:
+    """One PDB file of the molecules of a scene, and what the whole measures. ``placed`` gives the proteins, each by
+    its name and its placed segments; ``small`` the small molecules, each by its name, the residue name of its
+    parameters, its placed atoms (name, element, x, y, z) and its charge. Residues are numbered in sequence, as tleap
+    counts them: the proteins first, then each small molecule as one residue; ``bonds`` gives the disulfide bridges
     with these numbers."""
+    small = small or []
     spheres = []
     for name, segments in placed:
         atoms = [atom for segment in segments for residue in segment for atom in residue]
-        center = [sum(getattr(a, axis) for a in atoms) / len(atoms) for axis in "xyz"]
-        spheres.append((name, atoms, center, max(math.dist((a.x, a.y, a.z), center) for a in atoms)))
+        spheres.append((name, atoms))
+    for name, resname, moved, _ in small:      # their hydrogens are left out of the test: proteins come without theirs
+        spheres.append((name, [Atom(f" {label:<3}", resname, " ", "", x, y, z, "") for label, element, x, y, z in moved if element != "H"]))
+    spheres = [(name, atoms, center, max(math.dist((a.x, a.y, a.z), center) for a in atoms))
+               for name, atoms in spheres for center in [[sum(getattr(a, axis) for a in atoms) / len(atoms) for axis in "xyz"]]]
     for i, (name, atoms, center, radius) in enumerate(spheres):
         for other, other_atoms, other_center, other_radius in spheres[:i]:
             if math.dist(center, other_center) > radius + other_radius + CLASH:
@@ -412,7 +419,7 @@ def assemble(placed: list[tuple[str, list[list[list[Atom]]]]]) -> tuple[str, dic
     for _, segments in placed:
         for segment in segments:
             chained.append((segment, CHAIN_IDS[len(chained) % len(CHAIN_IDS)]))
-    every = [atom for _, atoms, _, _ in spheres for atom in atoms]
+    every = [atom for _, segments in placed for segment in segments for residue in segment for atom in residue]
     if len(every) > MAX_ATOMS:
         raise RecipeError(f"The molecules of the scene hold {len(every):,} atoms without their hydrogens: more than {MAX_ATOMS:,}")
     # disulfide bridges, by the number tleap gives the residues
@@ -432,11 +439,23 @@ def assemble(placed: list[tuple[str, list[list[list[Atom]]]]]) -> tuple[str, dic
             bonded.update((i, j))
             bonds.append([min(i, j), max(i, j)])
     summary: dict[str, Any] = {"atoms": len(every), "residues": number, "segments": len(chained), "bonds": sorted(bonds)}
-    if every:
-        low = [min(getattr(a, axis) for a in every) for axis in "xyz"]
-        high = [max(getattr(a, axis) for a in every) for axis in "xyz"]
-        mean_x, mean_y = sum(a.x for a in every) / len(every), sum(a.y for a in every) / len(every)
+    records = ""
+    serial = len(every)
+    if small:
+        from nanoflipper.ligands import pdb_records
+
+        for _, resname, moved, _ in small:
+            number += 1
+            records += pdb_records(moved, resname, number, serial)
+            serial += len(moved)
+        summary["small_atoms"] = serial - len(every)
+    points = [(a.x, a.y, a.z) for a in every] + [(x, y, z) for _, _, moved, _ in small for _, _, x, y, z in moved]
+    if points:
+        low = [min(p[i] for p in points) for i in range(3)]
+        high = [max(p[i] for p in points) for i in range(3)]
+        mean_x, mean_y = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
         summary.update({"low_nm": [round(v / 10, 3) for v in low], "high_nm": [round(v / 10, 3) for v in high],
-                        "radius_xy_nm": round(max(math.hypot(a.x - mean_x, a.y - mean_y) for a in every) / 10, 3),
-                        "charge": sum(CHARGES.get(residue[0].resname, 0) for segment, _ in chained for residue in segment)})
-    return (_pdb_text(chained) if chained else ""), summary
+                        "radius_xy_nm": round(max(math.hypot(p[0] - mean_x, p[1] - mean_y) for p in points) / 10, 3),
+                        "charge": sum(CHARGES.get(residue[0].resname, 0) for segment, _ in chained for residue in segment)
+                        + sum(charge for *_, charge in small)})
+    return (_pdb_text(chained, records) if points else ""), summary

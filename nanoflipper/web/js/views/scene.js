@@ -89,7 +89,7 @@ export async function mount(ctx, puid, fromUid) {
   lane.value = lanes[0].name;
   const submit = button('Build', { kind: 'primary', iconName: 'play' });
   submit.disabled = !builder.available;
-  const picker = h('input', { type: 'file', accept: '.pdb,.ent', multiple: true, hidden: true });
+  const picker = h('input', { type: 'file', accept: '.pdb,.ent,.sdf,.mol,.mol2', multiple: true, hidden: true });
   const code = h('input', { type: 'text', placeholder: '1abc', maxlength: '4', size: '6', 'aria-label': 'PDB code', autocomplete: 'off', spellcheck: 'false' });
   const source = h('select', { 'aria-label': 'Database' },
     h('option', { value: 'opm' }, 'OPM (oriented in the membrane)'), h('option', { value: 'rcsb' }, 'PDB'));
@@ -194,9 +194,10 @@ export async function mount(ctx, puid, fromUid) {
     const { recipe, count, box, low, high } = measured;
     const [x, y, z] = box.size;
     const lines = [`Box: about ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
-    const heavy = objects.reduce((sum, object) => sum + structures.get(object.structure).report.atoms, 0);
-    const charge = objects.reduce((sum, object) => sum + structures.get(object.structure).report.charge, 0);
-    let atoms = heavy * 2;
+    const heavy = objects.reduce((sum, object) => sum + (isSmall(object) ? 0 : structures.get(object.structure).report.atoms), 0);
+    const smallAtoms = objects.reduce((sum, object) => sum + (isSmall(object) ? structures.get(object.structure).report.atoms : 0), 0);
+    const charge = objects.reduce((sum, object) => sum + (isSmall(object) ? chargeOf(object.structure) : structures.get(object.structure).report.charge), 0);
+    let atoms = heavy * 2 + smallAtoms;
     let waterVolume = x * y * z - heavy * PROTEIN_NM3_PER_ATOM;
     let lipidCharge = 0;
     if (recipe.membrane) {
@@ -262,14 +263,32 @@ export async function mount(ctx, puid, fromUid) {
 
   // ---- objects
   const find = (id) => objects.find((object) => object.id === id);
+  const isSmall = (object) => structures.get(object.structure).kind === 'ligand';
+  const childrenOf = (id) => objects.filter((object) => object.attachedTo === id);
+  const chargeOf = (key) => (values.ligand_charges && values.ligand_charges[key] !== undefined ? values.ligand_charges[key] : (structures.get(key).report.charge || 0));
+
+  /** An attached molecule is where its own file has it, seen from the file of the molecule it follows. */
+  function follow(child) {
+    const parent = find(child.attachedTo);
+    if (!parent) { child.attachedTo = null; return; }
+    const own = structures.get(child.structure).report.center_nm;
+    const other = structures.get(parent.structure).report.center_nm;
+    const offset = [own[0] - other[0], own[1] - other[1], own[2] - other[2]];
+    child.rotation = [...parent.rotation];
+    if (stage) child.position = stage.follow(parent.position, parent.rotation, offset);
+    else child.position = parent.position.map((value, index) => value + offset[index]);
+    if (stage) stage.setTransform(child.id, child.position, child.rotation);
+  }
+  const followAll = (id) => { for (const child of childrenOf(id)) follow(child); };
 
   function renderList() {
-    setChildren(list, objects.map((object) => {
+    const ordered = objects.filter((object) => !object.attachedTo).flatMap((object) => [object, ...childrenOf(object.id)]);
+    setChildren(list, ordered.map((object) => {
       const report = structures.get(object.structure).report;
-      return h('li', { class: object.id === selected ? 'on' : '' },
+      return h('li', { class: `${object.id === selected ? 'on' : ''}${object.attachedTo ? ' attached' : ''}` },
         h('button', { class: 'scene-object', type: 'button', 'aria-pressed': String(object.id === selected), onclick: () => select(object.id) },
           h('i', { class: 'key', style: `background: ${objectColor(object)}` }), h('span', { class: 'grow' }, object.name),
-          h('span', { class: 'muted small' }, `${report.residues} residues`)),
+          h('span', { class: 'muted small' }, isSmall(object) ? report.formula.replace(/ /g, '') : `${report.residues} residues`)),
         h('button', { class: 'icon-btn', type: 'button', title: `Duplicate ${object.name}`, 'aria-label': `Duplicate ${object.name}`, onclick: () => duplicate(object.id) }, icon('plus')),
         h('button', { class: 'icon-btn', type: 'button', title: `Remove ${object.name}`, 'aria-label': `Remove ${object.name}`, onclick: () => remove(object.id) }, icon('trash')));
     }), objects.length ? null : h('li', { class: 'muted small', style: 'padding: 6px 2px' }, 'No molecule yet: a bilayer can be built alone.'));
@@ -284,8 +303,10 @@ export async function mount(ctx, puid, fromUid) {
     }
     const structure = structures.get(object.structure);
     const report = structure.report;
+    const small = isSmall(object);
+    const parent = find(object.attachedTo);
     const number = (key, index, step, label) => {
-      const input = h('input', { type: 'number', step: String(step), 'aria-label': label, oninput: () => {
+      const input = h('input', { type: 'number', step: String(step), 'aria-label': label, disabled: !!parent, oninput: () => {
         if (input.value === '' || Number.isNaN(Number(input.value))) return;
         if (key === 'position') object.position[index] = Number(input.value);
         else if (stage) {
@@ -293,6 +314,7 @@ export async function mount(ctx, puid, fromUid) {
           object.rotation = stage.fromDegrees(degrees);
         }
         if (stage) stage.setTransform(object.id, object.position, object.rotation);
+        followAll(object.id);
         refreshLayout(false);
         moved();
       } });
@@ -302,20 +324,41 @@ export async function mount(ctx, puid, fromUid) {
     const name = h('input', { type: 'text', value: object.name, maxlength: '60', 'aria-label': 'Name of the molecule',
       oninput: () => { object.name = name.value.trim() || object.structure; renderList(); } });
     const notes = [];
-    if (report.disulfides.length) notes.push(`${report.disulfides.length} disulfide bridge${report.disulfides.length === 1 ? '' : 's'} (${report.disulfides.map((pair) => pair.join('–')).join(', ')})`);
-    if (report.gaps.length) notes.push(`residues are missing: the chain is cut ${report.gaps.map((gap) => `between ${gap.after} and ${gap.before} (${gap.chain})`).join(', ')}, the ends become chain ends`);
-    const left = Object.entries(report.removed).map(([resname, n]) => `${n} ${resname}`);
+    if (small) {
+      notes.push(`${report.mass} g/mol, ${report.atoms} atoms with its hydrogens`);
+      if (report.charge === null) notes.push('its file does not give its charge');
+    } else if (report.disulfides.length) notes.push(`${report.disulfides.length} disulfide bridge${report.disulfides.length === 1 ? '' : 's'} (${report.disulfides.map((pair) => pair.join('–')).join(', ')})`);
+    if (!small && report.gaps.length) notes.push(`residues are missing: the chain is cut ${report.gaps.map((gap) => `between ${gap.after} and ${gap.before} (${gap.chain})`).join(', ')}, the ends become chain ends`);
+    const left = Object.entries(report.removed || {}).map(([resname, n]) => `${n} ${resname}`);
     if (left.length) notes.push(`left out: ${left.join(', ')}`);
     if (report.residues_removed) notes.push(`${report.residues_removed} residue${report.residues_removed === 1 ? '' : 's'} without backbone left out`);
     const membrane = recipeNow().membrane;
+    const charge = small ? h('input', { type: 'number', step: '1', min: '-12', max: '12', value: String(chargeOf(object.structure)), id: 's-charge',
+      oninput: () => {
+        if (charge.value === '' || !Number.isInteger(Number(charge.value))) return;
+        values.ligand_charges = { ...(values.ligand_charges || {}), [object.structure]: Number(charge.value) };
+        refreshLayout();
+      } }) : null;
+    // the molecules it could follow: those with a place of their own, whose file holds it
+    const hosts = objects.filter((other) => other !== object && !other.attachedTo && !childrenOf(object.id).length);
+    const attach = h('select', { id: 's-attach', onchange: () => {
+      object.attachedTo = attach.value ? Number(attach.value) : null;
+      if (object.attachedTo) follow(object);
+      renderList(); renderEditor(); refreshLayout(); refreshWarnings();
+    } }, h('option', { value: '' }, 'nothing: it has its own place'), hosts.map((other) => h('option', { value: String(other.id), selected: other.id === object.attachedTo }, other.name)));
     setChildren(editor,
       h('div', { class: 'field' }, h('label', {}, 'Name'), name),
+      small ? h('div', { class: 'fields' },
+        h('div', { class: 'field' }, h('label', { for: 's-charge' }, 'Net charge'), charge,
+          h('div', { class: 'help' }, 'Of the molecule as drawn, hydrogens included: a wrong charge stops the build.')),
+        h('div', { class: 'field' }, h('label', { for: 's-attach' }, 'Follows'), attach,
+          h('div', { class: 'help' }, 'A ligand given in the coordinates of the file of its protein follows it.'))) : null,
       h('div', { class: 'field' }, h('label', {}, 'Position of its middle ', h('span', { class: 'muted' }, '(nm)')),
         h('div', { class: 'scene-numbers' }, number('position', 0, 0.1, 'Position along x, in nm'), number('position', 1, 0.1, 'Position along y, in nm'), number('position', 2, 0.1, 'Position along z, in nm'))),
       h('div', { class: 'field' }, h('label', {}, 'Rotation ', h('span', { class: 'muted' }, '(degrees about x, then y, then z)')),
         h('div', { class: 'scene-numbers' }, number('rotation', 0, 5, 'Rotation about x, in degrees'), number('rotation', 1, 5, 'Rotation about y, in degrees'), number('rotation', 2, 5, 'Rotation about z, in degrees'))),
-      h('div', { class: 'row wrap' },
-        membrane ? button('Insert in the bilayer', { small: true, title: 'Find how this protein sits in a bilayer (its hydrophobic belt) and put it there', onclick: () => insert(object.id, true) }) : null,
+      parent ? h('div', { class: 'help', style: 'margin-bottom: 8px' }, `It moves with ${parent.name}: move that one, or detach this one to place it alone.`) : h('div', { class: 'row wrap' },
+        membrane && !small ? button('Insert in the bilayer', { small: true, title: 'Find how this protein sits in a bilayer (its hydrophobic belt) and put it there', onclick: () => insert(object.id, true) }) : null,
         button('Flip', { small: true, title: 'Turn it upside down', onclick: () => {
           object.rotation = stage ? stage.multiply([1, 0, 0, 0], object.rotation) : object.rotation;
           applyTransform(object);
@@ -324,7 +367,8 @@ export async function mount(ctx, puid, fromUid) {
         button('As in the file', { small: true, title: 'Put it back where and how its file has it', onclick: () => {
           object.position = [...report.center_nm]; object.rotation = [0, 0, 0, 1]; applyTransform(object);
         } })),
-      h('div', { class: 'help', style: 'margin-top: 8px' }, `${report.residues} residues in ${Object.keys(report.chains).length} chain${Object.keys(report.chains).length === 1 ? '' : 's'}, `
+      h('div', { class: 'help', style: 'margin-top: 8px' }, small ? `${report.formula}: ${notes.join('; ')}.`
+        : `${report.residues} residues in ${Object.keys(report.chains).length} chain${Object.keys(report.chains).length === 1 ? '' : 's'}, `
         + `${report.atoms.toLocaleString('en-GB')} atoms without hydrogens, charge ${report.charge > 0 ? '+' : ''}${report.charge}`
         + `${notes.length ? `; ${notes.join('; ')}` : ''}.`));
     syncEditor();
@@ -345,6 +389,7 @@ export async function mount(ctx, puid, fromUid) {
 
   function applyTransform(object) {
     if (stage) stage.setTransform(object.id, object.position, object.rotation);
+    followAll(object.id);
     syncEditor();
     refreshLayout();
     refreshWarnings();
@@ -352,7 +397,8 @@ export async function mount(ctx, puid, fromUid) {
 
   function select(id) {
     selected = find(id) ? id : null;
-    if (stage) stage.select(selected);
+    const object = find(selected);
+    if (stage) stage.select(object && object.attachedTo ? object.attachedTo : selected);
     renderList();
     renderEditor();
   }
@@ -372,18 +418,32 @@ export async function mount(ctx, puid, fromUid) {
     return true;
   }
 
-  function addObject(key, { position = null, rotation = [0, 0, 0, 1], name = null, place = false } = {}) {
+  function addObject(key, { position = null, rotation = [0, 0, 0, 1], name = null, place = false, attachedTo = null } = {}) {
     const structure = structures.get(key);
-    const object = { id: draft.nextId, structure: key, name: name || structure.label, position: position ? [...position] : [0, 0, 0], rotation: [...rotation] };
+    const object = { id: draft.nextId, structure: key, name: name || structure.label, position: position ? [...position] : [0, 0, 0], rotation: [...rotation],
+      attachedTo };
     draft.nextId += 1;
     const base = object.name;
     for (let n = 2; objects.some((other) => other.name === object.name); n += 1) object.name = `${base} (${n})`;
     objects.push(object);
     if (stage) stage.addObject(object.id, structure.molecule, objectColor(object), object.position, object.rotation);
+    if (attachedTo) follow(object);
+    if (place && structure.kind === 'ligand') {
+      // a small molecule whose file puts it inside a protein of the scene is a ligand of that protein: it follows it
+      const own = structure.report.center_nm;
+      const host = objects.find((other) => other !== object && !other.attachedTo && !isSmall(other)
+        && Math.hypot(...structures.get(other.structure).report.center_nm.map((value, index) => value - own[index])) < structures.get(other.structure).molecule.radius + 0.4);
+      if (host) {
+        object.attachedTo = host.id;
+        follow(object);
+        toast(`${object.name} is where its file puts it in ${host.name}, and follows it. "Follows: nothing" lets it go.`);
+        return object;
+      }
+    }
     if (place) {
       const membrane = recipeNow().membrane;
       if (membrane && structure.source === 'opm') object.position[2] = structure.report.center_nm[2];     // OPM files have the bilayer at z = 0
-      else if (membrane && !insert(object.id, false)) object.position[2] = LEAFLET_NM + structure.molecule.radius + 0.6;   // a soluble protein: in the water above
+      else if (membrane && (structure.kind === 'ligand' || !insert(object.id, false))) object.position[2] = LEAFLET_NM + structure.molecule.radius + 0.6;   // in the water above
       const free = () => objects.every((other) => other === object || Math.hypot(other.position[0] - object.position[0],
         other.position[1] - object.position[1], other.position[2] - object.position[2]) > structures.get(other.structure).molecule.radius + structure.molecule.radius + 0.3);
       for (let tries = 0; tries < 400 && !free(); tries += 1) object.position[0] += 0.5;
@@ -397,6 +457,7 @@ export async function mount(ctx, puid, fromUid) {
     const reach = 2 * structures.get(original.structure).molecule.radius + 0.4;
     const copy = addObject(original.structure, { position: [original.position[0] + reach, original.position[1], original.position[2]],
       rotation: original.rotation, name: original.name.replace(/ \(\d+\)$/, '') });
+    for (const child of childrenOf(original.id)) addObject(child.structure, { name: child.name.replace(/ \(\d+\)$/, ''), attachedTo: copy.id });   // with its ligands
     refreshLayout();
     select(copy.id);
     refreshWarnings();
@@ -408,6 +469,7 @@ export async function mount(ctx, puid, fromUid) {
     if (index < 0) return;
     objects.splice(index, 1);
     if (stage) stage.removeObject(id);
+    for (const child of childrenOf(id)) child.attachedTo = null;        // what followed it stays where it is
     if (selected === id) selected = null;
     ensureBox();
     renderList();
@@ -419,9 +481,11 @@ export async function mount(ctx, puid, fromUid) {
 
   /** A molecule read by the server (what it keeps of the file, and its text): in the scene, placed where it makes sense. */
   function addStructure(label, inspected, from) {
-    const { text, ...report } = inspected;
+    const { text, original, ...report } = inspected;
     const key = keyFor(label, new Set(structures.keys()));
-    structures.set(key, { key, label: label.replace(/\.[^.]+$/, ''), text, report, source: from, molecule: parseMolecule(text, report.center_nm) });
+    // of a small molecule, the build is given the file as it came; of a protein, what the server kept of it
+    structures.set(key, { key, label: label.replace(/\.[^.]+$/, ''), text: original || text, report, source: from, kind: report.kind || 'protein',
+      molecule: parseMolecule(text, report.center_nm) });
     const object = addObject(key, { place: true });
     if (!draft.title && !title.value) { title.value = draft.title = `${structures.get(key).label}, all-atom`; }
     ensureBox();
@@ -538,7 +602,7 @@ export async function mount(ctx, puid, fromUid) {
   picker.addEventListener('change', async () => { await addFiles([...picker.files]); picker.value = ''; });
   code.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addFromDatabase(); } });
   canvas.addEventListener('dragover', (event) => { event.preventDefault(); });
-  canvas.addEventListener('drop', (event) => { event.preventDefault(); addFiles([...event.dataTransfer.files].filter((file) => /\.(pdb|ent)$/i.test(file.name))); });
+  canvas.addEventListener('drop', (event) => { event.preventDefault(); addFiles([...event.dataTransfer.files].filter((file) => /\.(pdb|ent|sdf|mol|mol2)$/i.test(file.name))); });
   canvas.addEventListener('keydown', (event) => {
     const object = find(selected);
     const key = event.key.toLowerCase();
@@ -566,10 +630,13 @@ export async function mount(ctx, puid, fromUid) {
     error.hidden = true;
     submit.disabled = true;
     try {
-      const recipe = { ...recipeNow(), objects: objects.map((object) => ({ structure: object.structure, name: object.name,
-        position: object.position.map((value) => Number(value.toFixed(4))), rotation: object.rotation })) };
-      if (!recipe.membrane) { delete recipe.lipids_upper; delete recipe.lipids_lower; }
       const placed = new Set(objects.map((object) => object.structure));
+      const recipe = { ...recipeNow(), objects: objects.map((object) => (object.attachedTo
+        ? { structure: object.structure, name: object.name, attached_to: find(object.attachedTo).name }
+        : { structure: object.structure, name: object.name, position: object.position.map((value) => Number(value.toFixed(4))), rotation: object.rotation })) };
+      recipe.ligand_charges = Object.fromEntries([...structures.values()].filter((structure) => structure.kind === 'ligand' && placed.has(structure.key))
+        .map((structure) => [structure.key, chargeOf(structure.key)]));
+      if (!recipe.membrane) { delete recipe.lipids_upper; delete recipe.lipids_lower; }
       const given = Object.fromEntries([...structures.values()].filter((structure) => placed.has(structure.key)).map((structure) => [structure.key, structure.text]));
       const sim = await api(`/api/projects/${puid}/builds`, { method: 'POST',
         body: { builder: builder.name, title: title.value.trim(), recipe, structures: given, lane: lane.value, queue: true } });
@@ -603,9 +670,11 @@ export async function mount(ctx, puid, fromUid) {
           + 'right-drag to slide the view, wheel to zoom. z is up: the bilayer lies in the plane z = 0.')),
       h('div', { class: 'scene-panel' },
         h('div', { class: 'box' }, h('h4', {}, 'Molecules'),
-          h('div', { class: 'row wrap' }, button('Add PDB files', { iconName: 'plus', onclick: () => picker.click() }), picker,
+          h('div', { class: 'row wrap' }, button('Add files', { iconName: 'plus', title: 'Proteins as PDB files, small molecules as SDF or MOL2 files', onclick: () => picker.click() }), picker,
             h('span', { class: 'row', style: 'gap: 4px' }, code, source, button('Add', { onclick: addFromDatabase }))),
-          h('div', { class: 'help', style: 'margin: 6px 0 8px' }, 'Proteins: water, ligands and ions of a file are left out, hydrogens are rebuilt. Files can also be dropped on the scene.'),
+          h('div', { class: 'help', style: 'margin: 6px 0 8px' }, 'Proteins as PDB files: their water, ligands and ions are left out, their hydrogens rebuilt. '
+            + 'Small molecules as SDF or MOL2 files with all their hydrogens: a ligand given in the coordinates of its protein follows it. '
+            + 'Files can also be dropped on the scene.'),
           list, editor, warnings),
         h('div', { class: 'box' }, h('h4', {}, 'Membrane'), membraneFields),
         h('div', { class: 'box' }, h('h4', {}, 'Box and water'), boxFields),
@@ -623,10 +692,11 @@ export async function mount(ctx, puid, fromUid) {
         const object = find(id);
         if (!object) return;
         object.position = position; object.rotation = quaternion;
+        followAll(object.id);
         syncEditor();
         refreshLayout(false);
       },
-      onSelect: (id) => { selected = id; renderList(); renderEditor(); },
+      onSelect: (id) => { const picked = find(id); select(picked && picked.attachedTo ? picked.attachedTo : id); },
       onMoved: () => { refreshLayout(); refreshWarnings(); },
     });
     for (const object of objects) stage.addObject(object.id, structures.get(object.structure).molecule, objectColor(object), object.position, object.rotation);
@@ -653,14 +723,18 @@ export async function mount(ctx, puid, fromUid) {
     const recipe = sim.spec && sim.spec.recipe;
     if (!recipe || sim.spec.builder !== builder.name) throw new Error('it is not an all-atom scene');
     for (const field of fields) if (recipe[field.name] !== undefined) values[field.name] = recipe[field.name];
+    const known = (sim.spec.molecule && sim.spec.molecule.structures) || {};
     for (const key of new Set(recipe.objects.map((object) => object.structure))) {
-      const response = await fetch(fileUrl(puid, uid, `input/${key}.pdb`), { credentials: 'same-origin' });
-      if (!response.ok) throw new Error(`its file input/${key}.pdb is gone`);
+      const file = `input/${key}.${known[key] && known[key].kind === 'ligand' ? known[key].format : 'pdb'}`;
+      const response = await fetch(fileUrl(puid, uid, file), { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`its file ${file} is gone`);
       const inspected = await api('/api/builders/inspect', { method: 'POST', body: { structure: await response.text(), scene: true } });
-      const { text, ...report } = inspected;
-      structures.set(key, { key, label: key, text, report, source: 'file', molecule: parseMolecule(text, report.center_nm) });
+      const { text, original, ...report } = inspected;
+      structures.set(key, { key, label: key, text: original || text, report, source: 'file', kind: report.kind || 'protein', molecule: parseMolecule(text, report.center_nm) });
     }
-    for (const object of recipe.objects) addObject(object.structure, { position: object.position, rotation: object.rotation, name: object.name });
+    const ids = {};
+    for (const object of recipe.objects) ids[object.name] = addObject(object.structure, { position: object.position, rotation: object.rotation, name: object.name }).id;
+    for (const object of recipe.objects) if (object.attached_to) { find(ids[object.name]).attachedTo = ids[object.attached_to]; follow(find(ids[object.name])); }
     title.value = draft.title = sim.title;
     renderForm();
   }

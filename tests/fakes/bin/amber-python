@@ -18,11 +18,13 @@ helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 state = json.loads(Path(sys.argv[1]).read_text())
 expected = int(sys.argv[3]) if len(sys.argv) > 3 else None
+ligands = tuple(name for name in (sys.argv[4].split(",") if len(sys.argv) > 4 else []) if name)
+solute = helper.AMINO_ACIDS | set(ligands)
 if expected is not None and len(state["bonds"]) != expected:
     sys.exit(f"The topology holds {len(state['bonds'])} disulfide bridge(s) where the scene has {expected}: "
              "tleap did not bond the cysteines as expected (see work/leap.log)")
 atoms = state["atoms"]
-kinds = {"protein": [a for a in atoms if a[1] in helper.AMINO_ACIDS], "lipids": [a for a in atoms if a[1] not in helper.AMINO_ACIDS | helper.WATER_AND_IONS],
+kinds = {"protein": [a for a in atoms if a[1] in solute], "lipids": [a for a in atoms if a[1] not in solute | helper.WATER_AND_IONS],
          "water": [a for a in atoms if a[1] == "WAT"], "ions": [a for a in atoms if a[1] in helper.WATER_AND_IONS and a[1] != "WAT"]}
 top = "[ defaults ]\n1 2 yes 0.5 0.8333\n\n"
 molecules = []
@@ -35,10 +37,10 @@ top += "[ moleculetype ]\nWAT 3\n\n[ atoms ]\n     1 OW 1 WAT O 1 -0.834 16.0\n 
 molecules.append(f"WAT {len(kinds['water']) // 3}")
 molecules += [f"{ion} {count}" for ion, count in state["ions"] if count]
 top += "[ system ]\nfake\n\n[ molecules ]\n" + "\n".join(molecules) + "\n"
-text, counts = helper.restraints(top)
+text, counts = helper.restraints(top, ligands)
 Path("topol.top").write_text(text)
 ordered = kinds["protein"] + kinds["lipids"] + kinds["water"] + kinds["ions"]
-Path("index.ndx").write_text(helper.index_text(helper.groups([res for _, res in ordered])))
+Path("index.ndx").write_text(helper.index_text(helper.groups([res for _, res in ordered], ligands)))
 box = [v / 10 for v in (state["box"] or [0, 0, 0])]
 Path("system.gro").write_text(f"fake\n{len(ordered):>5}\n" + "".join(f"{i % 100000:>5}{res:<5}{atom:>5}{i % 100000:>5}   0.000   0.000   0.000\n"
                                                                        for i, (atom, res) in enumerate(ordered, 1))

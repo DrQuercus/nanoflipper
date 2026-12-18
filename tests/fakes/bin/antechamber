@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Fake antechamber: copies the atoms of its input into a MOL2 file with GAFF2-like types and charges that, like the
+real ones, miss the net charge by a little.
+
+Environment: FAKE_AMBER_CALLS (file that records every call), FAKE_ANTECHAMBER_FAIL (fails as on a wrong net charge).
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+option = lambda flag: args[args.index(flag) + 1] if flag in args else None  # noqa: E731
+if os.environ.get("FAKE_AMBER_CALLS"):
+    with open(os.environ["FAKE_AMBER_CALLS"], "a") as fh:
+        fh.write(json.dumps({"tool": "antechamber", "args": args, "cwd": os.getcwd()}) + "\n")
+source, kind, resname, charge = Path(option("-i")), option("-fi"), option("-rn"), int(option("-nc"))
+if not source.is_file():
+    sys.exit(f"antechamber (fake): {source} not found")
+if os.environ.get("FAKE_ANTECHAMBER_FAIL"):
+    print("Fatal Error!\nThe number of electrons (65) is odd and the multiplicity (1) is odd too.\nCheck the net charge (-nc).")
+    sys.exit(1)
+if option("-an") != "n" or option("-at") != "gaff2" or option("-c") != "bcc":
+    sys.exit("antechamber (fake): -an n, -at gaff2 and -c bcc are expected")
+text = source.read_text().splitlines()
+if kind == "mol2":
+    start = text.index("@<TRIPOS>ATOM") + 1
+    atoms = [line.split()[1:5] for line in text[start:text.index("@<TRIPOS>BOND")]]
+    bonds = text[text.index("@<TRIPOS>BOND") + 1:]
+else:
+    atoms = [[line[12:16].strip(), line[30:38], line[38:46], line[46:54]] for line in text if line.startswith("HETATM")]
+    bonds = []
+each = round(charge / len(atoms), 6) - 0.00005
+lines = ["@<TRIPOS>MOLECULE", resname, f"{len(atoms)} {len(bonds)} 1 0 0", "SMALL", "bcc", "", "@<TRIPOS>ATOM"]
+lines += [f"{i:>7} {name:<8} {float(x):>10.4f} {float(y):>10.4f} {float(z):>10.4f} {name[0].lower()}3 1 {resname} {each:>10.6f}" for i, (name, x, y, z) in enumerate(atoms, 1)]
+Path(option("-o")).write_text("\n".join([*lines, "@<TRIPOS>BOND", *bonds]) + "\n")
+print(f"antechamber (fake): {len(atoms)} atoms, net charge {charge}")

@@ -362,7 +362,7 @@ def _builder_settings(section: dict[str, Any]) -> Any:
         if text and not re.fullmatch(r"/[A-Za-z0-9._+/-]*", text):
             raise ConfigError("[builder] martini_dir is an absolute path of letters, digits and . _ + - /")
         settings.martini_dir = text
-    for key in ("insane", "martinize2", "martinize2_options", "packmol_memgen", "packmol_memgen_options", "tleap", "amber_python"):
+    for key in ("insane", "martinize2", "martinize2_options", "packmol_memgen", "packmol_memgen_options", "tleap", "amber_python", "antechamber", "parmchk2"):
         if key in section:
             setattr(settings, key, _one_line(section[key], f"[builder] {key}"))
     for key in ("setup", "amber_setup"):

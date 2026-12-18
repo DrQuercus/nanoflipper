@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Fake parmchk2: writes the file of the parameters GAFF2 lacks for a molecule (none here)."""
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+option = lambda flag: args[args.index(flag) + 1] if flag in args else None  # noqa: E731
+if not Path(option("-i")).is_file():
+    sys.exit(f"parmchk2 (fake): {option('-i')} not found")
+Path(option("-o")).write_text("Remark line goes here\nMASS\n\nBOND\n\nANGLE\n\nDIHE\n\nIMPROPER\n\nNONBON\n\n")

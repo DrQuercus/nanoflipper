@@ -4,7 +4,6 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
-import os
 import shutil
 import subprocess
 import tarfile
@@ -239,7 +238,8 @@ def test_the_box_of_a_scene_follows_the_molecules_or_is_given():
     given = scene({"objects": [here], "box_x": 7, "box_y": 6})[0]["scene"]
     assert given["fixed"] is True and given["box_nm"][:2] == [7, 6]
     alone = scene({"objects": [], "box_x": 6, "box_y": 5, "water_thickness": 2}, {})[0]["scene"]
-    assert alone == {"atoms": 0, "residues": 0, "segments": 0, "bonds": [], "charge": 0, "box_nm": [6, 5, 8.6], "fixed": True}
+    assert alone == {"atoms": 0, "residues": 0, "segments": 0, "bonds": [], "charge": 0, "small_atoms": 0, "box_nm": [6, 5, 8.6], "fixed": True,
+                     "ligands": []}
     # in water: a cube around the longest side, which tleap is asked larger since its water settles
     water = scene({"objects": [here], "membrane": False, "box_margin": 1.5, "water_thickness": 1.5, "salt": 0.15})[0]["scene"]
     side = max(size) + 3.0
@@ -409,7 +409,7 @@ CHL 10
 WAT 5000
 """
     text, counts = convert.restraints(top)
-    assert counts == {"backbone": 4, "side chains": 1, "lipids": 2}
+    assert counts == {"backbone": 4, "side chains": 1, "lipids": 2, "small molecules": 0}
     protein, lipid, sterol, water = text.split("[ moleculetype ]")[1:]
     assert "#define POSRES_FC_BB 1000.0" in text.split("[ moleculetype ]")[0] and "[ atomtypes ]" in text.split("[ moleculetype ]")[0]
     assert ("#ifdef POSRES\n[ position_restraints ]\n; atom type fx fy fz\n     1 1 POSRES_FC_BB POSRES_FC_BB POSRES_FC_BB\n"
@@ -425,13 +425,6 @@ WAT 5000
 
 
 # ------------------------------------------------------------- whole builds
-@pytest.fixture
-def amber_calls(monkeypatch, tmp_path) -> Path:
-    path = tmp_path / "amber_calls.jsonl"
-    monkeypatch.setenv("FAKE_AMBER_CALLS", str(path))
-    return path
-
-
 def calls_of(path: Path, tool: str) -> list[dict]:
     return [call_ for call_ in map(json.loads, path.read_text().splitlines()) if call_["tool"] == tool]
 
@@ -593,7 +586,7 @@ def test_an_agent_composes_a_scene_through_its_tools(make_app, inputs, amber_cal
         "project": "P1", "builder": "all_atom_scene", "title": "Villin on a bilayer", "structures": {"villin": {"path": str(inputs / "villin.pdb")}},
         "recipe": {"objects": [{"structure": "villin", "position": [0, 0, 4.5]}], "lipids_upper": [{"name": "DOPC", "ratio": 1}]}})
     assert not error, built
-    assert "Created the build P1/S1" in built and "Structure villin:" in built and "Scene: 1 object(s), 295 atoms without hydrogens; box about" in built
+    assert "Created the build P1/S1" in built and "Structure villin:" in built and "Scene: 1 object(s), 295 protein atoms without hydrogens; box about" in built
     assert run_until(manager, "P1", "S1", ("completed", "failed"))["status"] == "completed", manager.log_tail("P1", "S1")["text"]
     refused, error = call(client, "create_build", {"project": "P1", "builder": "all_atom_scene", "title": "x", "structures": {"v": {"file": "x"}},
                                                    "recipe": {"objects": [{"structure": "v"}]}})
@@ -632,18 +625,6 @@ def test_the_viewer_and_the_3d_library_are_installed_from_their_packages(tmp_pat
 
 
 # ------------------------------------------------------ with the real tools
-@pytest.fixture
-def amber_manager(tmp_path):
-    lane = {"name": "local", "type": "local", "max_jobs": 1, "cpus": 2, "gmx": "gmx", "mdrun_flags": "-ntmpi 1"}
-    section = {"ambertools": True, "amber_python": os.environ.get("NANOFLIPPER_AMBER_PYTHON", "python3"),
-               "packmol_memgen_options": "--nloop 5 --nloop_all 10 --writeout 4"}       # a quick packing: the test is of the chain, not of the bilayer
-    manager = Manager(make_config(tmp_path, [lane], builder=section))
-    yield manager
-    for sim in manager.db.list_simulations(statuses=("launched", "running")):
-        manager.lanes[sim["lane"]].kill(sim)
-    manager.db.close()
-
-
 REAL_AMBER = pytest.mark.skipif(not (shutil.which("tleap") and shutil.which("packmol-memgen")) or shutil.which("tleap").startswith(str(Path(__file__).parent)),
                                 reason="needs AmberTools (tleap, packmol-memgen) in the PATH")
 
