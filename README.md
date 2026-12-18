@@ -1,26 +1,30 @@
 # nanoflipper
 
-Application web de dynamique moléculaire pour le labo : construire des systèmes (à terme, un builder dans l'esprit de
-CHARMM-GUI avec visualisation en direct), lancer et suivre des simulations GROMACS sur les machines Slurm, gérer
-machines et GPU, avec des comptes utilisateurs et un serveur MCP pour un pilotage par IA (Elsa).
+Dynamique moléculaire dans le navigateur, sur les machines Slurm du labo : construire un système, lancer et suivre
+des simulations GROMACS, voir les machines et leurs GPU, et piloter le tout depuis une IA par MCP.
 
-Le cadrage complet est dans le [plan d'attaque](docs/PLAN.md). **La phase 0 (le socle) est faite** ; le builder,
-l'import d'archives, les courbes et le MCP viennent aux phases suivantes.
+Version **1.0.0rc1** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
+serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
-## Ce que fait la phase 0
+- [Guide d'utilisation](docs/GUIDE.md)
+- [Mise en service sur les serveurs, avec la check-list de test](docs/MISE-EN-SERVICE.md)
+- [Plan d'origine et choix de conception](docs/PLAN.md)
 
-- **Projets** avec propriétaire et membres ; chaque projet est un dossier sur le stockage partagé.
-- **Simulations** créées depuis un dossier d'entrées GROMACS (par exemple le dossier `gromacs/` d'une archive
-  CHARMM-GUI) : structure de départ, topologie, index et étapes (`.mdp`, triés dans l'ordre naturel) sont détectés,
-  puis enchaînés, chaque étape partant de la structure écrite par la précédente.
-- **Lanes** : là où tournent les simulations. Une lane locale (sur le serveur) ou une lane Slurm par machine, jointe
-  par `ssh` puis `sbatch`. File d'attente, nombre de jobs par lane, quota par personne, GPU d'une lane locale.
-- **Suivi** : état de chaque étape, journal du job, fichiers du dossier, structure en 3D (Mol\*).
-- **Arrêt et reprise** : un arrêt laisse un point de reprise ; « Continue » saute les étapes finies et reprend
-  l'étape interrompue (`mdrun -cpi`). Pareil quand Slurm coupe le job à sa limite de temps.
-- **Comptes délégués à CryoPlug** (cookie de session ou jeton d'API CryoPlug), plus un compte de secours local.
-- Rien n'est jamais supprimé du disque : retirer un projet ou une simulation les sort de nanoflipper, leur dossier
-  reste.
+## Ce que fait nanoflipper
+
+| | |
+|---|---|
+| **Construire** | Un assistant avec aperçu 3D et estimation en direct : protéine soluble dans l'eau, tout-atome (GROMACS seul) ; membrane Martini 3, avec ou sans protéine (insane, martinize2). Les membranes tout-atome viennent de CHARMM-GUI. |
+| **Importer** | Une archive CHARMM-GUI déposée dans le navigateur, ou un dossier du serveur : structure, topologie, index et étapes sont reconnus. |
+| **Lancer** | Une lane par machine, par `ssh` puis `sbatch`, avec les logiciels du registre du labo. Placement automatique sur la machine qui a de la place, quota par personne. |
+| **Durer** | Les longues simulations se découpent en jobs sous la limite de temps et s'enchaînent seules. Arrêt propre, reprise au point de contrôle, prolongation. |
+| **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal ; dernière image en 3D pendant le calcul. |
+| **Machines** | Les cartes graphiques de chaque machine (charge, mémoire, qui s'en sert) et sa file Slurm. |
+| **Comptes** | Ceux de CryoPlug : rien à créer, pas de mot de passe propre. Projets partagés entre membres. |
+| **IA** | Un serveur MCP de 20 outils et une skill : un agent regarde, construit, lance, suit, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
+
+Rien n'est installé sur les machines de calcul : un job est un script bash, écrit dans le dossier de la simulation
+sur le stockage partagé, qui rend compte par des fichiers. Rien n'est jamais supprimé du disque.
 
 ## Essayer en local
 
@@ -36,8 +40,8 @@ pip install -e ".[test]"
 nanoflipper init
 ```
 
-`init` écrit `~/.nanoflipper/config.toml`. Indiquer dans `[server] import_roots` les dossiers d'où l'on a le droit
-d'importer des entrées (les dossiers de ses propres projets sont toujours permis), puis :
+`init` écrit `~/.nanoflipper/config.toml`. Y indiquer dans `[server] import_roots` les dossiers d'où l'on peut
+importer, puis :
 
 ```bash
 nanoflipper fetch-viewer
@@ -51,16 +55,15 @@ nanoflipper check
 nanoflipper start
 ```
 
-L'interface est sur <http://127.0.0.1:39600>. La lane locale demande `gmx` dans le `PATH`.
-
-Sans GROMACS sous la main, les faux exécutables des tests suffisent pour parcourir l'interface :
+L'interface est sur <http://127.0.0.1:39600>. La lane locale demande `gmx` dans le `PATH`. Sans GROMACS, les faux
+exécutables des tests permettent de parcourir l'interface :
 
 ```bash
 PATH="$PWD/tests/fakes/bin:$PATH" nanoflipper start
 ```
 
-Et pour un jeu d'entrées qui tourne en quelques secondes avec un vrai GROMACS (une petite bicouche « jouet », sans
-champ de force à télécharger) :
+Un jeu d'entrées qui tourne en quelques secondes avec un vrai GROMACS (bicouche jouet, sans champ de force à
+télécharger) :
 
 ```bash
 python tests/toy_bilayer.py ~/nanoflipper_inputs/toy-bilayer 50000
@@ -69,51 +72,45 @@ python tests/toy_bilayer.py ~/nanoflipper_inputs/toy-bilayer 50000
 ## Comment ça marche
 
 ```
-navigateur ──► serveur nanoflipper (FastAPI, SQLite) ──► lane ──► job.sh ──► gmx grompp / mdrun
-                     ▲                                               │
-                     └──────────── events.tsv, job.log ◄─────────────┘   (dossier de la simulation)
+navigateur, agent MCP ──► serveur nanoflipper (FastAPI, SQLite) ──► lane ──► job.sh ──► gmx, insane, martinize2
+                                  ▲                                             │
+                                  └──────── events.tsv, job.log, *.log, *.edr ◄─┘     (dossier de la simulation)
 ```
 
-- **Le job est un script bash** (`job.sh`) écrit par le serveur dans le dossier de la simulation, à chaque lancement.
-  Les lignes `#SBATCH` sont des commentaires pour bash : le même script tourne sur une lane locale et sous Slurm.
-  **Rien n'est installé sur les machines de calcul.**
-- **Le job rend compte par des fichiers** : une ligne par événement dans `events.tsv`, la sortie de GROMACS dans
-  `job.log`. Le serveur ne fait que lire ; un redémarrage du serveur ne touche pas aux jobs, il les retrouve.
-- **Les logiciels viennent du registre du labo** : au lancement, le serveur demande les lignes
-  `registre-labo env <machine> gromacs` et les place en tête du script (avant `set -u`, comme le veut le registre).
-- **Slurm** : une commande `squeue` par lane et par tour pour tous les jobs, `sacct` pour la raison d'une fin
-  anormale, `scancel` pour l'arrêt. `--time` est toujours renseigné.
-- **Une étape est finie quand `<étape>.gro` existe** : GROMACS n'écrit ce fichier que lorsque l'étape va au bout.
-  C'est ce qui rend le script relançable tel quel.
-- **Un signal d'arrêt** (bouton Stop, `scancel`, limite de temps) est transmis à `mdrun`, qui s'arrête à son pas
-  suivant et écrit son point de reprise ; le script attend la fin réelle de `mdrun` avant de rendre compte.
-
-Dans le dossier d'une simulation (`<projects_root>/P1/S1/`) : les entrées copiées, `job.sh`, `events.tsv`,
-`job.log`, `submit.log` (réponse de `sbatch`), et les sorties de GROMACS (`<étape>.tpr`, `.log`, `.edr`, `.xtc`,
-`.cpt`, `.gro`).
+- **Le job est un script bash** écrit par le serveur à chaque lancement. Les lignes `#SBATCH` sont des commentaires
+  pour bash : le même script tourne sur une lane locale et sous Slurm.
+- **Les logiciels viennent du registre du labo** : ses lignes sont placées en tête du script, avant `set -u`.
+- **Une étape est finie quand `<étape>.gro` existe** : GROMACS n'écrit ce fichier qu'au bout de l'étape. C'est ce qui
+  rend le script relançable.
+- **Le serveur lit sans GROMACS** ce que mdrun écrit : le pas courant dans le `.log`, les énergies dans le `.edr`
+  (lecteur incrémental, vérifié contre `gmx energy`).
+- **Un signal d'arrêt** est transmis à mdrun, qui écrit son point de reprise ; seul le script principal rend compte,
+  une seule fois.
+- **Un build est un job comme un autre** : ses étapes sont reprenables, et il laisse un dossier `system/` d'entrées
+  GROMACS avec son protocole et sa recette.
 
 ## Configuration
 
-`nanoflipper init` écrit un fichier commenté. L'essentiel :
+`nanoflipper init` écrit un fichier commenté ; [deploy/config.example.toml](deploy/config.example.toml) est l'exemple
+pour nrrf-hpc. L'essentiel :
 
 ```toml
 [server]
-host = "127.0.0.1"                 # "0.0.0.0" demande [auth] mode cryoplug ou local
 projects_root = "/srv/data/nanoflipper"     # stockage partagé, même chemin sur les machines de calcul
 import_roots = ["/srv/data/depots"]
 
 [auth]
 mode = "cryoplug"                  # none (localhost seulement) | local (compte de secours) | cryoplug
 
-[auth.cryoplug]
-url = "http://127.0.0.1:39500"     # CryoPlug vu du serveur
-login_url = "http://nrrf-hpc:39500/"   # CryoPlug vu des navigateurs : même nom d'hôte que nanoflipper
-
 [quotas]
 max_running_per_user = 2
+max_launches = 200                 # jobs qu'une simulation peut enchaîner
 
 [registry]
 command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
+
+[builder]
+martini_dir = "/srv/data/logiciels/martini/3.0.0"   # active le builder de membranes Martini
 
 [[lanes]]
 name = "rfhpc6"
@@ -122,43 +119,7 @@ ssh = "nanoflipper@rfhpc6"
 partition = "gpu"
 time_limit = "24:00:00"
 registry = ["gromacs"]
-mdrun_flags = "-ntmpi 1"
 ```
-
-Comptes : nanoflipper ne stocke aucun mot de passe d'utilisateur. Il demande à CryoPlug (`/api/me`) qui est la
-personne, avec le cookie de session CryoPlug du navigateur ou un jeton d'API CryoPlug (`Authorization: Bearer`).
-Les administrateurs de CryoPlug administrent nanoflipper, plus les comptes listés dans `[auth] admins`. Un jeton
-d'API ne peut rien retirer et ne touche pas aux lanes. Le compte de secours (`nanoflipper rescue-password`) sert
-quand CryoPlug est arrêté.
-
-## Déploiement sur nrrf-hpc (Docker)
-
-L'image ne contient que le serveur et un client SSH : pas de GROMACS, les simulations passent par Slurm avec les
-logiciels du registre. Préalables, à voir avec Rémi ([plan, §12](docs/PLAN.md)) : le compte de service et sa clé SSH
-sur les trois machines, le dossier partagé, Docker et un port sur nrrf-hpc.
-
-```bash
-cp deploy/config.example.toml deploy/config.toml
-```
-
-Adapter `deploy/config.toml`, puis déposer dans `deploy/ssh/` la clé privée du compte de service et un
-`known_hosts` des trois machines (dossier en 700, clé en 600, appartenant au compte). Ces deux chemins sont ignorés
-par git.
-
-```bash
-NANOFLIPPER_UID=$(id -u nanoflipper) NANOFLIPPER_GID=$(id -g nanoflipper) docker compose -f deploy/compose.yaml up -d --build
-```
-
-```bash
-docker compose -f deploy/compose.yaml exec nanoflipper nanoflipper check
-```
-
-`check` teste chaque lane : Slurm joignable, partitions, GROMACS qui démarre. Le conteneur est en réseau hôte
-(CryoPlug sur `localhost`, les machines par leur nom) et monte le stockage partagé **au même chemin** que sur les
-machines de calcul, parce que les scripts portent des chemins absolus.
-
-Si CryoPlug est servi en HTTPS, son cookie n'est envoyé qu'en HTTPS : nanoflipper doit alors être servi en HTTPS
-sous le même nom d'hôte (reverse proxy).
 
 ## Tests
 
@@ -166,37 +127,35 @@ sous le même nom d'hôte (reverse proxy).
 pytest
 ```
 
-Les tests utilisent de faux `gmx`, `sbatch`, `squeue`, `scancel`, `sacct`, `sinfo` et `ssh` (`tests/fakes/bin`) et un
-faux CryoPlug : ils couvrent le script de job, les lanes, le planificateur, l'authentification et l'API.
+Les tests utilisent de faux `gmx`, `sbatch`, `squeue`, `scancel`, `sacct`, `sinfo`, `ssh`, `nvidia-smi`, `insane` et
+`martinize2` (`tests/fakes/bin`) et un faux CryoPlug.
 
-Avec un vrai GROMACS dans le `PATH` (par exemple `micromamba create -n gromacs -c conda-forge "gromacs=*=nompi*"`),
-trois tests de plus font tourner toute la chaîne sur une petite bicouche jouet : minimisation, NVT, NPT
-semi-isotrope, arrêt en cours d'étape puis reprise depuis le point de contrôle, erreur de `grompp`.
+Avec les vrais outils dans le `PATH`, d'autres tests font tourner toute la chaîne : simulation, arrêt et reprise,
+tranches, prolongation, lecture des énergies comparée à `gmx energy`, builds puis simulations.
 
 ```bash
 pytest -m gromacs
 ```
 
-La CI (`.github/workflows/tests.yml`) lance les tests sous Python 3.10, 3.12 et 3.13, les tests avec le vrai GROMACS
-de conda-forge, et construit l'image Docker.
+La CI (`.github/workflows/tests.yml`) lance les tests sous Python 3.10, 3.12 et 3.13, les tests avec GROMACS de
+conda-forge, insane, martinize2 et les paramètres Martini 3, et construit l'image Docker.
 
 ## Vérifié, et pas encore vérifié
 
-Vérifié dans l'environnement de développement :
+Vérifié avec les vrais outils, pendant le développement et en CI :
 
-- la chaîne complète avec **GROMACS 2026.3** (conda-forge, CPU) sur une lane locale, arrêt et reprise compris ;
-- l'interface dans un navigateur (Chromium) : création de projet, import d'un dossier, suivi, arrêt, reprise, vue 3D ;
-- l'image Docker : construction, démarrage, écriture sur le volume avec l'utilisateur du compte de service ;
-- la CI sur GitHub Actions : les trois versions de Python, le vrai GROMACS et l'image Docker.
+- GROMACS 2026.3 (CPU) : simulations, arrêt et reprise, tranches sous limite de temps, prolongation ;
+- insane, martinize2 et les paramètres Martini 3.0.0 : construction de membranes puis simulation ;
+- le serveur MCP, avec le SDK MCP officiel, en HTTP et en stdio ;
+- l'interface dans un navigateur ; l'image Docker.
 
-**Pas encore vérifié, faute d'accès au labo** : le vrai Slurm et le vrai SSH (testés avec des faux exécutables qui
-imitent `sbatch --parsable`, `squeue`, `sacct`, `scancel`), le registre du labo, un vrai CryoPlug (testé contre un
-faux serveur qui répond comme son `/api/me`), GROMACS sur GPU. C'est l'objet de la mise en service sur nrrf-hpc.
+**Pas encore vérifié, faute d'accès au labo** : le vrai Slurm et le SSH (faux exécutables), le registre du labo,
+un vrai CryoPlug (faux serveur), `nvidia-smi` et GROMACS sur GPU, de vraies archives CHARMM-GUI (archives
+reconstituées). La [mise en service](docs/MISE-EN-SERVICE.md) passe sur chacun de ces points.
 
-## Limites connues de la phase 0
+## Limites connues
 
-- Dans Docker, pas de lane locale : un job lancé par le conteneur s'arrêterait avec lui. Slurm seulement.
-- Une commande `ssh` qui ne répond pas retarde les actions de l'interface jusqu'à son délai (10 s à la connexion).
-- La vue 3D montre les systèmes gros grain comme des billes sans liaisons ; les représentations adaptées aux
-  membranes viennent avec le suivi (phase 2).
-- Pas encore d'import direct d'une archive `.tgz`, de courbes, ni de serveur MCP.
+- Dans Docker, pas de lane locale : Slurm seulement.
+- Une commande `ssh` qui ne répond pas retarde les actions jusqu'à son délai (10 s à la connexion).
+- Le builder de membranes tout-atome n'existe pas : passer par CHARMM-GUI.
+- Pas d'analyses de trajectoire (aire par lipide, épaisseur, RMSD) : les courbes viennent du fichier d'énergie.

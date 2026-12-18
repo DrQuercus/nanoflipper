@@ -1,0 +1,197 @@
+# Mise en service sur les serveurs du labo
+
+Ce guide sert à installer nanoflipper sur nrrf-hpc et à vérifier, point par point, ce qui n'a pas pu l'être pendant
+le développement : le vrai Slurm, le SSH, le registre du labo, CryoPlug et les GPU. Compter une demi-journée.
+
+Chaque étape dit **ce qu'on attend**. Quand le résultat diffère, noter la sortie exacte : c'est ce qu'il faut pour
+corriger.
+
+## 0. Ce qu'il faut avoir
+
+| Quoi | Détail | Fait |
+|---|---|---|
+| Compte de service | par exemple `nanoflipper`, sur nrrf-hpc, rfhpc6 et rfws, autorisé sur la partition `gpu` | ☐ |
+| Clé SSH | une clé sans phrase de passe, acceptée par les trois machines pour ce compte | ☐ |
+| Dossier partagé | `/srv/data/nanoflipper`, en écriture pour le compte, **au même chemin** sur les trois machines | ☐ |
+| Docker | le compte peut lancer `docker compose` sur nrrf-hpc ; un port libre (39600 par défaut) | ☐ |
+| GROMACS au registre | son nom dans le registre, et la commande (`gmx` ou `gmx_mpi`) | ☐ |
+| CryoPlug | son adresse sur nrrf-hpc (port, http ou https) | ☐ |
+| Pour le builder Martini | insane, martinize2 (vermouth) et les fichiers `.itp` de Martini 3, accessibles aux nœuds | ☐ |
+
+Vérifier le registre, sur nrrf-hpc :
+
+```bash
+L=/srv/data/Elsa_AI/infra/claude-science/registre-labo; "$L" cherche gromacs; "$L" env rfhpc6 gromacs
+```
+
+Attendu : des lignes de shell (`export`, `source`, `module load`…) qui rendent `gmx` disponible. Ce sont ces lignes que
+nanoflipper place en tête de chaque job.
+
+## 1. Installer
+
+Sur nrrf-hpc, avec le compte de service :
+
+```bash
+git clone https://github.com/DrQuercus/nanoflipper.git && cd nanoflipper
+```
+
+```bash
+cp deploy/config.example.toml deploy/config.toml
+```
+
+Dans `deploy/config.toml`, renseigner ce qui est marqué « to confirm » : le port, `projects_root`, l'adresse de
+CryoPlug (`[auth.cryoplug]`), le nom de GROMACS au registre (`registry = ["gromacs"]`) et, pour chaque lane, le compte
+(`ssh = "nanoflipper@rfhpc6"`). Ajouter dans `[server] import_roots` les dossiers où les membres rangent leurs archives.
+
+Déposer la clé du compte de service et les empreintes des machines :
+
+```bash
+mkdir -p deploy/ssh && cp ~/.ssh/id_ed25519 deploy/ssh/ && ssh-keyscan nrrf-hpc rfhpc6 rfws > deploy/ssh/known_hosts && chmod 700 deploy/ssh && chmod 600 deploy/ssh/id_ed25519
+```
+
+Créer un compte de secours (pour entrer quand CryoPlug est arrêté) et reporter les deux lignes affichées dans
+`[auth.rescue]` :
+
+```bash
+NANOFLIPPER_UID=$(id -u) NANOFLIPPER_GID=$(id -g) docker compose -f deploy/compose.yaml run --rm nanoflipper rescue-password
+```
+
+Démarrer :
+
+```bash
+NANOFLIPPER_UID=$(id -u) NANOFLIPPER_GID=$(id -g) docker compose -f deploy/compose.yaml up -d --build
+```
+
+## 2. Vérifier les lanes
+
+```bash
+docker compose -f deploy/compose.yaml exec nanoflipper nanoflipper check
+```
+
+Attendu, pour chaque lane : `[ok]`, la version de Slurm, la partition `gpu`, et la version de GROMACS.
+
+| Si la sortie dit | C'est que |
+|---|---|
+| `Permission denied (publickey)` | la clé n'est pas acceptée pour ce compte sur cette machine |
+| `Host key verification failed` | la machine manque dans `deploy/ssh/known_hosts` |
+| `sinfo: command not found` | Slurm n'est pas dans le `PATH` d'une session SSH non interactive : renseigner `slurm_bin` dans la lane |
+| `GROMACS (gmx) did not start` avec un registre configuré | normal à ce stade : les lignes du registre ne sont lues qu'au lancement d'un job ; le test 4 tranche |
+
+## 3. Vérifier la connexion
+
+1. Ouvrir CryoPlug dans le navigateur et s'y connecter.
+2. Ouvrir `http://nrrf-hpc:39600` **avec le même nom d'hôte** que CryoPlug.
+
+Attendu : nanoflipper s'ouvre sans redemander de mot de passe, le nom apparaît en haut à droite.
+
+| Si | C'est que |
+|---|---|
+| la page de connexion revient en boucle | le cookie de CryoPlug n'arrive pas : noms d'hôte différents, ou CryoPlug en HTTPS et nanoflipper en HTTP |
+| « CryoPlug does not answer » | `[auth.cryoplug] url` ne joint pas CryoPlug depuis le conteneur |
+
+Vérifier aussi qu'un compte non administrateur ne voit pas le bouton « Test » des lanes, ni les projets des autres.
+
+## 4. Première simulation, de bout en bout
+
+Le dépôt fournit une petite bicouche jouet (600 particules, quelques secondes) :
+
+```bash
+python3 tests/toy_bilayer.py /srv/data/nanoflipper/essai-bicouche 200000
+```
+
+Ajouter `/srv/data/nanoflipper` à `import_roots` si ce n'est pas fait, puis dans l'interface : créer un projet,
+« New simulation », ouvrir `essai-bicouche`, choisir la lane **rfhpc6**, 1 GPU, « Create and queue ».
+
+Attendu, dans l'ordre :
+
+| Ce qu'on regarde | Attendu |
+|---|---|
+| Statut | `queued` → `starting` → `running` en quelques secondes |
+| `squeue -u nanoflipper` sur rfhpc6 | un job `nf-<utilisateur>-P1S1` |
+| Onglet Log | la ligne `== nanoflipper P1/S1 on rfhpc6`, puis les sorties de grompp et mdrun |
+| Étapes | les trois passent à `done` l'une après l'autre |
+| Onglet Curves | température, pression, densité, boîte pendant l'étape `step3_npt` |
+| Onglet 3D view | la bicouche, vue de côté |
+| Fin | statut `completed`, vitesse en ns/jour affichée par étape |
+
+Regarder ensuite le script qui a tourné (onglet Files, `job.sh`) : les lignes du registre doivent y figurer avant
+`set -u`, et `job.log` doit montrer que GROMACS a vu le GPU (`1 GPU selected for this run`).
+
+Refaire le même essai sur **rfws** et sur **nrrf-hpc**.
+
+## 5. Arrêt, reprise, tranches
+
+| Essai | Comment | Attendu |
+|---|---|---|
+| Arrêt | lancer l'essai avec 5 000 000 de pas, cliquer « Stop » pendant `step3_npt` | statut `killed`, l'étape `interrupted`, le job disparaît de `squeue` |
+| Reprise | « Continue » | un nouveau job ; les étapes finies sont sautées, la troisième reprend là où elle en était |
+| Tranches | même essai avec « Time limit » `0:03` (3 minutes) | plusieurs jobs se suivent d'eux-mêmes (« Launches » augmente), sans intervention |
+| Annulation côté Slurm | `scancel <job>` à la main sur la machine | statut `killed`, « Stopped by its lane », et **pas** de relance automatique |
+| Prolongation | sur une simulation terminée, « Extend », 1 ns | la dernière étape repart et ses courbes continuent |
+| Redémarrage du serveur | `docker compose restart` pendant qu'une simulation tourne | la simulation continue ; au retour, l'interface la retrouve |
+
+## 6. GPU et placement
+
+Page **Resources** : pour chaque machine, les cartes avec leur charge et leur mémoire, et la file Slurm de tout le
+monde.
+
+| Si | C'est que |
+|---|---|
+| pas de cartes affichées pour une machine | `nvidia-smi` n'est pas dans le `PATH` d'une session SSH sur cette machine |
+| la file Slurm est vide alors que des jobs tournent | `squeue` répond différemment : noter la sortie de `squeue -h -o '%i\|%u\|%T\|%j\|%b\|%M\|%l\|%P'` |
+
+Lancer ensuite trois simulations avec la lane « Automatic » : elles doivent se répartir sur les machines qui ont de la
+place.
+
+## 7. Une vraie archive CHARMM-GUI
+
+« New simulation », « Upload an archive… », déposer une archive Membrane Builder, puis une archive Martini Maker.
+
+Attendu : l'archive est décompactée dans le projet, le dossier `gromacs/` est ouvert, la structure, la topologie,
+l'index et les étapes sont reconnus, et le `-maxwarn` du README est repris.
+
+C'est le point le moins vérifié : la reconnaissance a été écrite d'après le format connu des archives, sans archive
+réelle sous la main. Si une archive n'est pas reconnue, noter la liste des fichiers de son dossier `gromacs/`.
+
+Lancer la simulation en réduisant la production à 1 ns pour l'essai.
+
+## 8. Le builder
+
+**Protéine dans l'eau** (GROMACS seul) : « Build a system », déposer un PDB, « Build ». Attendu : six étapes, puis
+« New simulation from this system ».
+
+**Membrane Martini** : renseigner d'abord `[builder]` dans `deploy/config.toml` (`martini_dir`, et `registry` ou
+`setup` pour rendre `insane` et `martinize2` disponibles), redémarrer, puis construire une bicouche POPC seule, et une
+membrane avec protéine.
+
+| Si | C'est que |
+|---|---|
+| « Martini 3 membrane » est grisé | `martini_dir` n'est pas renseigné |
+| l'étape `protein` échoue sur `-dssp` | martinize2 ne trouve pas de quoi calculer la structure secondaire : adapter `martinize2_options` |
+| l'étape `topology` échoue sur `cp` | les quatre fichiers `martini_v3.0.0*.itp` ne sont pas dans `martini_dir` |
+
+## 9. Elsa
+
+Créer un jeton d'API dans CryoPlug, puis brancher Elsa sur `http://nrrf-hpc:39600/mcp` avec ce jeton (la page
+**AI agents** donne la commande). Lui demander :
+
+> Regarde l'état de nanoflipper, puis dis-moi où en est la simulation P1/S1 et si elle se comporte bien.
+
+Attendu : elle appelle `server_status`, lit la skill, puis `get_simulation` et `get_energies`, et rapporte des nombres
+qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** que ses actions sont tracées avec
+« token » dans la colonne *Through*.
+
+## Ce qui n'a pas été vérifié avant cette mise en service
+
+| Point | État |
+|---|---|
+| Vrai Slurm (`sbatch`, `squeue`, `sacct`, `scancel`) | testé avec de faux exécutables qui les imitent |
+| SSH vers les machines | testé avec un faux `ssh` |
+| Registre du labo | jamais appelé |
+| CryoPlug | testé contre un faux serveur qui répond comme son `/api/me` |
+| GROMACS sur GPU | testé sur CPU seulement |
+| `nvidia-smi` | testé avec un faux |
+| Archives CHARMM-GUI réelles | testé sur des archives reconstituées |
+
+Vérifié avec les vrais outils pendant le développement : GROMACS 2026.3 (CPU), insane, martinize2 et les paramètres
+Martini 3.0.0, de la construction d'un système à la fin de sa simulation.

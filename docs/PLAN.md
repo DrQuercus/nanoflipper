@@ -5,9 +5,9 @@
 > machines et des GPU** du labo, des **comptes utilisateurs**, et un **serveur MCP** pour piloter le tout depuis une IA
 > externe (Elsa en premier).
 >
-> Statut : version 2 du 18/12/2026, après les premières décisions (§2). **La phase 0 (le socle) est réalisée** : son
-> état et ses écarts au plan sont en §11 ; le [README](../README.md) dit comment l'essayer.
-
+> Statut : plan d'origine (version 2 du 18/12/2026), conservé pour ses choix de conception. **Les phases 0 à 5
+> sont réalisées dans la version 1.0.0rc1** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
+> les serveurs dans la [mise en service](MISE-EN-SERVICE.md).
 ---
 
 ## 1. Avis général
@@ -207,23 +207,20 @@ resources: { lane: auto, gpus: 1 }
 ```
 nanoflipper/
   nanoflipper/
-    config.py     configuration TOML (serveur, auth, quotas, registre, lanes)        phase 0
-    db.py         SQLite : projets, simulations, journal d'audit                     phase 0
-    jobscript.py  le script bash d'un run et la lecture de ses événements            phase 0
-    lanes.py      lane locale, lane Slurm par SSH, registre du labo                  phase 0
-    manager.py    projets, import d'un dossier d'entrées, simulations, fichiers      phase 0
-    scheduler.py  soumission, suivi, quotas (tranches : phase 1)                     phase 0
-    server/       API REST, auth déléguée                                            phase 0
-    web/          interface (sans build) + page Mol*                                 phase 0
-    recipes/      schémas des recettes (le « contrat » commun à l'UI et à l'IA)      à venir
-    importers/    archives CHARMM-GUI (Membrane Builder, Martini Maker)              à venir
-    builder/      recette → étapes de construction                                   à venir
-    protocols/    gabarits .mdp (tout-atome, Martini)                                à venir
-    monitoring/   parsing log/edr/xtc, métriques membranaires                        à venir
-    agent/        MCP, OpenAPI, skills                                               à venir
-  tests/          faux exécutables, bicouche jouet, tests avec le vrai GROMACS
+    config.py     configuration TOML (serveur, auth, quotas, registre, builder, lanes)
+    db.py         SQLite : projets, simulations et builds, journal d'audit
+    jobscript.py  le script bash d'un run ou d'un build, la lecture de ses événements
+    lanes.py      lane locale, lane Slurm par SSH, cartes graphiques, registre du labo
+    manager.py    projets, import (dossier, archive), simulations, builds, fichiers
+    scheduler.py  soumission, suivi, tranches, placement automatique, quotas
+    gmxfiles.py   lecture du .log et du .edr de GROMACS, structures sans eau
+    builder.py    builders : recettes, protocoles .mdp, étapes de construction
+    server/       API REST, auth déléguée à CryoPlug
+    agent/        outils pour IA, serveur MCP (stdio, HTTP), skill
+    web/          interface (sans build), courbes, assistant de construction, page Mol*
+  tests/          faux exécutables, bicouche jouet, tests avec les vrais outils
   deploy/         Dockerfile, compose, exemple de configuration
-  docs/
+  docs/           plan, guide d'utilisation, mise en service
 ```
 
 ---
@@ -358,6 +355,33 @@ quoi corriger) et ses conventions de noms.
 ---
 
 ## 11. Feuille de route
+
+### État à la version 1.0.0rc1
+
+| Phase | Contenu | État |
+|---|---|---|
+| 0 | Socle : serveur, lanes Slurm, script de job, auth CryoPlug, interface, Docker, CI | fait |
+| 1 | Import d'archive CHARMM-GUI, lancement, tranches sous limite de temps, téléchargement | fait ; la reconnaissance des archives reste à valider sur de vraies archives |
+| 2 | Suivi : avancement, ns/jour, temps restant, courbes, 3D en cours de calcul, prolongation | fait, sauf les analyses de trajectoire (aire par lipide, épaisseur, RMSD) |
+| 3 | Serveur MCP et skill | fait, vérifié avec le SDK MCP officiel ; essais avec Elsa à faire |
+| 4 | Trois machines, cartes graphiques, placement automatique, quotas, projets partagés | fait ; `nvidia-smi` et Slurm réels à valider |
+| 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
+| 6 | Builder natif de membranes tout-atome | non fait : passer par CHARMM-GUI |
+| 7 | Analyses à la demande, figures, export complet d'un projet | non fait, sauf le zip des résultats et la recette de chaque build |
+
+Écarts au plan, en plus de ceux de la phase 0 ci-dessous :
+
+- **Le serveur lit lui-même les fichiers de GROMACS** (`.log`, `.edr`) avec un lecteur en Python pur, vérifié contre
+  `gmx energy` : pas de GROMACS ni de bibliothèque d'analyse dans l'image.
+- **Les tranches passent par `mdrun -maxh`** et une relance par le planificateur, pas par `--dependency=afterok` :
+  un seul job Slurm par simulation à la fois, et la relance n'a lieu que si la simulation a avancé.
+- **Un build est une simulation d'un genre particulier** (mêmes lanes, même suivi), et non un objet « système » à
+  part : il laisse un dossier d'entrées d'où l'on crée une simulation.
+- **L'orientation de la protéine dans la membrane** est laissée à la structure fournie (OPM) ou à insane ; pas de
+  calcul OPM/PPM intégré.
+
+### Plan d'origine
+
 
 Durées : ordre de grandeur pour une personne à temps plein, assistée par IA.
 

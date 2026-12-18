@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nanoflipper"
-version = "0.0.1"
+version = "1.0.0rc1"
 description = "Browser-based molecular dynamics: build systems, run and follow GROMACS simulations on the lab's Slurm machines, with accounts and an MCP server."
 readme = "README.md"
 requires-python = ">=3.10"

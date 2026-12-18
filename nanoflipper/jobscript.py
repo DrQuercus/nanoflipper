@@ -146,10 +146,17 @@ BODY = r"""
 set -eo pipefail
 NF_RUN_DIR=%(run_dir)s
 cd "$NF_RUN_DIR"
-nf_event() { printf '%%s\t%%s\t%%s\t%%s\n' "$(date +%%s)" "$1" "$2" "${3:-}" >> "$NF_RUN_DIR/%(events)s"; }
+# No command substitution in what a signal can interrupt or start: bash can lose its place when a trap that
+# holds one arrives while it reads another. The time comes from printf itself, the processes are kept by number.
+nf_event() { printf '%%(%%s)T\t%%s\t%%s\t%%s\n' -1 "$1" "$2" "${3:-}" >> "$NF_RUN_DIR/%(events)s"; }
+NF_MDRUN=
+NF_HELPER=
+# Only the script itself reports and stops the job. bash copies its traps into every subshell (a command
+# substitution, the helper of the 3D preview, a command being started): there, they must do nothing.
 nf_end() {
   code=$?
   trap - EXIT TERM INT
+  if [ "$BASHPID" != "$$" ]; then exit "$code"; fi
   if [ -n "${NF_KILLED:-}" ]; then nf_event job killed
   elif [ "$code" -eq 0 ]; then nf_event job completed
   else nf_event job failed "$code"
@@ -159,16 +166,20 @@ nf_end() {
 # A signal (stop asked in nanoflipper, scancel, time limit) is passed on to mdrun, which stops at its next
 # step and writes a checkpoint; the end is reported only once mdrun has really stopped.
 nf_stop() {
+  if [ "$BASHPID" != "$$" ]; then trap - EXIT TERM INT; exit 143; fi
   NF_KILLED=1
   trap '' TERM INT
-  for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+  # each process once: mdrun stops with a checkpoint at a first or second signal, without one at a third
+  local last=${!:-}
+  for pid in $NF_MDRUN $NF_HELPER; do kill -TERM "$pid" 2>/dev/null || true; done
+  if [ -n "$last" ] && [ "$last" != "$NF_MDRUN" ] && [ "$last" != "$NF_HELPER" ]; then kill -TERM "$last" 2>/dev/null || true; fi
   wait || true
   exit 143
 }
 trap nf_end EXIT
 trap nf_stop TERM INT
-nf_event job running "$(hostname)"
-echo "== nanoflipper %(tag)s on $(hostname), $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+nf_event job running "$HOSTNAME"
+printf '== nanoflipper %(tag)s on %%s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$HOSTNAME" -1
 
 # ---- environment of the lane '%(lane)s' (registry lines, then its setup)
 %(environment)s
@@ -187,7 +198,8 @@ NF_MARGIN=%(margin)d
 # moment, molecules made whole. Nothing here can stop the step: every failure is ignored.
 nf_preview() {
   local name=$1 nap=
-  trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+  trap - EXIT INT
+  trap 'kill "$nap" 2>/dev/null; wait "$nap" 2>/dev/null; exit 0' TERM
   while :; do
     sleep %(preview_seconds)d &
     nap=$!
@@ -206,8 +218,10 @@ nf_step() {
   local name=$1 mdp=$2 conf=$3 cpt=${4:-}
   if [ -f "$name.extend" ] && [ -f "$name.tpr" ]; then
     # the step was asked to run longer: its end is moved, its final structure set aside, and mdrun continues
-    echo "== step $name is extended to $(cat "$name.extend") ps"
-    nf_gmx convert-tpr -s "$name.tpr" -until "$(cat "$name.extend")" -o "$name.tpr"
+    local until=
+    read -r until < "$name.extend" || true
+    echo "== step $name is extended to $until ps"
+    nf_gmx convert-tpr -s "$name.tpr" -until "$until" -o "$name.tpr"
     if [ -f "$name.gro" ]; then mv -f "$name.gro" "$name.before-extension.gro"; fi
     rm -f "$name.extend"
   fi
@@ -232,16 +246,22 @@ nf_step() {
       echo "== no time left in this job for step $name: it continues in the next one"
       exit %(incomplete)d
     fi
-    maxh=(-maxh "$(awk -v s="$left" 'BEGIN { printf "%%.5f", s / 3600 / 0.99 }')")
+    # hours, with five decimals: mdrun stops at 99 %% of -maxh, that is after the seconds left
+    local hours=$(( left * 100000 / 3564 ))
+    printf -v hours '%%d.%%05d' $(( hours / 100000 )) $(( hours %% 100000 ))
+    maxh=(-maxh "$hours")
   fi
   nf_preview "$name" &
-  local preview=$!
+  NF_HELPER=$!
   # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
   %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+  NF_MDRUN=$!
   local code=0
-  wait $! || code=$?
-  kill "$preview" 2>/dev/null || true
-  wait "$preview" 2>/dev/null || true
+  wait "$NF_MDRUN" || code=$?
+  kill "$NF_HELPER" 2>/dev/null || true
+  wait "$NF_HELPER" 2>/dev/null || true
+  NF_MDRUN=
+  NF_HELPER=
   rm -f "$name.preview.tmp.gro"
   if [ "$code" -ne 0 ]; then exit "$code"; fi
   if [ -f "$name.gro" ]; then
@@ -255,7 +275,7 @@ nf_step() {
 }
 
 %(steps)s
-echo "== all steps completed, $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+printf '== all steps completed, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' -1
 """
 
 
@@ -279,7 +299,7 @@ nf_stage() {
 
 %(functions)s
 %(calls)s
-echo "== system built in $NF_RUN_DIR/system, $(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+printf '== system built in %%s/system, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$NF_RUN_DIR" -1
 """
 
 

@@ -318,7 +318,7 @@ def test_only_molecular_dynamics_is_extended(make_manager, inputs):
         manager.extend("P1", sim["uid"], 1)
 
 
-def test_killing_a_running_simulation_stops_it_and_it_can_continue(make_manager, inputs, monkeypatch):
+def test_killing_a_running_simulation_stops_it_and_it_can_continue(make_manager, inputs, monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
     manager = make_manager()
     sim = new_simulation(manager, inputs)
@@ -331,9 +331,13 @@ def test_killing_a_running_simulation_stops_it_and_it_can_continue(make_manager,
         sim = manager.simulation("P1", sim["uid"])
         time.sleep(0.02)
     assert sim["message"] == "Running step1_em" and sim["host"]
+    wait_for_call(tmp_path, lambda call: call["args"][0] == "mdrun")
+    time.sleep(0.3)  # mdrun is running, with its own handling of the signal
     manager.kill("P1", sim["uid"])
     sim = run_until(manager, "P1", sim["uid"], ("killed", "failed", "completed"), scheduler=scheduler)
     assert sim["status"] == "killed" and sim["steps"][0]["state"] == "incomplete"
+    # mdrun got the signal of the lane and the one the script passes on, not a third: it left its checkpoint
+    assert (Path(manager.describe(sim)["folder"]) / "step1_em.cpt").exists()
     monkeypatch.setenv("FAKE_GMX_SLEEP", "0.05")
     manager.queue("P1", sim["uid"])
     assert run_until(manager, "P1", sim["uid"], ("completed", "failed"), scheduler=scheduler)["status"] == "completed"
@@ -655,3 +659,89 @@ def test_the_automatic_lane_is_checked_like_the_others(make_manager, inputs):
         manager.check_resources("automatic", {})
     with pytest.raises(ManagerError, match="num_gpus"):
         manager.check_resources("auto", {"num_gpus": 99})
+
+
+# ------------------------------------------- only the script itself reports
+def test_a_subshell_that_runs_the_handlers_of_the_script_reports_nothing(make_manager, inputs, tmp_path):
+    """bash copies the traps of a script into its subshells; a signal at the wrong moment makes one run them."""
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    run_dir = Path(manager.describe(sim)["folder"])
+    manager.write_script(sim, run_dir)
+    script = (run_dir / "job.sh").read_text()
+    prologue = script.split("\nset -u\n")[0]
+    handlers = prologue[prologue.index("nf_event()"):prologue.index("trap nf_end EXIT")]
+    assert "$(" not in handlers and "`" not in handlers           # nothing bash would have to parse inside a trap
+    # and no command substitution anywhere: a signal that arrives while bash evaluates one can end the script
+    # on a syntax error instead of running the trap (seen with bash 5.2)
+    assert "$(" not in script.replace("$((", "") and "`" not in script
+    probe = tmp_path / "probe.sh"
+    probe.write_text(prologue + "\nset -u\n"
+                     "( nf_end )\n"                               # a subshell ends: it is not the end of the job
+                     "( nf_stop ) || echo \"subshell stopped: $?\"\n"
+                     "x=$(nf_end; echo unreachable)\n"
+                     "sleep 30 &\n"
+                     "( nf_stop ) || true\n"                      # nor does it stop the commands of the script
+                     "kill -0 $! && echo 'sleep still runs'\n"
+                     "kill $!\n"
+                     "echo 'the script goes on'\n")
+    done = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[-3:] == ["subshell stopped: 143", "sleep still runs", "the script goes on"]
+    events = [line.split("\t")[1:3] for line in (run_dir / "events.tsv").read_text().splitlines()]
+    assert events == [["job", "running"], ["job", "completed"]]
+    assert all(line.split("\t")[0].isdigit() for line in (run_dir / "events.tsv").read_text().splitlines())   # the time, without `date`
+
+
+def test_a_job_that_ends_on_an_error_after_a_stop_was_asked_counts_as_stopped(make_manager, inputs):
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    run_dir = Path(manager.describe(sim)["folder"])
+    jobscript.mark_launch(run_dir, 1, "local")
+    with open(run_dir / "events.tsv", "a") as events:
+        events.write(f"{int(time.time())}\tjob\trunning\tvm\n{int(time.time())}\tstep\trunning\tstep1_em\n{int(time.time())}\tjob\tfailed\t2\n")
+    manager.db.update_simulation("P1", sim["uid"], status="running", launches=1, launched_at=time.time(), kill_requested_at=time.time())
+    stopped = manager.sync(manager.simulation("P1", sim["uid"]))
+    assert stopped["status"] == "killed" and stopped["message"].startswith("Stopped during step1_em") and not stopped["error"]
+    # the same end without a stop asked is a failure
+    other = new_simulation(manager, inputs)
+    other_dir = Path(manager.describe(other)["folder"])
+    jobscript.mark_launch(other_dir, 1, "local")
+    with open(other_dir / "events.tsv", "a") as events:
+        events.write(f"{int(time.time())}\tjob\trunning\tvm\n{int(time.time())}\tstep\trunning\tstep1_em\n{int(time.time())}\tjob\tfailed\t2\n")
+    manager.db.update_simulation("P1", other["uid"], status="running", launches=1, launched_at=time.time())
+    failed = manager.sync(manager.simulation("P1", other["uid"]))
+    assert failed["status"] == "failed" and "exit code 2" in failed["error"]
+
+
+def test_a_stop_signals_each_process_once(make_manager, inputs, tmp_path):
+    """mdrun stops with a checkpoint at a first or second signal and without one at a third: besides the signal of
+    the lane, the script passes on one, not two."""
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    run_dir = Path(manager.describe(sim)["folder"])
+    manager.write_script(sim, run_dir)
+    prologue = (run_dir / "job.sh").read_text().split("\nset -u\n")[0]
+    probe = tmp_path / "probe.sh"
+    probe.write_text(prologue + "\nset -u\n"
+                     f"kill() {{ echo \"$*\" >> {tmp_path}/signals; }}\n"     # what the script would signal
+                     "sleep 0.2 &\n"
+                     "NF_HELPER=$!\n"
+                     "sleep 0.2 &\n"
+                     "NF_MDRUN=$!\n"
+                     f"echo \"$NF_HELPER $NF_MDRUN\" > {tmp_path}/pids\n"
+                     "nf_stop\n")
+    done = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 143, done.stderr
+    helper, mdrun = (tmp_path / "pids").read_text().split()
+    assert sorted((tmp_path / "signals").read_text().splitlines()) == sorted([f"-TERM {mdrun}", f"-TERM {helper}"])
+    assert (run_dir / "events.tsv").read_text().splitlines()[-1].split("\t")[1:3] == ["job", "killed"]
+    # a command started in the background that the script has not noted yet is signalled too, once
+    (tmp_path / "signals").unlink()
+    probe.write_text(prologue + "\nset -u\n"
+                     f"kill() {{ echo \"$*\" >> {tmp_path}/signals; }}\n"
+                     "sleep 0.2 &\n"
+                     f"echo $! > {tmp_path}/pids\n"
+                     "nf_stop\n")
+    subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=20)
+    assert (tmp_path / "signals").read_text().split() == ["-TERM", (tmp_path / "pids").read_text().strip()]

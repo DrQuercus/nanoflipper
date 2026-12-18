@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A fake GROMACS for the tests: ``grompp`` checks its inputs and writes the .tpr, ``mdrun`` writes the outputs of a
-step. Like the real one, mdrun stopped by SIGTERM writes a checkpoint but no final ``<name>.gro``, and exits 1.
+step. Like the real one, mdrun stopped by SIGTERM writes a checkpoint but no final ``<name>.gro``, and exits 1;
+at a third SIGTERM it aborts without a checkpoint.
 
 Environment: FAKE_GMX_SLEEP (seconds a mdrun takes, default 0.05), FAKE_GMX_FAIL (step whose mdrun fails),
 FAKE_GMX_GROMPP_FAIL (step whose grompp fails), FAKE_GMX_STOP (step whose first mdrun stops early, as at a time
@@ -47,8 +48,16 @@ def main():
         if not Path(f"{name}.tpr").is_file():
             print(f"Fatal error: {name}.tpr not found", file=sys.stderr)
             return 1
-        stopped = {"now": False}
-        signal.signal(signal.SIGTERM, lambda *_: stopped.update(now=True))
+        stopped = {"now": False, "signals": 0}
+
+        def on_term(*_):
+            stopped["now"] = True
+            stopped["signals"] += 1
+            if stopped["signals"] >= 3:   # like the real one: a third signal aborts at once, without a checkpoint
+                Path(f"{name}.cpt").unlink(missing_ok=True)
+                os._exit(1)
+
+        signal.signal(signal.SIGTERM, on_term)
         continued = Path(f"{name}.cpt").is_file()
         nsteps, dt = 1000, 0.002
         tpr = json.loads(Path(f"{name}.tpr").read_text())
@@ -92,6 +101,8 @@ def main():
                     timed_out = True
                     break
                 time.sleep(0.02 if duration < 1 else 0.1)
+        if stopped["now"]:
+            time.sleep(0.2)   # the real one takes a moment to stop: signals that follow the first still reach it
         tpr["cpt_nsteps"] = nsteps
         Path(f"{name}.tpr").write_text(json.dumps(tpr))
         if os.environ.get("FAKE_GMX_FAIL") == name:

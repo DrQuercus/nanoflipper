@@ -153,6 +153,7 @@ def test_the_script_of_a_build_is_valid_bash_and_holds_only_checked_values(marti
             path = tmp_path / "job.sh"
             path.write_text(script)
             assert subprocess.run(["bash", "-n", str(path)], capture_output=True).returncode == 0, script
+            assert "$(" not in script.replace("$((", "") and "`" not in script        # see the job script: no command substitution
             assert "export REGISTRY=1\nexport BUILDER=1\nset -u" in script and "nf_stage check" in script
             assert ("#SBATCH --job-name=nf-alice-P1S1" in script) == (lane["type"] == "slurm") and "--gres" not in script
     assert "cp solvated.gro system.gro" in builder.get("protein_in_water").script(

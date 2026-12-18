@@ -28,6 +28,7 @@ STRUCTURE_NAMES = ("step5_input.gro", "step5_charmm2gmx.gro", "step5_charmm2gmx.
                    "conf.gro", "system.gro", "input.gro")
 ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip")
 MAX_INPUT_FOLDERS = 20
+MAX_FOLDERS_SEARCHED = 3000
 HEAVY_SUFFIXES = (".xtc", ".trr", ".cpt", ".tng")
 MAX_IMPORT_FILES = 20_000
 PROGRESS_SECONDS = 15.0     # the log of a running step is read again at most this often
@@ -200,7 +201,11 @@ class Manager:
     def find_inputs(self, root: Path) -> list[dict[str, Any]]:
         """The folders under ``root`` that hold GROMACS inputs (.mdp files), a folder named gromacs first."""
         out = []
+        visited = 0
         for folder, dirs, files in os.walk(root):
+            visited += 1
+            if visited > MAX_FOLDERS_SEARCHED:   # a whole storage is not walked through to look for inputs
+                break
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             depth = len(Path(folder).relative_to(root).parts)
             if depth >= 6:
@@ -544,6 +549,8 @@ class Manager:
         if job["state"] == "running":
             changes["message"] = f"Running {summary['current']}" if summary["current"] else "Running"
         elif job["state"] in TERMINAL:
+            if job["state"] == "failed" and sim.get("kill_requested_at"):
+                job["state"] = "killed"   # stopped while a command was starting: it ended on an error, as asked
             changes.update(status=job["state"], ended_at=job["ended_at"] or time.time(), gpus=[])
             if job["state"] == "completed":
                 changes["message"] = "Completed"
