@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
+import tarfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +20,12 @@ from nanoflipper.lanes import LaneError, LocalLane, Registry, SlurmLane, make_la
 
 ACTIVE = ("launched", "running")
 TERMINAL = ("completed", "failed", "killed")
-STRUCTURE_NAMES = ("step5_input.gro", "step3_input.gro", "conf.gro", "system.gro", "input.gro")
+# The starting structure, when a folder holds several: the names CHARMM-GUI gives first (all-atom, then Martini).
+STRUCTURE_NAMES = ("step5_input.gro", "step5_charmm2gmx.gro", "step5_charmm2gmx.pdb", "step5_input.pdb", "step3_input.gro",
+                   "conf.gro", "system.gro", "input.gro")
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip")
+MAX_INPUT_FOLDERS = 20
+HEAVY_SUFFIXES = (".xtc", ".trr", ".cpt", ".tng")
 MAX_IMPORT_FILES = 20_000
 PROGRESS_SECONDS = 15.0     # the log of a running step is read again at most this often
 RATE_WINDOW = 900.0         # the speed is measured over the last quarter of an hour
@@ -158,19 +166,82 @@ class Manager:
     def detect_inputs(self, folder: Path) -> dict[str, Any]:
         """Guess the starting structure, the topology, the index and the ordered steps of a folder of inputs."""
         names = sorted((p.name for p in folder.iterdir() if p.is_file()), key=jobscript.natural_key)
-        gros = [n for n in names if n.endswith(".gro")]
+        gros = [n for n in names if n.endswith(".gro")] + [n for n in names if n.endswith(".pdb")]
         tops = [n for n in names if n.endswith(".top")]
         mdps = [n for n in names if n.endswith(".mdp") and not n.endswith("mdout.mdp")]
-        structure = next((n for n in STRUCTURE_NAMES if n in gros), gros[0] if len(gros) == 1 else "")
-        topology = "topol.top" if "topol.top" in tops else tops[0] if len(tops) == 1 else ""
+        only_gro = [n for n in gros if n.endswith(".gro")]
+        structure = next((n for n in STRUCTURE_NAMES if n in gros), only_gro[0] if len(only_gro) == 1 else gros[0] if len(gros) == 1 else "")
+        topology = next((n for n in ("topol.top", "system.top") if n in tops), tops[0] if len(tops) == 1 else "")
         details = []
         for mdp in mdps[:jobscript.MAX_STEPS]:
             try:
                 details.append(jobscript.describe_step(mdp[:-4], mdp, (folder / mdp).read_text(errors="replace")))
             except OSError:
                 continue
-        return {"structure": structure, "topology": topology, "index": "index.ndx" if "index.ndx" in names else "",
-                "steps": mdps, "structures": gros, "topologies": tops, "step_details": details}
+        found = {"structure": structure, "topology": topology, "index": "index.ndx" if "index.ndx" in names else "",
+                 "steps": mdps, "structures": gros, "topologies": tops, "step_details": details, "source": "", "maxwarn": 0}
+        readme = folder / "README"
+        if readme.is_file() and mdps:
+            # CHARMM-GUI writes the commands of its protocol in a README: the warnings it lets grompp accept are kept
+            try:
+                text = readme.read_text(errors="replace")[:200_000]
+            except OSError:
+                text = ""
+            if "charmm-gui" in text.lower() or "charmm-gui" in str(folder).lower():
+                found["source"] = "CHARMM-GUI"
+            allowed = [int(n) for n in re.findall(r"-maxwarn\s+(\d+)", text)]
+            if allowed:
+                found["maxwarn"] = min(max(allowed), 20)
+        return found
+
+    def find_inputs(self, root: Path) -> list[dict[str, Any]]:
+        """The folders under ``root`` that hold GROMACS inputs (.mdp files), a folder named gromacs first."""
+        out = []
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            depth = len(Path(folder).relative_to(root).parts)
+            if depth >= 6:
+                dirs[:] = []
+            if any(name.endswith(".mdp") for name in files):
+                found = self.detect_inputs(Path(folder))
+                out.append({"path": folder, "depth": depth, "steps": len(found["steps"]), "structure": found["structure"],
+                            "topology": found["topology"], "source": found["source"]})
+            if len(out) >= MAX_INPUT_FOLDERS:
+                break
+        out.sort(key=lambda item: (Path(item["path"]).name.lower() != "gromacs", item["depth"], item["path"]))
+        return out
+
+    # ------------------------------------------------------------ archives
+    def incoming_file(self, project_uid: str) -> Path:
+        """Where an archive being uploaded is written before it is unpacked."""
+        folder = Path(self.project(project_uid)["dir"]) / "imports"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / f".incoming-{secrets.token_hex(8)}"
+
+    def import_archive(self, project_uid: str, filename: Any, archive: Path) -> dict[str, Any]:
+        """Unpack an uploaded archive (.tgz, .zip…) in the ``imports`` folder of the project and say where its
+        GROMACS inputs are. Only plain files and folders are taken: no link, no path leading out of the folder."""
+        project = self.project(project_uid)
+        name = clean_text(filename, "The name of the archive", required=True).replace("\\", "/").rsplit("/", 1)[-1]
+        suffix = next((s for s in ARCHIVE_SUFFIXES if name.lower().endswith(s)), "")
+        if not suffix:
+            raise ManagerError(f"{name}: an archive is a {', '.join(ARCHIVE_SUFFIXES)} file")
+        stem = re.sub(r"[^A-Za-z0-9._+-]+", "_", name[:-len(suffix)]).strip("._")[:80] or "archive"
+        base = Path(project["dir"]) / "imports"
+        target, n = base / stem, 1
+        while target.exists():
+            n += 1
+            target = base / f"{stem}-{n}"
+        target.mkdir(parents=True)
+        try:
+            count, size, skipped = _unpack(archive, suffix, target, self.config.max_import_bytes)
+        except ManagerError:
+            shutil.rmtree(target, ignore_errors=True)
+            raise
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError, ValueError) as exc:
+            shutil.rmtree(target, ignore_errors=True)
+            raise ManagerError(f"{name} could not be unpacked: {exc}") from exc
+        return {"folder": str(target), "files": count, "bytes": size, "skipped": skipped, "inputs": self.find_inputs(target)}
 
     def _plan_copy(self, source: Path) -> list[tuple[Path, Path]]:
         """The regular files of ``source`` (relative path, real path): links leading outside are left out."""
@@ -546,6 +617,20 @@ class Manager:
                         return files
         return files
 
+    def archive_files(self, project_uid: str, uid: str, trajectories: bool = False) -> list[tuple[Path, str]]:
+        """The files of a run folder to download together, with their names in the archive. Without
+        ``trajectories``: neither the trajectories nor the checkpoints, which are most of the bytes."""
+        run_dir = self.sim_dir(self.project(project_uid), uid)
+        out = []
+        for entry in self.list_files(project_uid, uid):
+            name = Path(entry["path"]).name
+            if name.startswith("#") or name.endswith((".preview.gro", ".preview.tmp.gro")):
+                continue  # backups GROMACS keeps of the files it rewrites, the frame of the 3D preview
+            if not trajectories and name.endswith(HEAVY_SUFFIXES):
+                continue
+            out.append((run_dir / entry["path"], f"{project_uid}-{uid}/{entry['path']}"))
+        return out
+
     def log_tail(self, project_uid: str, uid: str, max_bytes: int = 60_000) -> dict[str, Any]:
         """The end of job.log (what the script, grompp and mdrun printed)."""
         run_dir = self.sim_dir(self.project(project_uid), uid)
@@ -593,6 +678,66 @@ class Manager:
 
 
 __all__ = ["ACTIVE", "EVENTS", "Manager", "ManagerError", "TERMINAL"]
+
+
+def _safe_member(name: str) -> Path | None:
+    """The path of an archive member inside the folder it is unpacked in, or None when it would leave it."""
+    parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".")]
+    if not parts or name.startswith("/") or ".." in parts or any("\0" in part or len(part) > 255 for part in parts):
+        return None
+    if re.match(r"^[A-Za-z]:", parts[0]):
+        return None
+    return Path(*parts)
+
+
+def _unpack(archive: Path, suffix: str, target: Path, limit: int) -> tuple[int, int, int]:
+    """Number of files written, their bytes, and the members left out (links, devices, unsafe paths)."""
+    count = size = skipped = 0
+
+    def write(relative: Path, source: Any) -> None:
+        nonlocal count, size
+        count += 1
+        if count > MAX_IMPORT_FILES:
+            raise ManagerError(f"More than {MAX_IMPORT_FILES} files in this archive: upload the inputs only")
+        path = target / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as out:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)   # what is really written: the sizes an archive announces are not trusted
+                if size > limit:
+                    raise ManagerError(f"This archive unpacks to more than {limit / 1024**3:.0f} GB ([server] max_import_gb): "
+                                       "upload the inputs only, not earlier trajectories")
+                out.write(chunk)
+
+    if suffix == ".zip":
+        with zipfile.ZipFile(archive) as zf:
+            for info in zf.infolist():
+                relative = _safe_member(info.filename)
+                if info.is_dir():
+                    continue
+                if relative is None or (info.external_attr >> 16) & 0o170000 == 0o120000:   # unsafe path, or a link
+                    skipped += 1
+                    continue
+                with zf.open(info) as source:
+                    write(relative, source)
+    else:
+        with tarfile.open(archive) as tar:
+            for member in tar:
+                relative = _safe_member(member.name)
+                if member.isdir():
+                    continue
+                if relative is None or not member.isreg():
+                    skipped += 1
+                    continue
+                source = tar.extractfile(member)
+                if source is None:
+                    skipped += 1
+                    continue
+                write(relative, source)
+    return count, size, skipped
 
 
 class _Samples(list):

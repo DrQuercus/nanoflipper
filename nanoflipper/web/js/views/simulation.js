@@ -151,8 +151,16 @@ export async function mount(ctx, puid, suid) {
     const key = JSON.stringify(list);
     if (key === last.files) return;
     last.files = key;
+    const heavy = /\.(xtc|trr|cpt|tng)$/i;
+    const total = list.reduce((sum, file) => sum + file.size, 0);
+    const light = list.filter((file) => !heavy.test(file.path)).reduce((sum, file) => sum + file.size, 0);
     setChildren(files, list.length
-      ? h('div', { class: 'table-scroll tall' }, h('table', { class: 'data' },
+      ? [h('div', { class: 'toolbar' },
+        h('a', { class: 'btn', href: `${path}/archive`, title: 'Structures, topology, parameters, logs and energies as one zip file' },
+          icon('download'), `Download the results (${fmtSize(light)})`),
+        total > light ? h('a', { class: 'btn', href: `${path}/archive?trajectories=true`, title: 'Everything, trajectories and checkpoints included' },
+          icon('download'), `With the trajectories (${fmtSize(total)})`) : null),
+      h('div', { class: 'table-scroll tall' }, h('table', { class: 'data' },
         h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', { class: 'num' }, 'Size'), h('th', {}, 'Modified'), h('th', {}, ''))),
         h('tbody', {}, list.map((file) => h('tr', {},
           h('td', { class: 'mono' }, h('a', { href: fileUrl(puid, suid, file.path), target: '_blank', rel: 'noopener' }, file.path)),
@@ -160,7 +168,7 @@ export async function mount(ctx, puid, suid) {
           h('td', { class: 'nowrap' }, fmtDate(file.modified_at)),
           h('td', { class: 'actions' },
             STRUCTURES.test(file.path) ? h('a', { class: 'btn small', href: viewerUrl(puid, suid, file.path), target: '_blank', rel: 'noopener' }, icon('cube'), '3D') : null,
-            h('a', { class: 'btn small', href: fileUrl(puid, suid, file.path, true), title: `Download ${file.path}`, 'aria-label': `Download ${file.path}` }, icon('download'))))))))
+            h('a', { class: 'btn small', href: fileUrl(puid, suid, file.path, true), title: `Download ${file.path}`, 'aria-label': `Download ${file.path}` }, icon('download'))))))))]
       : h('div', { class: 'empty' }, 'No file in the run folder.'));
   }
 

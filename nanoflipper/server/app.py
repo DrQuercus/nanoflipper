@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import contextlib
 import mimetypes
+import zipfile
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from nanoflipper import __version__, gmxfiles
 from nanoflipper.config import MOLSTAR_VERSION, Config, load_config
-from nanoflipper.manager import ACTIVE, Manager, ManagerError
+from nanoflipper.manager import ACTIVE, ARCHIVE_SUFFIXES, Manager, ManagerError
 from nanoflipper.scheduler import Scheduler
 from nanoflipper.server import auth as authmod
 from nanoflipper.server.auth import current_user, is_admin, public, require_admin
@@ -21,6 +23,45 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Shown in the browser; anything else of a run folder is downloaded.
 MAX_STRUCTURE_BYTES = 400 * 1024**2   # a .gro of some five million atoms
 TEXT_SUFFIXES = {".gro", ".pdb", ".top", ".itp", ".mdp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".str", ".prm", ".rtf"}
+
+
+class _Chunks:
+    """What zipfile writes, handed over piece by piece: an archive is sent while it is made, never held whole."""
+
+    def __init__(self) -> None:
+        self.parts: list[bytes] = []
+
+    def write(self, data: bytes) -> int:
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data, self.parts = b"".join(self.parts), []
+        return data
+
+
+def zip_stream(files: list[tuple[Path, str]]):
+    """The bytes of a zip archive of ``files`` (path, name in the archive). Text is compressed, the rest stored."""
+    chunks = _Chunks()
+    with zipfile.ZipFile(chunks, "w", allowZip64=True) as archive:
+        for path, name in files:
+            try:
+                info = zipfile.ZipInfo.from_file(path, name)
+                info.compress_type = zipfile.ZIP_DEFLATED if path.suffix.lower() in TEXT_SUFFIXES else zipfile.ZIP_STORED
+                with open(path, "rb") as source, archive.open(info, "w", force_zip64=True) as target:
+                    while True:
+                        block = source.read(1024 * 1024)
+                        if not block:
+                            break
+                        target.write(block)
+                        if chunks.parts:
+                            yield chunks.take()
+            except OSError:
+                continue  # removed since it was listed
+    yield chunks.take()
 
 
 def can_access(user: dict[str, Any], project: dict[str, Any]) -> bool:
@@ -154,7 +195,40 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     @app.get("/api/fs")
     def browse(request: Request, path: str = "") -> dict[str, Any]:
         """Folders of GROMACS inputs the person may import from."""
-        return manager.browse(path, roots_for(current_user(request)))
+        listing = manager.browse(path, roots_for(current_user(request)))
+        if path and not (listing.get("detected") or {}).get("steps"):
+            # no input here: where the inputs are below, to go there in one click (an unpacked archive, a project)
+            listing["inputs"] = manager.find_inputs(Path(listing["path"]))[:5]
+        return listing
+
+    @app.post("/api/projects/{puid}/uploads")
+    async def upload_archive(request: Request, puid: str, name: str) -> dict[str, Any]:
+        """Receive an archive of GROMACS inputs (a CHARMM-GUI .tgz…) as the body of the request and unpack it in
+        the project. Answers where its inputs are, ready for a new simulation."""
+        project_for(request, puid)
+        if not name.lower().endswith(ARCHIVE_SUFFIXES):
+            raise HTTPException(400, f"An archive is a {', '.join(ARCHIVE_SUFFIXES)} file")
+        limit = config.max_import_bytes
+        too_large = HTTPException(413, f"Larger than {limit / 1024**3:.0f} GB ([server] max_import_gb): upload the inputs only")
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            raise too_large
+        incoming = manager.incoming_file(puid)
+        received = 0
+        try:
+            with open(incoming, "wb") as out:
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > limit:
+                        raise too_large
+                    await run_in_threadpool(out.write, chunk)
+            if not received:
+                raise HTTPException(400, "The archive is empty")
+            result = await run_in_threadpool(manager.import_archive, puid, name, incoming)
+        finally:
+            incoming.unlink(missing_ok=True)
+        audit(request, "upload_archive", puid, f"{name}: {result['files']} files")
+        return result
 
     # --------------------------------------------------------- simulations
     @app.post("/api/projects/{puid}/simulations")
@@ -245,6 +319,16 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     def simulation_files(request: Request, puid: str, suid: str) -> list[dict[str, Any]]:
         project_for(request, puid)
         return manager.list_files(puid, suid)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/archive")
+    def simulation_archive(request: Request, puid: str, suid: str, trajectories: bool = False) -> StreamingResponse:
+        """The run folder as a zip file; the trajectories and checkpoints only when asked for."""
+        project_for(request, puid)
+        files = manager.archive_files(puid, suid, trajectories)
+        if not files:
+            raise HTTPException(404, "Nothing to download in this run folder")
+        return StreamingResponse(zip_stream(files), media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="{puid}-{suid}.zip"'})
 
     @app.get("/api/projects/{puid}/simulations/{suid}/file")
     def simulation_file(request: Request, puid: str, suid: str, path: str, download: bool = False) -> FileResponse:

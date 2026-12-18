@@ -10,6 +10,49 @@ export function newSimulationDialog(ctx, project) {
   const form = h('div', {});
   const submit = button('Create and queue', { kind: 'primary', iconName: 'play' });
   let folder = null;      // what /api/fs answered for the folder shown
+  const picker = h('input', { type: 'file', hidden: true, accept: '.tgz,.gz,.zip,.tar,.bz2,.tbz2,.xz,.txz',
+    onchange: () => { if (picker.files[0]) upload(picker.files[0]); picker.value = ''; } });
+  const meter = h('progress', { max: '1', value: '0', hidden: true, style: 'flex: 1; min-width: 120px' });
+  const uploadNote = h('span', { class: 'muted small' }, 'A CHARMM-GUI archive (.tgz) or a .zip of GROMACS inputs; it can also be dropped here.');
+  const uploadButton = button('Upload an archive…', { iconName: 'up', onclick: () => picker.click() });
+  const uploader = h('div', { class: 'row wrap', style: 'margin-bottom: 12px' }, uploadButton, picker, meter, uploadNote);
+
+  /** Sends an archive to the server, which unpacks it in the project, then opens the folder of its inputs. */
+  function upload(file) {
+    error.hidden = true;
+    uploadButton.disabled = true;
+    meter.hidden = false;
+    meter.value = 0;
+    uploadNote.textContent = `Uploading ${file.name}…`;
+    const request = new XMLHttpRequest();
+    request.open('POST', `/api/projects/${project.uid}/uploads?name=${encodeURIComponent(file.name)}`);
+    request.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      meter.value = event.loaded / event.total;
+      if (event.loaded === event.total) uploadNote.textContent = `Unpacking ${file.name}…`;
+    };
+    const done = (message) => {
+      uploadButton.disabled = false;
+      meter.hidden = true;
+      uploadNote.textContent = message || 'A CHARMM-GUI archive (.tgz) or a .zip of GROMACS inputs; it can also be dropped here.';
+    };
+    request.onerror = () => { done(); error.textContent = 'The upload did not reach the server'; error.hidden = false; };
+    request.onload = async () => {
+      if (request.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname + location.hash)}`; return; }
+      let answer = null;
+      try { answer = JSON.parse(request.responseText); } catch (failure) { /* handled below */ }
+      if (request.status !== 200 || !answer) {
+        done();
+        error.textContent = (answer && typeof answer.detail === 'string' && answer.detail) || `The upload failed (${request.status})`;
+        error.hidden = false;
+        return;
+      }
+      done(`${file.name}: ${answer.files} files unpacked in the project.`);
+      titleTouched = false;
+      await open(answer.inputs.length ? answer.inputs[0].path : answer.folder);
+    };
+    request.send(file);
+  }
   let titleTouched = false;
 
   const title = h('input', { id: 'ns-title', type: 'text', autocomplete: 'off', oninput: () => { titleTouched = true; } });
@@ -64,6 +107,7 @@ export function newSimulationDialog(ctx, project) {
     fill(structure, detected.structures, detected.structure);
     fill(topology, detected.topologies, detected.topology);
     index.value = detected.index || '';
+    maxwarn.value = String(detected.maxwarn || 0);
     const details = Object.fromEntries((detected.step_details || []).map((step) => [step.mdp, step]));
     setChildren(stepList, detected.steps.map((name) => {
       const step = details[name];
@@ -103,10 +147,14 @@ export function newSimulationDialog(ctx, project) {
         !folder.folders.length && !folder.files.length ? h('div', { class: 'fs-item file' }, 'Empty folder') : null),
       atRoots ? null : h('div', { class: detected && detected.steps.length ? 'alert info' : 'alert warn', style: 'margin: 10px 0 0' },
         detected && detected.steps.length
-          ? `This folder holds ${detected.steps.length} step${detected.steps.length === 1 ? '' : 's'} (.mdp), `
-            + `${detected.structures.length} structure${detected.structures.length === 1 ? '' : 's'} (.gro) and `
-            + `${detected.topologies.length} topolog${detected.topologies.length === 1 ? 'y' : 'ies'} (.top). It is copied into the project.`
-          : 'No .mdp file here: open the folder that holds the GROMACS inputs (in a CHARMM-GUI archive, its gromacs/ folder).'));
+          ? `${detected.source ? `${detected.source} inputs: ` : 'This folder holds '}${detected.steps.length} step${detected.steps.length === 1 ? '' : 's'} (.mdp), `
+            + `${detected.structures.length} structure${detected.structures.length === 1 ? '' : 's'} and `
+            + `${detected.topologies.length} topolog${detected.topologies.length === 1 ? 'y' : 'ies'} (.top). The folder is copied into the simulation.`
+            + (detected.maxwarn ? ` Its README lets grompp accept ${detected.maxwarn} warning${detected.maxwarn === 1 ? '' : 's'}: the same is set below.` : '')
+          : 'No .mdp file here: open the folder that holds the GROMACS inputs (in a CHARMM-GUI archive, its gromacs/ folder).',
+        (folder.inputs || []).length ? h('div', { style: 'margin-top: 6px' }, 'Inputs found below: ',
+          folder.inputs.map((found) => h('button', { class: 'link-btn', type: 'button', style: 'margin-right: 12px', onclick: () => open(found.path) },
+            `${found.path.slice(folder.path.length + 1)} (${found.steps} step${found.steps === 1 ? '' : 's'})`))) : null));
     browser.querySelector('.fs-path .btn').disabled = atRoots;
     showDetected();
   }
@@ -156,7 +204,13 @@ export function newSimulationDialog(ctx, project) {
       h('div', { class: 'fields' },
         field('Lane', lane, 'ns-lane'), field('GPUs', gpus, 'ns-gpus'), field('CPU threads', cpus, 'ns-cpus'), timeField),
       h('div', { class: 'field check' }, queueNow, h('label', { for: 'ns-queue' }, 'Queue it now'))));
-  modal.body.append(error, browser, form);
+  modal.body.append(error, uploader, browser, form);
+  modal.body.addEventListener('dragover', (event) => { event.preventDefault(); });
+  modal.body.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer && event.dataTransfer.files[0];
+    if (file && !uploadButton.disabled) upload(file);
+  });
   modal.foot.append(button('Cancel', { onclick: modal.close }), submit);
   laneChanged();
   showDetected();
