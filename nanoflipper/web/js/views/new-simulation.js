@@ -1,6 +1,6 @@
 // "New simulation": choose a folder of GROMACS inputs on the shared storage, check what was detected, queue.
 import { api } from '../api.js';
-import { h, setChildren, button, icon, openModal, fmtSize, toast } from '../dom.js';
+import { h, setChildren, button, icon, openModal, fmtSize, fmtSimTime, toast } from '../dom.js';
 
 export function newSimulationDialog(ctx, project) {
   const lanes = ctx.info.lanes;
@@ -25,6 +25,11 @@ export function newSimulationDialog(ctx, project) {
   const queueNow = h('input', { id: 'ns-queue', type: 'checkbox', checked: true,
     onchange: () => { submit.lastChild.textContent = queueNow.checked ? 'Create and queue' : 'Create'; } });
   const stepList = h('div', { class: 'step-pick', role: 'group', 'aria-label': 'Steps' });
+  const length = h('input', { id: 'ns-length', type: 'number', min: '0.001', step: 'any' });
+  const lengthLabel = h('label', { for: 'ns-length' }, 'Length of the last step (ns)');
+  const lengthField = h('div', { class: 'field' }, lengthLabel, length,
+    h('div', { class: 'help' }, 'Simulated time. A long run is cut in jobs that fit under the time limit and follow each other by themselves; it can also be extended later.'));
+  let production = null;  // the last molecular dynamics step of the folder: the one whose length is chosen
   const timeField = field('Time limit', time, 'ns-time', 'Slurm stops the job at this limit; it can then be continued.');
 
   function field(label, input, id, help) {
@@ -59,8 +64,20 @@ export function newSimulationDialog(ctx, project) {
     fill(structure, detected.structures, detected.structure);
     fill(topology, detected.topologies, detected.topology);
     index.value = detected.index || '';
-    setChildren(stepList, detected.steps.map((name) =>
-      h('label', {}, h('input', { type: 'checkbox', value: name, checked: true }), name)));
+    const details = Object.fromEntries((detected.step_details || []).map((step) => [step.mdp, step]));
+    setChildren(stepList, detected.steps.map((name) => {
+      const step = details[name];
+      const what = !step ? '' : step.kind === 'minimization' ? `minimization, up to ${step.nsteps.toLocaleString('en-GB')} steps`
+        : step.time_ps ? fmtSimTime(step.time_ps) : `${step.nsteps.toLocaleString('en-GB')} steps`;
+      return h('label', {}, h('input', { type: 'checkbox', value: name, checked: true }), name,
+        what ? h('span', { class: 'muted', style: 'font-family: var(--font); margin-left: auto' }, what) : null);
+    }));
+    production = [...(detected.step_details || [])].reverse().find((step) => step.kind === 'md' && step.time_ps) || null;
+    lengthField.hidden = !production;
+    if (production) {
+      lengthLabel.textContent = `Length of ${production.name} (ns)`;
+      length.value = String(production.time_ps / 1000);
+    }
   }
 
   async function open(path) {
@@ -106,6 +123,12 @@ export function newSimulationDialog(ctx, project) {
     };
     try {
       if (!body.steps.length) throw new Error('Keep at least one step');
+      if (production && body.steps.includes(production.mdp)) {
+        const wanted = Number(length.value);
+        if (!(wanted > 0)) throw new Error(`Give the length of ${production.name} in nanoseconds`);
+        const nsteps = Math.round((wanted * 1000) / production.dt_ps);
+        if (nsteps !== production.nsteps) body.nsteps = { [production.name]: nsteps };
+      }
       const sim = await api(`/api/projects/${project.uid}/simulations`, { method: 'POST', body });
       modal.close();
       toast(`${sim.uid} created${body.queue ? ' and queued' : ''}`, 'ok');
@@ -127,7 +150,8 @@ export function newSimulationDialog(ctx, project) {
         field('Index file', index, 'ns-index'),
         field('grompp -maxwarn', maxwarn, 'ns-maxwarn', 'Warnings accepted by grompp.')),
       h('div', { class: 'field' }, h('label', {}, 'Steps, run in this order'), stepList,
-        h('div', { class: 'help' }, 'Each step starts from the structure written by the previous one.'))),
+        h('div', { class: 'help' }, 'Each step starts from the structure written by the previous one.')),
+      lengthField),
     h('div', { class: 'section' }, h('h4', {}, 'Where it runs'),
       h('div', { class: 'fields' },
         field('Lane', lane, 'ns-lane'), field('GPUs', gpus, 'ns-gpus'), field('CPU threads', cpus, 'ns-cpus'), timeField),

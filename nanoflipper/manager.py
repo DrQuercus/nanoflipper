@@ -163,8 +163,14 @@ class Manager:
         mdps = [n for n in names if n.endswith(".mdp") and not n.endswith("mdout.mdp")]
         structure = next((n for n in STRUCTURE_NAMES if n in gros), gros[0] if len(gros) == 1 else "")
         topology = "topol.top" if "topol.top" in tops else tops[0] if len(tops) == 1 else ""
+        details = []
+        for mdp in mdps[:jobscript.MAX_STEPS]:
+            try:
+                details.append(jobscript.describe_step(mdp[:-4], mdp, (folder / mdp).read_text(errors="replace")))
+            except OSError:
+                continue
         return {"structure": structure, "topology": topology, "index": "index.ndx" if "index.ndx" in names else "",
-                "steps": mdps, "structures": gros, "topologies": tops}
+                "steps": mdps, "structures": gros, "topologies": tops, "step_details": details}
 
     def _plan_copy(self, source: Path) -> list[tuple[Path, Path]]:
         """The regular files of ``source`` (relative path, real path): links leading outside are left out."""
@@ -227,9 +233,10 @@ class Manager:
 
     def create_simulation(self, project_uid: str, *, title: Any, input_dir: Any, roots: list[Path], structure: Any = "",
                           topology: Any = "", index: Any = None, steps: Any = None, maxwarn: Any = 0, lane: Any = None,
-                          resources: Any = None, created_by: str = "") -> dict[str, Any]:
+                          resources: Any = None, created_by: str = "", nsteps: Any = None) -> dict[str, Any]:
         """A simulation from a folder of GROMACS inputs: the folder is copied into the run folder, the steps are its
-        .mdp files in order (or the ones named)."""
+        .mdp files in order (or the ones named). ``nsteps`` gives another number of MD steps to some of them
+        ({"step7_production": 50000000}): their .mdp is rewritten in the run folder, the original kept beside it."""
         project = self.project(project_uid)
         title = clean_text(title, "The title", required=True)
         source = self.resolve_allowed(input_dir, roots)
@@ -252,11 +259,21 @@ class Manager:
                 raise ManagerError(f"{name!r}: file names hold letters, digits, '.', '_', '+' and '-' only, and no folder")
             if not (source / name).is_file():
                 raise ManagerError(f"{name} is not in {source}")
-        described = []
+        lengths = nsteps if nsteps is not None else {}
+        if not isinstance(lengths, dict) or set(lengths) - {m[:-4] for m in mdps}:
+            raise ManagerError("nsteps gives a number of MD steps to steps of this simulation, by their names")
+        described, rewritten = [], {}
         for mdp in mdps:
             if not mdp.endswith(".mdp"):
                 raise ManagerError(f"{mdp}: a step is a .mdp file")
-            step = jobscript.describe_step(mdp[:-4], mdp, (source / mdp).read_text(errors="replace"))
+            text = (source / mdp).read_text(errors="replace")
+            if mdp[:-4] in lengths:
+                wanted = lengths[mdp[:-4]]
+                if isinstance(wanted, bool) or not isinstance(wanted, int) or not 1 <= wanted <= 10**12:
+                    raise ManagerError(f"nsteps of {mdp[:-4]} must be a whole number of MD steps")
+                rewritten[mdp] = (text, gmxfiles.set_mdp_option(text, "nsteps", str(wanted)))
+                text = rewritten[mdp][1]
+            step = jobscript.describe_step(mdp[:-4], mdp, text)
             if step["nsteps"] < 0:
                 raise ManagerError(f"{mdp}: nsteps = -1 never ends; give a number of steps")
             if (source / f"{step['name']}.gro").exists():
@@ -281,6 +298,9 @@ class Manager:
                     target = run_dir / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(real, target)
+                for mdp, (original, changed) in rewritten.items():
+                    (run_dir / f"{mdp}.orig").write_text(original)
+                    (run_dir / mdp).write_text(changed)
             except OSError as exc:
                 self.db.delete_simulation(project_uid, sim["uid"])
                 shutil.rmtree(run_dir, ignore_errors=True)
@@ -299,6 +319,36 @@ class Manager:
                 raise ManagerError(f"Lane '{sim['lane']}' no longer exists", 409)
             self.db.update_simulation(project_uid, uid, status="queued", queued_at=time.time(), ended_at=None, error="",
                                       message="Queued", kill_requested_at=None, pid=None, cluster_job_id=None, gpus=[])
+            return self.simulation(project_uid, uid)
+
+    def extend(self, project_uid: str, uid: str, time_ns: Any) -> dict[str, Any]:
+        """Make the last step of a completed simulation run ``time_ns`` longer, and queue it: mdrun continues from
+        its last checkpoint and appends to its files."""
+        with self.lock:
+            sim = self.simulation(project_uid, uid)
+            if sim["status"] != "completed":
+                raise ManagerError(f"{project_uid}/{uid} is {sim['status']}: a simulation is extended once it is completed", 409)
+            if isinstance(time_ns, bool) or not isinstance(time_ns, (int, float)) or not 0 < time_ns <= 1e6:
+                raise ManagerError("time_ns is the simulated time to add, in nanoseconds")
+            if sim["lane"] not in self.lanes:
+                raise ManagerError(f"Lane '{sim['lane']}' no longer exists", 409)
+            spec = sim["spec"]
+            last = spec["steps"][-1]
+            if last.get("kind") != "md" or not last.get("dt_ps"):
+                raise ManagerError(f"The last step ({last['name']}) is not molecular dynamics: nothing to extend")
+            run_dir = self.sim_dir(self.project(project_uid), uid)
+            if not (run_dir / f"{last['name']}.tpr").is_file() or not (run_dir / f"{last['name']}.cpt").is_file():
+                raise ManagerError(f"{last['name']}.tpr or {last['name']}.cpt is no longer in the run folder: it cannot continue")
+            added = max(1, round(time_ns * 1000 / last["dt_ps"]))
+            last["nsteps"] = int(last["nsteps"]) + added
+            last["time_ps"] = round(last["nsteps"] * last["dt_ps"], 6)
+            (run_dir / f"{last['name']}.extend").write_text(f"{last['time_ps']:.6f}\n")   # the new end, read by the job
+            jobscript.mark_extended(run_dir, last["name"])
+            steps = [{**step, **({"state": "pending"} if step["name"] == last["name"] else {})}
+                     for step in jobscript.summarize(jobscript.read_events(run_dir), spec["steps"])["steps"]]
+            self.db.update_simulation(project_uid, uid, spec=spec, steps=steps, status="queued", queued_at=time.time(),
+                                      ended_at=None, error="", kill_requested_at=None, pid=None, cluster_job_id=None, gpus=[],
+                                      message=f"Queued: {last['name']} extended to {last['time_ps'] / 1000:g} ns")
             return self.simulation(project_uid, uid)
 
     def kill(self, project_uid: str, uid: str) -> dict[str, Any]:
@@ -360,11 +410,32 @@ class Manager:
             else:
                 where = f" in step {summary['stopped_at']}" if summary["stopped_at"] else ""
                 changes.update(message="Failed" + where, error=f"The job failed{where} (exit code {job['exit_code']}): see the log")
+            if job["state"] != "completed" and self._continues(sim, job, summary, run_dir):
+                changes.update(status="queued", queued_at=time.time(), ended_at=None, error="", pid=None, cluster_job_id=None,
+                               message=f"Continuing {summary['stopped_at']} in a new job (launch {(sim.get('launches') or 0) + 1})")
         changes = {k: v for k, v in changes.items() if sim.get(k) != v}
         if changes:
             self.db.update_simulation(sim["project_uid"], sim["uid"], **changes)
             sim = {**sim, **changes}
         return sim
+
+    def _continues(self, sim: dict[str, Any], job: dict[str, Any], summary: dict[str, Any], run_dir: Path) -> bool:
+        """Does a simulation whose job just ended go on in a new job? Yes when the job stopped at its time limit
+        (mdrun -maxh, or Slurm's own limit) and the simulation moved forward during it."""
+        limit = self.config.max_launches
+        if limit <= 0 or (sim.get("launches") or 0) >= limit or sim.get("kill_requested_at") or not summary["stopped_at"]:
+            return False
+        if job["exit_code"] != jobscript.EXIT_INCOMPLETE:
+            lane = self.lanes.get(sim["lane"])
+            # stopped by a signal nobody asked for here: only Slurm's time limit is a reason to go on
+            if job["state"] != "killed" or lane is None or "TIMEOUT" not in lane.end_reason(sim):
+                return False
+        if summary["advanced"] > 0:
+            return True
+        try:  # the checkpoint of the interrupted step was written during this job
+            return (run_dir / f"{summary['stopped_at']}.cpt").stat().st_mtime > (sim.get("launched_at") or 0)
+        except OSError:
+            return False
 
     def _with_speeds(self, steps: list[dict[str, Any]], before: list[dict[str, Any]], run_dir: Path) -> list[dict[str, Any]]:
         """The steps with the speed GROMACS reported at the end of each (read once from its log)."""

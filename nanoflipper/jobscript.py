@@ -22,11 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nanoflipper.config import LaneConfig
+from nanoflipper.config import LaneConfig, time_to_seconds
 
 SCRIPT, EVENTS, LOG = "job.sh", "events.tsv", "job.log"
 PREVIEW_SECONDS = 60        # how often the job looks for a newer checkpoint to show
 CHECKPOINT_MINUTES = 5      # mdrun -cpt
+MIN_SLICE_SECONDS = 60      # a step is not started in a job that has less than this left
 EXIT_INCOMPLETE = 75  # a step stopped before its end (killed, time limit): the simulation can be continued
 STEP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
@@ -126,6 +127,15 @@ def slurm_header(lane: LaneConfig, job_name: str, run_dir: Path, resources: dict
     return lines
 
 
+def time_limit(lane: LaneConfig, resources: dict[str, Any]) -> tuple[int, int]:
+    """The seconds a job may last (0: no limit) and the margin kept at its end: mdrun is told to stop that long
+    before the limit, so that it writes its checkpoint itself instead of being killed by Slurm."""
+    text = resources.get("time") or (lane.time_limit if lane.type == "slurm" else "")
+    limit = time_to_seconds(text) if text else 0
+    margin = int(min(max(120, 0.02 * limit), 900, 0.3 * limit))
+    return limit, margin
+
+
 def job_name(sim: dict[str, Any]) -> str:
     """nf-<person>-P1S3: whose job it is, readable in squeue (the service account submits for everybody)."""
     user = re.sub(r"[^A-Za-z0-9_-]", "_", sim.get("created_by") or "")[:24] or "local"
@@ -170,6 +180,8 @@ NF_REF=%(structure)s
 NF_TOP=%(topology)s
 NF_NDX=%(index)s
 NF_MAXWARN=%(maxwarn)d
+NF_LIMIT=%(limit)d     # seconds this job may last (0: no limit), and what is kept at the end to finish cleanly
+NF_MARGIN=%(margin)d
 
 # While mdrun runs, its newest checkpoint is turned into NAME.preview.gro for the 3D view: one frame, read in a
 # moment, molecules made whole. Nothing here can stop the step: every failure is ignored.
@@ -192,6 +204,13 @@ nf_preview() {
 # nf_step NAME MDP STRUCTURE [CHECKPOINT]: grompp then mdrun, skipped when NAME.gro exists, continued from NAME.cpt
 nf_step() {
   local name=$1 mdp=$2 conf=$3 cpt=${4:-}
+  if [ -f "$name.extend" ] && [ -f "$name.tpr" ]; then
+    # the step was asked to run longer: its end is moved, its final structure set aside, and mdrun continues
+    echo "== step $name is extended to $(cat "$name.extend") ps"
+    nf_gmx convert-tpr -s "$name.tpr" -until "$(cat "$name.extend")" -o "$name.tpr"
+    if [ -f "$name.gro" ]; then mv -f "$name.gro" "$name.before-extension.gro"; fi
+    rm -f "$name.extend"
+  fi
   if [ -f "$name.gro" ]; then
     nf_event step skipped "$name"
     return 0
@@ -204,10 +223,21 @@ nf_step() {
     if [ -n "$cpt" ] && [ -f "$cpt" ]; then args+=(-t "$cpt"); fi
     nf_gmx grompp "${args[@]}"
   fi
+  local maxh=()
+  if [ "$NF_LIMIT" -gt 0 ]; then
+    # mdrun stops by itself before the time limit of the job, with a checkpoint: the simulation continues in a new job
+    local left=$(( NF_LIMIT - NF_MARGIN - SECONDS ))
+    if [ "$left" -lt %(min_slice)d ]; then
+      nf_event step incomplete "$name"
+      echo "== no time left in this job for step $name: it continues in the next one"
+      exit %(incomplete)d
+    fi
+    maxh=(-maxh "$(awk -v s="$left" 'BEGIN { printf "%%.5f", s / 3600 / 0.99 }')")
+  fi
   nf_preview "$name" &
   local preview=$!
   # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
-  %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+  %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
   local code=0
   wait $! || code=$?
   kill "$preview" 2>/dev/null || true
@@ -219,7 +249,7 @@ nf_step() {
     nf_event step completed "$name"
   else
     nf_event step incomplete "$name"
-    echo "== step $name stopped before its end: queue the simulation again to continue from $name.cpt"
+    echo "== step $name stopped before its end: it continues from $name.cpt in the next job"
     exit %(incomplete)d
   fi
 }
@@ -246,6 +276,7 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
     environment = "\n".join(part for part in (registry_lines.strip("\n"), lane.setup) if part.strip()) or ":"
+    limit, margin = time_limit(lane, resources)
     # a checkpoint every few minutes: less is lost when a job dies, and the 3D preview follows the run
     mdrun_flags = lane.mdrun_flags if "-cpt" in lane.mdrun_flags.split() else f"-cpt {CHECKPOINT_MINUTES} {lane.mdrun_flags}".strip()
     lines = ["#!/bin/bash"]
@@ -256,7 +287,7 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     body = BODY % {
         "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
         "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "threads": int(resources["num_cpus"]),
-        "preview_seconds": PREVIEW_SECONDS,
+        "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
     }
@@ -276,6 +307,12 @@ def mark_launch(run_dir: Path, number: int, lane: str) -> None:
     """Written by the server before each submission: the job states that follow belong to this launch."""
     with open(run_dir / EVENTS, "a") as fh:
         fh.write(f"{int(time.time())}\tlaunch\t{number}\t{lane}\n")
+
+
+def mark_extended(run_dir: Path, step: str) -> None:
+    """Written by the server when a finished step is asked to run longer."""
+    with open(run_dir / EVENTS, "a") as fh:
+        fh.write(f"{int(time.time())}\tstep\textended\t{step}\n")
 
 
 def read_events(run_dir: Path) -> list[Event]:
@@ -301,12 +338,19 @@ def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any
     job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None}
     states = {step["name"]: "pending" for step in steps}
     times: dict[str, dict[str, float]] = {}
+    advanced = 0  # steps finished by the current launch
     for i, event in enumerate(events):
+        if event.kind == "launch":
+            advanced = 0
         if event.kind == "step" and event.detail in states:
             if event.state in ("skipped", "completed"):
                 states[event.detail] = "completed"
+                advanced += event.state == "completed"
             elif event.state in ("running", "incomplete"):
                 states[event.detail] = event.state
+            elif event.state == "extended":   # written by the server: the step has more to run
+                states[event.detail] = "pending"
+                times.pop(event.detail, None)
             if event.state == "running":
                 times.setdefault(event.detail, {}).setdefault("started_at", event.at)
             elif event.state == "completed":
@@ -325,6 +369,6 @@ def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any
                 states[name] = "incomplete" if job["state"] == "killed" else "failed"
     out_steps = [{**step, "state": states[step["name"]], **times.get(step["name"], {})} for step in steps]
     done = sum(1 for s in out_steps if s["state"] == "completed")
-    return {"job": job, "steps": out_steps, "progress": done / len(out_steps) if out_steps else 0.0,
+    return {"job": job, "steps": out_steps, "progress": done / len(out_steps) if out_steps else 0.0, "advanced": advanced,
             "current": next((s["name"] for s in out_steps if s["state"] == "running"), None),
             "stopped_at": next((s["name"] for s in out_steps if s["state"] in ("incomplete", "failed")), None)}

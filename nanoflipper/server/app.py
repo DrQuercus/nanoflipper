@@ -162,14 +162,14 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         project_for(request, puid)
         user = current_user(request)
         unknown = set(body) - {"title", "input_dir", "structure", "topology", "index", "steps", "maxwarn", "lane",
-                               "resources", "queue"}
+                               "resources", "queue", "nsteps"}
         if unknown:
             raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
         sim = manager.create_simulation(
             puid, title=body.get("title"), input_dir=body.get("input_dir"), roots=roots_for(user),
             structure=body.get("structure") or "", topology=body.get("topology") or "", index=body.get("index"),
             steps=body.get("steps"), maxwarn=body.get("maxwarn", 0), lane=body.get("lane"),
-            resources=body.get("resources"), created_by=user.get("username") or "")
+            resources=body.get("resources"), created_by=user.get("username") or "", nsteps=body.get("nsteps"))
         audit(request, "create_simulation", f"{puid}/{sim['uid']}", f"{sim['title']} from {sim['spec']['imported_from']}")
         if body.get("queue"):
             sim = manager.queue(puid, sim["uid"])
@@ -180,13 +180,22 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     @app.get("/api/projects/{puid}/simulations/{suid}")
     def get_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
         project_for(request, puid)
-        return manager.describe(manager.sync(manager.simulation(puid, suid)))  # what the job wrote since the last round
+        return manager.describe(manager.simulation(puid, suid))
 
     @app.post("/api/projects/{puid}/simulations/{suid}/queue")
     def queue_simulation(request: Request, puid: str, suid: str) -> dict[str, Any]:
         project_for(request, puid)
         sim = manager.queue(puid, suid)
         audit(request, "queue_simulation", f"{puid}/{suid}", sim["lane"])
+        scheduler.wake()
+        return manager.describe(sim)
+
+    @app.post("/api/projects/{puid}/simulations/{suid}/extend")
+    def extend_simulation(request: Request, puid: str, suid: str, body: dict = Body(...)) -> dict[str, Any]:
+        """Run the last step of a completed simulation ``time_ns`` longer."""
+        project_for(request, puid)
+        sim = manager.extend(puid, suid, body.get("time_ns"))
+        audit(request, "extend_simulation", f"{puid}/{suid}", f"+{body.get('time_ns')} ns")
         scheduler.wake()
         return manager.describe(sim)
 

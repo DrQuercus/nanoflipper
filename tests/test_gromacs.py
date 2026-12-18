@@ -9,6 +9,7 @@ import pytest
 
 import toy_bilayer
 from conftest import make_config, new_simulation, run_until
+from nanoflipper import gmxfiles, jobscript
 from nanoflipper.manager import Manager
 from nanoflipper.scheduler import Scheduler
 
@@ -89,3 +90,37 @@ def test_an_error_of_grompp_fails_the_step_and_shows_in_the_log(manager, tmp_pat
     sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"), timeout=120)
     assert sim["status"] == "failed" and sim["steps"][0]["state"] == "failed" and "step1_em" in sim["error"]
     assert "does not match" in manager.log_tail("P1", sim["uid"])["text"]
+
+
+def test_a_run_cut_by_the_time_limit_reaches_its_end_in_several_jobs(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(jobscript, "MIN_SLICE_SECONDS", 1)
+    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=100_000)
+    sim = new_simulation(manager, inputs, resources={"num_cpus": 2, "num_gpus": 0, "time": "0:05"})   # 5 s per job
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed", "killed"), timeout=600)
+    assert sim["status"] == "completed" and sim["launches"] >= 2, manager.log_tail("P1", sim["uid"])["text"]
+    folder = run_dir(manager, sim)
+    log = (folder / "step3_npt.log").read_text(errors="replace")
+    assert log.count("Restarting from checkpoint") >= 1 and (folder / "step3_npt.gro").is_file()
+    assert gmxfiles.read_log(folder / "step3_npt.log")["step"] == 100_000
+    # one continuous series of energies, whatever the number of jobs
+    energies = manager.step_energies("P1", sim["uid"], "step3_npt", ["Temperature"])
+    assert energies["frames"] == 101 and energies["times"][-1] == 2000.0
+    assert energies["times"] == sorted(set(energies["times"]))
+
+
+def test_a_completed_run_is_extended_with_the_real_tools(manager, tmp_path):
+    inputs = toy_bilayer.write(tmp_path / "inputs" / "bilayer", production_steps=2000)   # 40 ps
+    sim = new_simulation(manager, inputs, resources={"num_cpus": 2, "num_gpus": 0})
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"), timeout=180)
+    assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
+    sim = manager.extend("P1", sim["uid"], 0.06)                                         # 60 ps more
+    assert sim["steps"][-1]["nsteps"] == 5000
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"), timeout=180)
+    assert sim["status"] == "completed" and sim["launches"] == 2, manager.log_tail("P1", sim["uid"])["text"]
+    folder = run_dir(manager, sim)
+    assert gmxfiles.read_log(folder / "step3_npt.log")["step"] == 5000
+    assert "Restarting from checkpoint" in (folder / "step3_npt.log").read_text(errors="replace")
+    assert (folder / "step3_npt.gro").is_file() and (folder / "step3_npt.before-extension.gro").is_file()
+    assert manager.step_energies("P1", sim["uid"], "step3_npt", ["Temperature"])["last_time"] == 100.0

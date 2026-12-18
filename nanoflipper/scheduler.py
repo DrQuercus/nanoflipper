@@ -14,6 +14,7 @@ from nanoflipper.manager import ACTIVE, Manager
 log = logging.getLogger("nanoflipper.scheduler")
 
 LAUNCH_GRACE = 20.0   # seconds a job has to appear on its lane and write its first event
+STARTING_INTERVAL = 0.5
 REPORT_GRACE = 10.0   # seconds a job that left its lane has to show its last event (shared storage can lag)
 
 
@@ -50,7 +51,9 @@ class Scheduler:
                 self.tick()
             except Exception:  # pragma: no cover - keep the loop alive
                 log.error("Scheduler error:\n%s", traceback.format_exc())
-            self._wake.wait(self.interval)
+            # a job that was just launched reports within a moment: looked at sooner, to show it running
+            starting = bool(self.manager.db.list_simulations(statuses=("launched",)))
+            self._wake.wait(min(self.interval, STARTING_INTERVAL) if starting else self.interval)
             self._wake.clear()
 
     def tick(self) -> None:

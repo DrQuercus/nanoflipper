@@ -51,8 +51,9 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: stopped.update(now=True))
         continued = Path(f"{name}.cpt").is_file()
         nsteps, dt = 1000, 0.002
+        tpr = json.loads(Path(f"{name}.tpr").read_text())
         try:
-            for line in Path(json.loads(Path(f"{name}.tpr").read_text())["mdp"]).read_text().splitlines():
+            for line in Path(tpr["mdp"]).read_text().splitlines():
                 key, _, value = line.split(";")[0].partition("=")
                 if key.strip() == "nsteps":
                     nsteps = int(value)
@@ -60,28 +61,45 @@ def main():
                     dt = float(value)
         except (OSError, ValueError, KeyError):
             pass
-        duration = float(os.environ.get("FAKE_GMX_SLEEP", "0.05"))
+        first = nsteps                      # the steps of the .mdp take FAKE_GMX_SLEEP seconds
+        if tpr.get("until_ps"):             # gmx convert-tpr -until moved the end
+            nsteps = round(float(tpr["until_ps"]) / dt)
+        duration = float(os.environ.get("FAKE_GMX_SLEEP", "0.05")) * nsteps / first
+        done = 0.0                          # the share of the run a checkpoint holds
+        if continued:
+            try:
+                done = float(Path(f"{name}.cpt").read_text()) * tpr.get("cpt_nsteps", nsteps) / nsteps
+            except ValueError:
+                done = 0.0
+        maxh = option(args, "-maxh")
+        deadline = time.time() + float(maxh) * 3600 * 0.99 if maxh else None
         started = time.time()
+        timed_out = False
         with open(f"{name}.log", "a") as log:
             log.write(f"fake mdrun {name}{' (continued from the checkpoint)' if continued else ''}\n"
                       "Started mdrun on rank 0 Fri Dec 18 08:02:24 2026\n\n")
-            Path(f"{name}.cpt").write_text("checkpoint\n")
+            share = done
             while not stopped["now"]:
-                share = min(1.0, (time.time() - started) / duration) if duration > 0 else 1.0
+                share = min(1.0, done + (time.time() - started) / duration) if duration > 0 else 1.0
+                Path(f"{name}.cpt").write_text(f"{share}\n")
                 step = int(nsteps * share)
                 log.write(f"           Step           Time\n{step:15d}{step * dt:15.5f}\n\n   Energies (kJ/mol)\n"
                           "      Potential    Temperature\n   -1.00000e+04    3.00000e+02\n\n")
                 log.flush()
                 if share >= 1.0:
                     break
+                if deadline is not None and time.time() >= deadline:
+                    timed_out = True
+                    break
                 time.sleep(0.02 if duration < 1 else 0.1)
+        tpr["cpt_nsteps"] = nsteps
+        Path(f"{name}.tpr").write_text(json.dumps(tpr))
         if os.environ.get("FAKE_GMX_FAIL") == name:
             print("Fatal error: 3 particles communicated to PME rank 0 are more than 2/3 times the cut-off out of the "
                   "domain decomposition cell", file=sys.stderr)
             return 1
-        Path(f"{name}.cpt").write_text("checkpoint\n")
         Path(f"{name}.edr").write_text("energies\n")
-        if stopped["now"] or (os.environ.get("FAKE_GMX_STOP") == name and not continued):
+        if stopped["now"] or timed_out or (os.environ.get("FAKE_GMX_STOP") == name and not continued):
             print("Received the TERM signal, stopping within 100 steps" if stopped["now"] else
                   "Run time exceeded 0.99 hours, will terminate the run", file=sys.stderr)
             return 1 if stopped["now"] else 0  # checked with GROMACS 2026.3: 1 after a signal, 0 after -maxh
@@ -90,6 +108,14 @@ def main():
             log.write("                 (ns/day)    (hour/ns)\nPerformance:      123.456        0.194\n"
                       "Finished mdrun on rank 0 Fri Dec 18 08:02:31 2026\n")
         print(f"gmx mdrun (fake): {name} finished", file=sys.stderr)
+        return 0
+    if args[0] == "convert-tpr":  # a later end for a run
+        source, target = Path(option(args, "-s")), Path(option(args, "-o"))
+        if not source.is_file() or option(args, "-until") is None:
+            print("Fatal error: convert-tpr needs -s and -until", file=sys.stderr)
+            return 1
+        target.write_text(json.dumps({**json.loads(source.read_text()), "until_ps": float(option(args, "-until"))}))
+        print(f"gmx convert-tpr (fake): {target} now ends at {option(args, '-until')} ps", file=sys.stderr)
         return 0
     if args[0] == "trjconv":  # one frame out of a checkpoint
         source, target = Path(option(args, "-f")), Path(option(args, "-o"))

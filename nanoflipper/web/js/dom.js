@@ -165,7 +165,8 @@ export function formDialog(title, { fields, submitLabel = 'Save', onSubmit }) {
   const inputs = {};
   const form = h('form', {}, error, fields.map((field) => {
     const id = `f-${field.name}`;
-    const common = { id, name: field.name, required: field.required, placeholder: field.placeholder };
+    const common = { id, name: field.name, required: field.required, placeholder: field.placeholder,
+      step: field.type === 'number' ? 'any' : null, min: field.type === 'number' ? '0' : null };
     const input = field.type === 'textarea' ? h('textarea', { ...common, rows: 3 })
       : h('input', { ...common, type: field.type || 'text', autocomplete: 'off', spellcheck: 'false' });
     input.value = field.value ?? '';

@@ -183,9 +183,34 @@ def test_grompp_warnings_fail_the_step(make_manager, inputs, monkeypatch):
     assert sim["status"] == "failed" and [s["state"] for s in sim["steps"]] == ["failed", "pending", "pending"]
 
 
-def test_a_step_stopped_early_is_continued_from_its_checkpoint(make_manager, inputs, monkeypatch, tmp_path):
+def step_calls(tmp_path: Path) -> list[tuple[str, str]]:
+    """(command, step) of each grompp, mdrun and convert-tpr call, in order."""
+    out = []
+    for call in gmx_calls(tmp_path):
+        args = call["args"]
+        if args[0] == "mdrun":
+            out.append(("mdrun", args[args.index("-deffnm") + 1]))
+        elif args[0] in ("grompp", "convert-tpr"):
+            out.append((args[0], args[args.index("-o") + 1][:-4]))
+    return out
+
+
+def test_a_step_stopped_early_continues_by_itself_in_a_new_job(make_manager, inputs, monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_GMX_STOP", "step2_nvt")  # as at the time limit: checkpoint written, no final structure
     manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed" and sim["launches"] == 2 and not sim["error"]
+    assert step_calls(tmp_path) == [
+        ("grompp", "step1_em"), ("mdrun", "step1_em"), ("grompp", "step2_nvt"), ("mdrun", "step2_nvt"),
+        ("mdrun", "step2_nvt"),                       # second job: step 1 skipped, step 2 continued without grompp
+        ("grompp", "step10_npt"), ("mdrun", "step10_npt")]
+
+
+def test_without_automatic_continuation_the_person_queues_it_again(make_manager, inputs, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_GMX_STOP", "step2_nvt")
+    manager = make_manager(quotas={"max_launches": 0})
     sim = new_simulation(manager, inputs)
     manager.queue("P1", sim["uid"])
     sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
@@ -194,11 +219,103 @@ def test_a_step_stopped_early_is_continued_from_its_checkpoint(make_manager, inp
     manager.queue("P1", sim["uid"])
     sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
     assert sim["status"] == "completed" and sim["launches"] == 2
-    calls = [c["args"] for c in gmx_calls(tmp_path)]
-    assert [(c[0], c[c.index("-deffnm") + 1] if "-deffnm" in c else c[c.index("-o") + 1]) for c in calls] == [
-        ("grompp", "step1_em.tpr"), ("mdrun", "step1_em"), ("grompp", "step2_nvt.tpr"), ("mdrun", "step2_nvt"),
-        ("mdrun", "step2_nvt"),                       # second launch: step 1 skipped, step 2 continued without grompp
-        ("grompp", "step10_npt.tpr"), ("mdrun", "step10_npt")]
+
+
+def test_a_long_step_is_cut_in_jobs_that_end_before_the_time_limit(make_manager, inputs, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "4")
+    monkeypatch.setattr(jobscript, "MIN_SLICE_SECONDS", 1)
+    manager = make_manager()
+    sim = new_simulation(manager, inputs, steps=["step2_nvt.mdp"], resources={"time": "0:02"})   # 2 s per job
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed", "killed"), timeout=40)
+    assert sim["status"] == "completed" and sim["launches"] >= 2, manager.log_tail("P1", sim["uid"])["text"]
+    runs = [call["args"] for call in gmx_calls(tmp_path) if call["args"][0] == "mdrun"]
+    assert len(runs) == sim["launches"] and all("-maxh" in args for args in runs)
+    assert all(0 < float(args[args.index("-maxh") + 1]) * 3600 <= 2.1 for args in runs)
+    log = manager.log_tail("P1", sim["uid"])["text"]
+    assert "it continues from step2_nvt.cpt in the next job" in log
+
+
+def test_a_job_that_cannot_advance_is_not_launched_again_and_again(make_manager, inputs, monkeypatch, tmp_path):
+    # the limit leaves no time for a step: nothing moves forward, so nothing is submitted a second time
+    manager = make_manager()
+    sim = new_simulation(manager, inputs, resources={"time": "0:30"})   # under the 60 s a step needs
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed", "killed"))
+    assert sim["status"] == "failed" and sim["launches"] == 1 and "stopped before its end" in sim["message"]
+    assert step_calls(tmp_path) == [("grompp", "step1_em")]      # no mdrun was started
+
+
+@pytest.mark.parametrize("reason, continued", [("TIMEOUT|0:0", True), ("CANCELLED by 1000|0:15", False)],
+                         ids=["time limit of Slurm", "cancelled by an administrator"])
+def test_a_job_ended_by_slurm_continues_only_after_a_time_limit(make_manager, inputs, monkeypatch, fakes, tmp_path, reason, continued):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "2")
+    monkeypatch.setenv("FAKE_SACCT", reason)
+    manager = make_manager([SLURM_LANE])
+    sim = new_simulation(manager, inputs, steps=["step2_nvt.mdp"])
+    manager.queue("P1", sim["uid"])
+    scheduler = Scheduler(manager, interval=0.05)
+    run_until(manager, "P1", sim["uid"], ("running",), scheduler=scheduler)
+    wait_for_call(tmp_path, lambda call: call["args"][0] == "mdrun")
+    time.sleep(0.4)
+    os.killpg(json.loads((fakes / "1001.json").read_text())["pid"], signal.SIGTERM)   # what Slurm does to the job
+    if continued:
+        sim = run_until(manager, "P1", sim["uid"], ("completed", "failed", "killed"), scheduler=scheduler)
+        assert sim["status"] == "completed" and sim["launches"] == 2 and sim["cluster_job_id"] == "1002"
+    else:
+        sim = run_until(manager, "P1", sim["uid"], ("killed", "failed", "completed"), scheduler=scheduler)
+        assert sim["status"] == "killed" and sim["launches"] == 1 and "by its lane" in sim["message"]
+
+
+def test_the_length_of_a_step_is_chosen_at_creation(make_manager, inputs):
+    manager = make_manager()
+    found = manager.detect_inputs(inputs)["step_details"]
+    assert [(s["name"], s["kind"], s["nsteps"]) for s in found] == [("step1_em", "minimization", 500), ("step2_nvt", "md", 5000),
+                                                                    ("step10_npt", "md", 50000)]
+    sim = new_simulation(manager, inputs, nsteps={"step10_npt": 2500000})
+    last = sim["steps"][-1]
+    assert last["nsteps"] == 2500000 and last["time_ps"] == 5000.0
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert "nsteps                   = 2500000" in (run_dir / "step10_npt.mdp").read_text()
+    assert (run_dir / "step10_npt.mdp.orig").read_text() == (inputs / "step10_npt.mdp").read_text()
+    assert not (run_dir / "step2_nvt.mdp.orig").exists()
+    for bad in ({"step99": 10}, {"step10_npt": 0}, {"step10_npt": "long"}, {"step10_npt": True}, ["step10_npt"]):
+        with pytest.raises(ManagerError):
+            new_simulation(manager, inputs, nsteps=bad)
+
+
+def test_a_completed_simulation_is_extended(make_manager, inputs, tmp_path):
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    with pytest.raises(ManagerError, match="once it is completed"):
+        manager.extend("P1", sim["uid"], 1)
+    manager.queue("P1", sim["uid"])
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    for bad in (0, -1, "10", True, None):
+        with pytest.raises(ManagerError, match="time_ns"):
+            manager.extend("P1", sim["uid"], bad)
+    sim = manager.extend("P1", sim["uid"], 0.1)       # 100 ps more: 50000 steps of 2 fs
+    assert sim["status"] == "queued" and "extended to 0.2 ns" in sim["message"]
+    assert sim["steps"][-1]["state"] == "pending" and sim["steps"][-1]["nsteps"] == 100000 and sim["spec"]["steps"][-1]["time_ps"] == 200.0
+    assert manager.describe(sim)["progress"] < 1.0
+    sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    assert sim["status"] == "completed" and sim["launches"] == 2 and manager.describe(sim)["progress"] == 1.0
+    assert step_calls(tmp_path)[-2:] == [("convert-tpr", "step10_npt"), ("mdrun", "step10_npt")]
+    convert = [c["args"] for c in gmx_calls(tmp_path) if c["args"][0] == "convert-tpr"][0]
+    assert float(convert[convert.index("-until") + 1]) == 200.0
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert (run_dir / "step10_npt.before-extension.gro").is_file() and (run_dir / "step10_npt.gro").is_file()
+    assert not (run_dir / "step10_npt.extend").exists()
+    assert "continued from the checkpoint" in (run_dir / "step10_npt.log").read_text()
+
+
+def test_only_molecular_dynamics_is_extended(make_manager, inputs):
+    manager = make_manager()
+    sim = new_simulation(manager, inputs, steps=["step1_em.mdp"])
+    manager.queue("P1", sim["uid"])
+    run_until(manager, "P1", sim["uid"], ("completed", "failed"))
+    with pytest.raises(ManagerError, match="not molecular dynamics"):
+        manager.extend("P1", sim["uid"], 1)
 
 
 def test_killing_a_running_simulation_stops_it_and_it_can_continue(make_manager, inputs, monkeypatch):

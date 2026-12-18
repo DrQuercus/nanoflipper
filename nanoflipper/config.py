@@ -233,6 +233,7 @@ class Config:
     max_import_bytes: int = 2 * 1024**3
     auth: AuthConfig = field(default_factory=AuthConfig)
     max_running_per_user: int = 0         # simulations one person runs at once on all the lanes (0 = no limit)
+    max_launches: int = 200               # jobs one simulation may take to reach its end (0: never continued by itself)
     registry_command: str = ""            # prints the shell lines that activate tools: {machine} and {tools} are filled in
     registry_cache_seconds: float = 600.0
     scheduler_interval: float = 2.0
@@ -258,6 +259,20 @@ class Config:
             if lane.name == name:
                 return lane
         raise KeyError(name)
+
+
+def time_to_seconds(text: str) -> int:
+    """A Slurm duration (minutes, minutes:seconds, hours:minutes:seconds, days-hours[:minutes[:seconds]]) in seconds."""
+    days, _, rest = text.rpartition("-")
+    parts = [int(part) for part in rest.split(":")]
+    if days:
+        hours, minutes, seconds = (parts + [0, 0])[:3]
+        return int(days) * 86400 + hours * 3600 + minutes * 60 + seconds
+    if len(parts) == 1:
+        return parts[0] * 60
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
 def _path(value: Any, what: str) -> Path:
@@ -297,9 +312,10 @@ def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Confi
     cfg.scheduler_interval = float(server.get("scheduler_interval", 2.0))
     cfg.auth = AuthConfig.from_dict(data.get("auth", {}) or {})
     quotas = data.get("quotas", {}) or {}
-    if set(quotas) - {"max_running_per_user"}:
-        raise ConfigError("[quotas]: the only key is max_running_per_user")
+    if set(quotas) - {"max_running_per_user", "max_launches"}:
+        raise ConfigError("[quotas]: the keys are max_running_per_user and max_launches")
     cfg.max_running_per_user = _int(quotas.get("max_running_per_user", 0), "[quotas] max_running_per_user", 0, 10_000)
+    cfg.max_launches = _int(quotas.get("max_launches", 200), "[quotas] max_launches", 0, 100_000)
     registry = data.get("registry", {}) or {}
     if set(registry) - {"command", "cache_seconds"}:
         raise ConfigError("[registry]: the keys are command and cache_seconds")
@@ -358,6 +374,7 @@ admins = []                         # CryoPlug accounts that administer nanoflip
 
 [quotas]
 max_running_per_user = 0            # simulations one person runs at once (0 = no limit)
+max_launches = 200                  # jobs a simulation may chain to reach its end, each under the time limit (0 = none)
 
 # [registry]                        # the lab's software registry: prints the shell lines that activate tools
 # command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"

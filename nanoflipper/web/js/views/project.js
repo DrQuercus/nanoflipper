@@ -1,6 +1,6 @@
 // A project: its simulations, and what its owner may change.
 import { api, simPath } from '../api.js';
-import { h, setChildren, button, chip, fmtDate, fmtDuration, runDuration, formDialog, confirmDialog, act, toast } from '../dom.js';
+import { h, setChildren, button, chip, fmtDate, fmtDuration, fmtSimTime, runDuration, formDialog, confirmDialog, act, toast } from '../dom.js';
 import { newSimulationDialog } from './new-simulation.js';
 
 const ACTIVE = ['queued', 'launched', 'running'];
@@ -16,6 +16,21 @@ export function simulationActions(sim, refresh, { small = true } = {}) {
       title: again ? 'Queue it again: completed steps are skipped, the interrupted one continues from its checkpoint'
         : 'Put the simulation in the queue of its lane',
       onclick: async () => { await act(() => api(`${path}/queue`, { method: 'POST' }), `${sim.uid} queued`); await refresh(); },
+    }));
+  }
+  const lastStep = (sim.steps || [])[(sim.steps || []).length - 1];
+  if (sim.status === 'completed' && lastStep && lastStep.kind === 'md' && !small) {
+    buttons.push(button('Extend', {
+      iconName: 'plus', small, title: `Run ${lastStep.name} longer: it continues from its last checkpoint`,
+      onclick: () => formDialog(`Extend ${sim.uid}`, {
+        submitLabel: 'Extend and queue',
+        fields: [{ name: 'time_ns', label: `Time to add to ${lastStep.name} (ns)`, type: 'number', required: true, value: '100',
+          help: `It has run ${fmtSimTime(lastStep.time_ps)}. The run continues from its last checkpoint and its files grow: nothing is started again.` }],
+        onSubmit: async (values) => {
+          await api(`${path}/extend`, { method: 'POST', body: { time_ns: Number(values.time_ns) } });
+          await refresh();
+        },
+      }),
     }));
   }
   if (ACTIVE.includes(sim.status)) {
