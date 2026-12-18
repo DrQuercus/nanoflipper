@@ -1,6 +1,6 @@
 ---
 name: nanoflipper
-description: Run and follow GROMACS molecular dynamics simulations on the lab's Slurm machines through nanoflipper (projects, simulations from CHARMM-GUI or GROMACS inputs, progress, energies, logs). Use when someone asks to launch, check, continue, extend or analyse the state of a simulation.
+description: Build, run, follow and analyse GROMACS molecular dynamics simulations on the lab's Slurm machines through nanoflipper (projects, all-atom scenes with proteins, ligands and bilayers, simulations from CHARMM-GUI or GROMACS inputs, progress, energies, logs, trajectory analyses, replicas). Use when someone asks to build a system, or to launch, check, continue, extend, repeat or analyse a simulation.
 ---
 
 # nanoflipper
@@ -39,13 +39,27 @@ of their recipes. `protein_in_water` (all-atom, GROMACS alone) needs the PDB fil
 along z. `create_build` runs it as a job without GPU. Once it is completed, `get_simulation` gives the folder
 of its inputs and the number of particles: pass that folder to `create_simulation`.
 
-`all_atom_scene` builds an all-atom system (AMBER ff14SB or ff19SB, Lipid21) from a **scene**: proteins placed in
-space, with or without a lipid bilayer, in water with ions.
+`all_atom_scene` builds an all-atom system (AMBER ff14SB or ff19SB, Lipid21, GAFF2 for small molecules) from a
+**scene**: proteins and small molecules placed in space, with or without a lipid bilayer, in water with ions.
 
 - The structures are given by name: `structures: {"gpcr": {"source": "opm", "id": "6cm4"}}`, or `{"path": …}` for a
-  file of the server, or `{"source": "rcsb", "id": …}`. Only proteins are kept: ligands, sugars, bound ions and water
-  are left out, and reported. `inspect_structure` tells what a file holds, where the middle of its molecule is, its
-  size, its disulfide bridges and where its chain is cut for missing residues.
+  file of the server, or `{"source": "rcsb", "id": …}`. Of a protein file only the protein is kept: ligands, sugars,
+  bound ions and water are left out, and reported. `inspect_structure` tells what a file holds, where the middle of
+  its molecule is, its size, its disulfide bridges and where its chain is cut for missing residues.
+- **A small molecule** is a structure of its own: a `.sdf`, `.mol2` or `.pdb` file of the server holding the molecule
+  **with all its hydrogens**, in the protonation state wanted (at most 250 atoms). It gets GAFF2 parameters and
+  AM1-BCC charges during the build. Its net charge is read from the file; when `inspect_structure` reports a charge
+  that is not the molecule's, give it in the recipe: `ligand_charges: {"name of the structure": -1}`. A wrong charge
+  makes the build fail at its first stage. A ligand whose file is in the coordinates of its protein's file (taken
+  from the same complex) is placed in its site, and follows the protein, with
+  `{"structure": "lig", "name": "lig", "attached_to": "name of the protein object"}`. Never invent the coordinates
+  of a ligand or add hydrogens yourself: ask the person for a prepared file. Covalent ligands, metal ions, sugars and
+  nucleic acids are not handled.
+- **Protonation and chain ends** of a protein are options of its structure: `{"path": …, "ph": 7}` names ASP, GLU,
+  HIS, LYS and CYS by the state PROPKA gives them at that pH (an empirical estimate: report the changes it lists, the
+  person decides); `"caps": true` closes the ends left by missing residues with ACE and NME instead of charged ends.
+  `inspect_structure` takes the same options and shows what they change. Without `ph`, histidines are what their name
+  says (HIS becomes HIE).
 - The recipe places them: `objects: [{"structure": "gpcr", "position": [x, y, z], "rotation_deg": [rx, ry, rz]}]`,
   in nanometres and degrees (about x, then y, then z of the scene). The position is where the middle of the molecule
   goes; an object without position stays where its file puts it.
@@ -58,8 +72,26 @@ space, with or without a lipid bilayer, in water with ions.
 
 Packing a bilayer takes from minutes to more than an hour. The box the answer announces is the one after
 equilibration; the system comes out of the build a little larger. The protocol written with the system lets
-restraints go over six equilibration steps (three in water alone) before the production. Force field CHARMM36 and
-ligands are not built here: the person builds those with CHARMM-GUI and imports the archive.
+restraints go over six equilibration steps (three in water alone) before the production. The force field CHARMM36
+is not built here: the person builds with CHARMM-GUI and imports the archive.
+
+## Analysing a trajectory
+
+`analyze_simulation` runs the GROMACS analysis tools on the trajectory of a step as a short job without GPU; it reads
+what is written so far, so a running simulation can be analysed. Wait for it (`wait_for_simulations`), then
+`get_analysis` gives the numbers: RMSD of the backbone (and of the ligands, fitted on the backbone), the most mobile
+residues, the radius of gyration, the thickness of the bilayer (distance between the two phosphate peaks) and the
+area per phospholipid. Each comes over the whole run and over its second half: a drift between the two means the
+system has not settled. The area is the box divided by the phospholipids of a leaflet, so a protein or cholesterol
+in the bilayer is counted with them: say so when you report it. Curves and the film of the trajectory are in the web
+interface, on the page of the analysis.
+
+## Replicas
+
+One trajectory does not tell what is reproducible. `replicate_simulation` creates copies of a simulation from its
+inputs, each drawing its own starting velocities (random seeds fixed in the `.mdp` files are set free, and the answer
+says so; it also says when no step draws velocities, in which case the copies are not independent). Replicas
+multiply the GPU time: ask before queueing them, as for any production run.
 
 ## Rules
 
@@ -69,6 +101,7 @@ ligands are not built here: the person builds those with CHARMM-GUI and imports 
   but it frees a GPU someone waited for.
 - A long run is cut in jobs that fit under the time limit of the lane and follow each other by themselves: several
   launches for one simulation is normal. `extend_simulation` makes a completed run longer from its last checkpoint.
+- An analysis is cheap (no GPU, minutes): it needs no permission. Replicas and builds of large membranes do.
 - Nothing can be deleted from here, and no arbitrary command can be run. If a simulation fails, read its log, explain
   the cause in plain words (grompp errors name the file and the line) and propose a fix; the inputs live in the run
   folder that `get_simulation` gives.
@@ -83,3 +116,6 @@ ligands are not built here: the person builds those with CHARMM-GUI and imports 
   the two halves in `get_energies`). For a membrane, the box sides X and Y give the area: a steady area means the
   bilayer has relaxed.
 - Production: the speed (ns/day) tells when it ends; a sudden drop usually means the machine is shared.
+- Analysis: a backbone RMSD that levels off (same mean over the whole run and its second half) says the protein has
+  settled, not that it is right; one that keeps climbing says it is still moving away from its start. Compare
+  replicas before calling a difference an effect.

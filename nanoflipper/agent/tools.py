@@ -610,6 +610,13 @@ def get_simulation(client: Any, args: Args) -> str:
         times.append(f"ended {when(sim['ended_at'])}")
     lines.append("Times: " + ", ".join(times))
     lines.append(f"Folder: {sim['folder']}")
+    if sim.get("kind") == "analysis":
+        lines.append(f"Analysis of {sim['project_uid']}/{sim.get('parent')}, step {sim['spec'].get('step')}: get_analysis reads its results.")
+    if sim.get("analyses"):
+        lines.append("Analyses: " + ", ".join(f"{one['uid']} ({one['step']}, {one['status']})" for one in sim["analyses"]))
+    if sim.get("replicas"):
+        lines.append(("Replica of " + sim["replica_of"] + "; the others: " if sim.get("replica_of") else "Replicas: ")
+                     + ", ".join(f"{one['uid']} ({one['status']})" for one in sim["replicas"]))
     if sim.get("kind") == "build":
         built = sim.get("built")
         lines.append(f"Built: {built['particles']} particles in a box of {' x '.join(f'{v:g}' for v in built['box_nm'])} nm. "
@@ -652,6 +659,32 @@ def extend_simulation(client: Any, args: Args) -> str:
     sim = client.request("POST", sim_path(project, uid) + "/extend", body={"time_ns": args.number("time_ns", lo=1e-6, hi=1e6)})
     last = sim["steps"][-1]
     return f"{project}/{uid}: {last['name']} now runs to {sim_time(last['time_ps'])}; the simulation is {sim['status']}."
+
+
+@tool("replicate_simulation", "Repeat a simulation as replicas",
+      """Create replicas of a simulation: new simulations from the same inputs and protocol, each in its own run
+      folder and drawing its own starting velocities, to tell what is reproducible from what one run happened to do.
+      Random seeds the .mdp files fix are set to -1 in the copies. The replicas go to the lane of the simulation
+      unless another is named. Any simulation can be repeated, whatever its state.""",
+      {"project": PROJECT, "simulation": SIMULATION,
+       "count": _integer("Number of replicas to create (1 to 20, default 2)"),
+       "lane": _string("Where they run; \"auto\" for the lane with room; the lane of the simulation when left out"),
+       "queue": _boolean("Queue them right away (default false)")},
+      ["simulation"], read_only=False)
+def replicate_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    body: dict[str, Any] = {"count": args.int("count", 2, lo=1, hi=20), "queue": args.bool("queue")}
+    if args.given("lane"):
+        body["lane"] = args.str("lane")
+    made = client.request("POST", sim_path(project, uid) + "/replicas", body=body)
+    sims = made["simulations"]
+    lines = [f"Created {len(sims)} replica(s) of {project}/{uid} on lane {sims[0]['lane']}: "
+             + ", ".join(f"{project}/{sim['uid']} ({sim['status']})" for sim in sims) + "."]
+    lines += [f"Note: {note}." for note in made.get("notes") or []]
+    refs = ", ".join(f'"{project}/{sim["uid"]}"' for sim in sims)
+    lines.append(f"Follow them with wait_for_simulations [{refs}]." if body["queue"]
+                 else "They are not queued: queue_simulation starts each of them.")
+    return "\n".join(lines)
 
 
 @tool("analyze_simulation", "Analyse a simulation",

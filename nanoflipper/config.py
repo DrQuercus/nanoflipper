@@ -222,6 +222,34 @@ class AuthConfig:
         return out
 
 
+NOTIFY_EVENTS = ("completed", "failed", "stopped")
+
+
+@dataclass
+class NotifyConfig:
+    """The [notify] section: a webhook told when a job ends."""
+    webhook_url: str = ""                 # receives a JSON body with a "text" field (Mattermost, Slack, Rocket.Chat…)
+    events: tuple[str, ...] = NOTIFY_EVENTS
+    min_minutes: float = 0.0              # completed jobs that ran less than this are not told (failures always are)
+    timeout: float = 10.0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "NotifyConfig":
+        unknown = set(data) - {"webhook_url", "events", "min_minutes"}
+        if unknown:
+            raise ConfigError(f"[notify]: unknown key(s) {', '.join(sorted(unknown))}")
+        url = _one_line(data.get("webhook_url", ""), "[notify] webhook_url")
+        if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname):
+            raise ConfigError("[notify] webhook_url is an http(s) address")
+        events = data.get("events", list(NOTIFY_EVENTS))
+        if not isinstance(events, list) or not events or set(events) - set(NOTIFY_EVENTS) or len(set(events)) != len(events):
+            raise ConfigError(f"[notify] events is a list among {', '.join(NOTIFY_EVENTS)}")
+        minutes = data.get("min_minutes", 0)
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 <= minutes <= 100_000:
+            raise ConfigError("[notify] min_minutes is a number of minutes, 0 or more")
+        return cls(webhook_url=url, events=tuple(events), min_minutes=float(minutes))
+
+
 @dataclass
 class Config:
     host: str = "127.0.0.1"
@@ -233,6 +261,7 @@ class Config:
     viewer_dir: Path | None = None        # where `nanoflipper fetch-viewer` puts Mol* (default: data_dir/viewer)
     max_import_bytes: int = 2 * 1024**3
     auth: AuthConfig = field(default_factory=AuthConfig)
+    notify: NotifyConfig = field(default_factory=NotifyConfig)
     max_running_per_user: int = 0         # simulations one person runs at once on all the lanes (0 = no limit)
     max_launches: int = 200               # jobs one simulation may take to reach its end (0: never continued by itself)
     registry_command: str = ""            # prints the shell lines that activate tools: {machine} and {tools} are filled in
@@ -291,7 +320,7 @@ def _path(value: Any, what: str) -> Path:
 
 
 def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Config:
-    unknown = set(data) - {"server", "auth", "quotas", "registry", "lanes", "builder"}
+    unknown = set(data) - {"server", "auth", "quotas", "registry", "lanes", "builder", "notify"}
     if unknown:
         raise ConfigError(f"Unknown section(s): {', '.join(sorted(unknown))}")
     server = data.get("server", {}) or {}
@@ -319,6 +348,7 @@ def parse_config(data: dict[str, Any], config_path: Path | None = None) -> Confi
     cfg.max_import_bytes = int(gb * 1024**3)
     cfg.scheduler_interval = float(server.get("scheduler_interval", 2.0))
     cfg.auth = AuthConfig.from_dict(data.get("auth", {}) or {})
+    cfg.notify = NotifyConfig.from_dict(data.get("notify", {}) or {})
     quotas = data.get("quotas", {}) or {}
     if set(quotas) - {"max_running_per_user", "max_launches"}:
         raise ConfigError("[quotas]: the keys are max_running_per_user and max_launches")
@@ -419,6 +449,11 @@ admins = []                         # CryoPlug accounts that administer nanoflip
 max_running_per_user = 0            # simulations one person runs at once (0 = no limit)
 max_launches = 200                  # jobs a simulation may chain to reach its end, each under the time limit (0 = none)
 
+# [notify]                          # a chat channel told when a job ends (Mattermost, Slack, Rocket.Chat…)
+# webhook_url = ""                  # the address of an incoming webhook (a secret); try it with `nanoflipper notify-test`
+# events = ["completed", "failed", "stopped"]    # stopped: by its lane, not by its owner
+# min_minutes = 0                   # completed jobs shorter than this are not told (failures always are)
+
 # [registry]                        # the lab's software registry: prints the shell lines that activate tools
 # command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
 
@@ -430,6 +465,8 @@ gpus = []                           # GPU numbers handed to the jobs ([] = not m
 gmx = "gmx"
 
 # [builder]                         # the builder of systems (protein in water needs GROMACS only)
+# ambertools = true                 # AmberTools is there: enables the all-atom scene editor (packmol-memgen, tleap, antechamber)
+# amber_registry = ["ambertools"]   # its name in the registry (or amber_setup: shell lines that put it in the PATH)
 # martini_dir = "/srv/data/logiciels/martini/3.0.0"   # the Martini 3 .itp files: enables the Martini membrane builder
 # registry = ["insane", "vermouth"] # tools asked to the registry for a build, besides the ones of the lane
 # setup = ""                        # shell lines run before the commands of a build

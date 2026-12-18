@@ -25,11 +25,16 @@ login_url = "http://nrrf-hpc:39500/"     # CryoPlug as people open it: the SAME 
 [quotas]
 max_running_per_user = 2                 # the jobs all run under the service account: the fair share is kept here
 
+# [notify]                               # a chat channel told when a job ends (Mattermost, Slack, Rocket.Chat…)
+# webhook_url = ""                       # the address of an incoming webhook: a secret, keep this file out of git
+# events = ["completed", "failed", "stopped"]   # stopped: by its machine, not by its owner
+# min_minutes = 10                       # completed jobs shorter than this are not told (failures always are)
+
 [registry]                               # the lab registry is readable on nrrf-hpc only
 command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
 
 [builder]                                # the builders of systems; "protein in water" needs GROMACS only
-# ambertools = true                      # to confirm: enables the all-atom scene editor (packmol-memgen, tleap, ParmEd)
+# ambertools = true                      # to confirm: enables the all-atom scene editor (packmol-memgen, tleap, antechamber, ParmEd)
 # amber_registry = ["ambertools"]        # to confirm: its name in the registry
 # amber_python = "python3"               # the Python of AmberTools, which has ParmEd ("amber.python" when compiled from source)
 # amber_setup = ""                       # shell lines run before the commands of these builds

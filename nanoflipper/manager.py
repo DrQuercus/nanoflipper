@@ -22,6 +22,7 @@ from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
 from nanoflipper.jobscript import EVENTS, FILE_RE, LOG, SAFE_PATH_RE, SCRIPT, SpecError
 from nanoflipper.lanes import AUTO, LaneError, LocalLane, Registry, SlurmLane, make_lane
+from nanoflipper.notify import Notifier
 
 ACTIVE = ("launched", "running")
 TERMINAL = ("completed", "failed", "killed")
@@ -37,6 +38,11 @@ PROGRESS_SECONDS = 15.0     # the log of a running step is read again at most th
 RATE_WINDOW = 900.0         # the speed is measured over the last quarter of an hour
 RATE_MIN_SECONDS = 5.0      # and not before the step has been watched this long
 TEXT_LIMIT = 200
+INPUTS = ".inputs"          # the files a simulation was created from, one relative path a line: what a replica copies
+MAX_REPLICAS = 20
+# What a job writes for a step, beside its .mdp: none of it is an input of a replica.
+STEP_PRODUCTS = ("tpr", "gro", "cpt", "edr", "log", "xtc", "trr", "tng", "mdout.mdp", "preview.gro", "preview.tmp.gro",
+                 "before-extension.gro", "extend")
 
 
 class ManagerError(ValueError):
@@ -79,6 +85,7 @@ class Manager:
         self.lanes: dict[str, LocalLane | SlurmLane] = {lane.name: make_lane(lane) for lane in config.lanes}
         self.registry = Registry(config.registry_command, config.registry_cache_seconds)
         self.energies = gmxfiles.EdrCache()
+        self.notifier = Notifier(config.notify, config.public_url)
         self._samples: dict[str, list[tuple[float, int]]] = {}   # running step -> (clock, MD step) read from its log
         self._sampled_at: dict[str, float] = {}
         self._progress_lock = threading.Lock()
@@ -381,19 +388,137 @@ class Manager:
                                             message="Ready to queue")
             run_dir = self.sim_dir(project, sim["uid"])
             try:
-                run_dir.mkdir(parents=True, exist_ok=False)
-                for relative, real in plan:
-                    target = run_dir / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(real, target)
-                for mdp, (original, changed) in rewritten.items():
-                    (run_dir / f"{mdp}.orig").write_text(original)
-                    (run_dir / mdp).write_text(changed)
+                self._write_inputs(run_dir, plan, rewritten)
             except OSError as exc:
                 self.db.delete_simulation(project_uid, sim["uid"])
                 shutil.rmtree(run_dir, ignore_errors=True)
                 raise ManagerError(f"Could not copy the inputs: {exc}", 500) from exc
         return sim
+
+    @staticmethod
+    def _write_inputs(run_dir: Path, plan: list[tuple[Path, Path]], rewritten: dict[str, tuple[str, str]]) -> None:
+        """A new run folder with its inputs, the .mdp files that were changed for it (the originals kept beside
+        them), and the list of what it was given."""
+        run_dir.mkdir(parents=True, exist_ok=False)
+        for relative, real in plan:
+            target = run_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(real, target)
+        for mdp, (original, changed) in rewritten.items():
+            (run_dir / f"{mdp}.orig").write_text(original)
+            (run_dir / mdp).write_text(changed)
+        (run_dir / INPUTS).write_text("".join(f"{relative}\n" for relative, _ in plan))
+
+    # ------------------------------------------------------------ replicas
+    def _inputs(self, run_dir: Path, spec: dict[str, Any]) -> list[tuple[Path, Path]]:
+        """The inputs a simulation was created from, as they stand in its run folder (relative path, real path)."""
+        try:
+            names = [line for line in (run_dir / INPUTS).read_text().splitlines() if line.strip()]
+        except OSError:
+            # a simulation created before the list was kept: the names of the folder it came from, if it is still there
+            source = Path(spec.get("imported_from") or "")
+            if not spec.get("imported_from") or not source.is_dir():
+                raise ManagerError("The list of the inputs of this simulation was not kept and the folder it was imported from "
+                                   "is gone: create the simulation again from its inputs") from None
+            names = [str(relative) for relative, _ in self._plan_copy(source)]
+        products = {SCRIPT, EVENTS, LOG, INPUTS}
+        for step in spec["steps"]:
+            products.update(f"{step['name']}.{suffix}" for suffix in STEP_PRODUCTS)
+            products.add(f"{step['name']}_prev.cpt")
+        root = run_dir.resolve()
+        plan, total = [], 0
+        for name in names:
+            relative = Path(name)
+            if relative.is_absolute() or ".." in relative.parts or name in products:
+                continue
+            real = (run_dir / relative).resolve()
+            if not is_within(real, root) or not real.is_file():
+                raise ManagerError(f"{name}, an input of this simulation, is no longer in its run folder")
+            total += real.stat().st_size
+            if total > self.config.max_import_bytes:
+                raise ManagerError(f"The inputs are larger than {self.config.max_import_bytes / 1024**3:.0f} GB ([server] max_import_gb)")
+            plan.append((relative, real))
+        return plan
+
+    def create_replicas(self, project_uid: str, uid: str, *, count: Any = 1, lane: Any = None, resources: Any = None,
+                        created_by: str = "") -> dict[str, Any]:
+        """New simulations from the inputs of one: the same system and protocol, each with its own run folder. What
+        makes them independent is the velocities GROMACS draws (gen_vel = yes): random seeds an .mdp fixes are set
+        free in the copies, or every replica would repeat the same run."""
+        project = self.project(project_uid)
+        parent = self.simulation(project_uid, uid)
+        spec = parent["spec"]
+        kind = spec.get("kind") or "simulation"
+        if kind != "simulation":
+            raise ManagerError(f"{uid} is {'a build' if kind == 'build' else 'an analysis'}: a simulation is what is repeated")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_REPLICAS:
+            raise ManagerError(f"count is the number of replicas to create, from 1 to {MAX_REPLICAS}")
+        parent_dir = self.sim_dir(project, uid)
+        plan = self._inputs(parent_dir, spec)
+        notes: list[str] = []
+        described, rewritten, draws = [], {}, False
+        for step in spec["steps"]:
+            mdp = step["mdp"]
+            try:
+                text = (parent_dir / mdp).read_text(errors="replace")
+            except OSError:
+                raise ManagerError(f"{mdp} is no longer in the run folder of {uid}") from None
+            changed, freed = text, []
+            for key in ("gen_seed", "ld_seed"):
+                value = gmxfiles.mdp_value(changed, (key,))
+                if value and value != "-1":
+                    changed = gmxfiles.set_mdp_option(changed, key, "-1")
+                    freed.append(f"{key} = {value}")
+            if freed:
+                notes.append(f"{mdp}: {' and '.join(freed)} set to -1, for each replica to draw its own random numbers "
+                             f"(the file as it was is kept as {mdp}.orig)")
+            draws = draws or gmxfiles.mdp_value(changed, ("gen_vel",)).lower() == "yes"
+            one = jobscript.describe_step(step["name"], mdp, changed)
+            if step.get("kind") == "md" and step.get("nsteps") and one["nsteps"] != step["nsteps"]:
+                # the simulation was extended: its replicas run as long as it does now
+                changed = gmxfiles.set_mdp_option(changed, "nsteps", str(int(step["nsteps"])))
+                one = jobscript.describe_step(step["name"], mdp, changed)
+            if changed != text:
+                rewritten[mdp] = (text, changed)
+            described.append(one)
+        if not draws:
+            notes.append("No step draws velocities (gen_vel = yes): every replica starts from the same positions and velocities, "
+                         "so they are not independent starts")
+        root = spec.get("replica_of") or uid
+        family = [other for other in self.db.list_simulations(project_uid) if (other.get("spec") or {}).get("replica_of") == root]
+        number = max([1, *(int(other["spec"].get("replica") or 1) for other in family)])
+        first = self.db.get_simulation(project_uid, root) or parent
+        base = re.sub(r" · replica \d+$", "", first["title"])[:TEXT_LIMIT - 16]
+        if isinstance(resources, dict):
+            wanted = resources
+        else:   # as its parent, on the same lane; the defaults of another lane
+            wanted = dict(parent.get("resources") or {}) if not lane or str(lane) == parent["lane"] else {}
+        lane_name, checked = self.check_resources(lane or parent["lane"], wanted)
+        new_spec = {"structure": spec["structure"], "topology": spec["topology"], "index": spec.get("index") or "",
+                    "maxwarn": spec.get("maxwarn", 0), "steps": described, "imported_from": spec.get("imported_from") or "",
+                    "replica_of": root}
+        try:
+            jobscript.check_spec(new_spec)
+        except SpecError as exc:
+            raise ManagerError(str(exc)) from exc
+        created: list[dict[str, Any]] = []
+        with self.lock:
+            for index in range(count):
+                n = number + 1 + index
+                sim = self.db.create_simulation(project_uid, title=f"{base} · replica {n}", lane=lane_name,
+                                                spec={**new_spec, "replica": n}, resources=checked,
+                                                steps=[{**s, "state": "pending"} for s in described], created_by=created_by,
+                                                message="Ready to queue")
+                run_dir = self.sim_dir(project, sim["uid"])
+                try:
+                    self._write_inputs(run_dir, plan, rewritten)
+                except OSError as exc:
+                    self.db.delete_simulation(project_uid, sim["uid"])
+                    shutil.rmtree(run_dir, ignore_errors=True)
+                    before = f" ({', '.join(s['uid'] for s in created)} created before it)" if created else ""
+                    raise ManagerError(f"Could not copy the inputs of replica {n}: {exc}{before}", 500) from exc
+                created.append(sim)
+        return {"simulations": created, "notes": notes}
 
     # -------------------------------------------------------------- builds
     def read_structure(self, text: Any, path: Any, roots: list[Path]) -> str:
@@ -732,6 +857,8 @@ class Manager:
         if changes:
             self.db.update_simulation(sim["project_uid"], sim["uid"], **changes)
             sim = {**sim, **changes}
+            if changes.get("status") in TERMINAL:
+                self.notifier.ended(sim)
         return sim
 
     def _continues(self, sim: dict[str, Any], job: dict[str, Any], summary: dict[str, Any], run_dir: Path) -> bool:
@@ -811,8 +938,10 @@ class Manager:
                                       message="Stopped: queue it again to continue")
             return
         detail = f" ({reason})" if reason else ""
-        self.db.update_simulation(sim["project_uid"], sim["uid"], status="failed", ended_at=time.time(), gpus=[],
-                                  message="Job lost", error=f"The job ended without reporting{detail}: see the log")
+        changes = dict(status="failed", ended_at=time.time(), gpus=[], message="Job lost",
+                       error=f"The job ended without reporting{detail}: see the log")
+        self.db.update_simulation(sim["project_uid"], sim["uid"], **changes)
+        self.notifier.ended({**sim, **changes})
 
     # ----------------------------------------------------------- the files
     def describe(self, sim: dict[str, Any], detail: bool = True) -> dict[str, Any]:
@@ -835,9 +964,16 @@ class Manager:
             if out["kind"] == "analysis":
                 out["parent"] = sim["spec"].get("parent")
             elif out["kind"] == "simulation":
+                others = sorted((other for other in self.db.list_simulations(sim["project_uid"]) if other["uid"] != sim["uid"]),
+                                key=lambda other: other["num"])
                 out["analyses"] = [{"uid": other["uid"], "title": other["title"], "status": other["status"], "step": other["spec"].get("step")}
-                                   for other in self.db.list_simulations(sim["project_uid"])
+                                   for other in others
                                    if (other.get("spec") or {}).get("kind") == "analysis" and other["spec"].get("parent") == sim["uid"]]
+                # the simulation it repeats, and the other replicas of that one
+                first = sim["spec"].get("replica_of") or sim["uid"]
+                out["replica_of"] = sim["spec"].get("replica_of") or None
+                out["replicas"] = [{"uid": other["uid"], "title": other["title"], "status": other["status"]} for other in others
+                                   if other["uid"] == first or (other.get("spec") or {}).get("replica_of") == first]
             if out["kind"] == "build" and project:
                 # what the build made, once it is there: the folder a simulation is created from
                 built = buildermod.built_summary(self.sim_dir(project, sim["uid"]))

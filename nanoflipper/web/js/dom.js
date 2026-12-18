@@ -156,7 +156,7 @@ export function confirmDialog(title, message, { okLabel = 'OK', danger = false }
 }
 
 /**
- * A dialog with a form. ``fields``: [{name, label, type: text|textarea|number, value, help, required, placeholder}].
+ * A dialog with a form. ``fields``: [{name, label, type: text|textarea|number|checkbox, value, help, required, placeholder, max}].
  * ``onSubmit(values)`` may throw: its message is shown in the dialog, which stays open.
  */
 export function formDialog(title, { fields, submitLabel = 'Save', onSubmit }) {
@@ -167,8 +167,15 @@ export function formDialog(title, { fields, submitLabel = 'Save', onSubmit }) {
     const id = `f-${field.name}`;
     const common = { id, name: field.name, required: field.required, placeholder: field.placeholder,
       step: field.type === 'number' ? 'any' : null, min: field.type === 'number' ? '0' : null };
+    if (field.type === 'checkbox') {
+      const box = h('input', { id, name: field.name, type: 'checkbox', checked: Boolean(field.value) });
+      inputs[field.name] = box;
+      return h('div', { class: 'field' }, h('div', { class: 'field check', style: 'margin: 0' }, box, h('label', { for: id }, field.label)),
+        field.help ? h('div', { class: 'help' }, field.help) : null);
+    }
     const input = field.type === 'textarea' ? h('textarea', { ...common, rows: 3 })
       : h('input', { ...common, type: field.type || 'text', autocomplete: 'off', spellcheck: 'false' });
+    if (field.max !== undefined) input.max = field.max;
     input.value = field.value ?? '';
     inputs[field.name] = input;
     return h('div', { class: 'field' }, h('label', { for: id }, field.label), input,
@@ -182,7 +189,8 @@ export function formDialog(title, { fields, submitLabel = 'Save', onSubmit }) {
     submit.disabled = true;
     error.hidden = true;
     try {
-      await onSubmit(Object.fromEntries(Object.entries(inputs).map(([name, input]) => [name, input.value.trim()])));
+      await onSubmit(Object.fromEntries(Object.entries(inputs).map(([name, input]) =>
+        [name, input.type === 'checkbox' ? input.checked : input.value.trim()])));
       modal.close();
     } catch (failure) {
       error.textContent = failure.message;

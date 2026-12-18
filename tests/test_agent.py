@@ -274,7 +274,7 @@ def test_the_page_for_agents_has_what_it_shows(make_app):
     info = client.get("/api/agent").json()
     assert info["mcp_path"] == "/mcp" and info["auth"] == "none" and len(info["tools"]) == len(toolmod.TOOLS)
     assert {tool["kind"] for tool in info["tools"]} == {"read", "write", "destructive"}
-    assert info["skills"][0]["name"] == "nanoflipper" and info["skills"][0]["description"].startswith("Run and follow GROMACS")
+    assert info["skills"][0]["name"] == "nanoflipper" and info["skills"][0]["description"].startswith("Build, run, follow and analyse GROMACS")
     skill = client.get("/api/agent/skills/nanoflipper")
     assert skill.headers["content-type"].startswith("text/markdown") and "# nanoflipper" in skill.text
     assert client.get("/api/agent/skills/nothing").status_code == 404

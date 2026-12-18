@@ -345,6 +345,25 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
             scheduler.wake()
         return manager.describe(sim)
 
+    @app.post("/api/projects/{puid}/simulations/{suid}/replicas")
+    def create_replicas(request: Request, puid: str, suid: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Repeat a simulation: ``count`` new simulations from its inputs, each drawing its own velocities."""
+        project_for(request, puid)
+        user = current_user(request)
+        unknown = set(body) - {"count", "lane", "resources", "queue"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        made = manager.create_replicas(puid, suid, count=body.get("count", 1), lane=body.get("lane"),
+                                       resources=body.get("resources"), created_by=user.get("username") or "")
+        sims = made["simulations"]
+        audit(request, "create_replicas", f"{puid}/{suid}", ", ".join(sim["uid"] for sim in sims))
+        if body.get("queue"):
+            sims = [manager.queue(puid, sim["uid"]) for sim in sims]
+            for sim in sims:
+                audit(request, "queue_simulation", f"{puid}/{sim['uid']}", sim["lane"])
+            scheduler.wake()
+        return {"simulations": [manager.describe(sim, detail=False) for sim in sims], "notes": made["notes"]}
+
     @app.get("/api/projects/{puid}/simulations/{suid}/results")
     def analysis_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
         """What an analysis found: curves ready to draw and the numbers that sum them up."""

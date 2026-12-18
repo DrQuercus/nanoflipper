@@ -350,3 +350,36 @@ def test_a_simulation_is_analysed_from_its_page(page, server, inputs):
     page.goto(f"{server}/#/projects/P1/{made['uid']}")
     page.wait_for_function("document.querySelector('.page') && document.querySelector('.page').textContent.includes('Analyses')")
     assert "S2 step10_npt (completed)" in page.text_content(".page")
+
+
+def test_replicas_are_asked_from_the_page_of_a_simulation(page, server, inputs):
+    import httpx
+
+    (inputs / "step2_nvt.mdp").write_text("integrator = md\ndt = 0.002\nnsteps = 5000\ngen_vel = yes\ngen_seed = 7\n")
+    made = httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs)}).json()
+    page.goto(f"{server}/#/projects/P1/{made['uid']}")
+    page.click('button:has-text("Replicas")')
+    page.fill("#f-count", "3")
+    assert page.is_checked("#f-queue")
+    page.click('button:has-text("Create the replicas")')
+    # what was changed in the copies is said in a dialog that stays
+    page.wait_for_selector(".modal ul.notes li")
+    assert "S2, S3, S4 created and queued" in page.text_content(".modal h3")
+    assert "step2_nvt.mdp: gen_seed = 7 set to -1" in page.text_content(".modal ul.notes")
+    page.click('.modal-foot button:has-text("OK")')
+    page.wait_for_function("document.querySelector('.page').textContent.includes('Replicas')")
+    page.wait_for_function("['S2', 'S3', 'S4'].every((uid) => document.querySelector('.page dl.kv').textContent.includes(uid))")
+    for _ in range(300):
+        if all(httpx.get(f"{server}/api/projects/P1/simulations/S{n}").json()["status"] == "completed" for n in (2, 3, 4)):
+            break
+        time.sleep(0.1)
+    page.goto(f"{server}/#/projects/P1/S3")
+    page.wait_for_function("document.querySelector('.page') && document.querySelector('.page').textContent.includes('Replica of')")
+    row = page.text_content(".page dl.kv")
+    assert "S1 (the first run, not queued)" in row and "S2 (completed)" in row and "S4 (completed)" in row
+    # a number that makes no sense stays in the dialog, with its reason
+    page.click('button:has-text("Replicas")')
+    page.fill("#f-count", "0")
+    page.click('button:has-text("Create the replicas")')
+    page.wait_for_selector(".modal .alert.error:not([hidden])")
+    assert "from 1 to 20" in page.text_content(".modal .alert.error")

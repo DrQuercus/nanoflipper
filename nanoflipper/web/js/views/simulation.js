@@ -1,6 +1,7 @@
 // A simulation: its steps and progress, where it runs, its curves, its log, its files and its 3D view.
 import { api, simPath, fileUrl, viewerUrl } from '../api.js';
-import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, act } from '../dom.js';
+import { h, setChildren, button, icon, chip, fmtDate, fmtDuration, fmtSize, fmtSimTime, runDuration, confirmDialog, formDialog, openModal, act, toast,
+  STATUS_LABELS } from '../dom.js';
 import { lineChart, fmtNumber } from '../plots.js';
 import { simulationActions } from './project.js';
 import { newSimulationDialog } from './new-simulation.js';
@@ -143,6 +144,8 @@ export async function mount(ctx, puid, suid) {
           title: 'Create a simulation from the inputs this build made', onclick: () => newSimulationDialog(ctx, project, sim.built.folder) }) : null,
         sim.kind === 'simulation' && sim.steps.some((step) => step.kind === 'md' && step.state !== 'pending') ? button('Analyse', { iconName: 'pulse',
           title: 'Run the analyses of the trajectory as a job: RMSD, fluctuations, density across the bilayer, area per lipid, and a film', onclick: analyse }) : null,
+        sim.kind === 'simulation' ? button('Replicas', { iconName: 'plus',
+          title: 'Repeat this simulation: new simulations from the same inputs, each drawing its own starting velocities', onclick: replicate }) : null,
         sim.kind === 'build' && sim.spec.builder === 'all_atom_scene' ? h('a', { class: 'btn', href: `#/projects/${puid}/scene/${sim.uid}`,
           title: 'Open this scene in the 3D editor, to change it and build again' }, icon('cube'), 'Edit a copy of the scene') : null,
         simulationActions(sim, refresh, { small: false }),
@@ -184,6 +187,9 @@ export async function mount(ctx, puid, suid) {
         ['Imported from', sim.spec.imported_from],
         ['Analyses', (sim.analyses || []).length ? h('span', {}, sim.analyses.flatMap((one, index) => [index ? ' · ' : '',
           h('a', { href: `#/projects/${puid}/${one.uid}` }, one.uid), ` ${one.step} (${one.status})`])) : ''],
+        [sim.replica_of ? 'Replica of' : 'Replicas', (sim.replicas || []).length ? h('span', {}, sim.replicas.flatMap((one, index) => [index ? ' · ' : '',
+          h('a', { href: `#/projects/${puid}/${one.uid}`, title: one.title }, one.uid),
+          one.uid === sim.replica_of ? ' (the first run' : ' (', `${one.uid === sim.replica_of ? ', ' : ''}${STATUS_LABELS[one.status] || one.status})`])) : ''],
       ]),
       ['Folder', sim.folder],
       ['Created', `${fmtDate(sim.created_at)}${sim.created_by ? ` by ${sim.created_by}` : ''}`],
@@ -304,6 +310,37 @@ export async function mount(ctx, puid, suid) {
       facts.length || missing ? h('div', { class: 'alert info' }, `${missing}${facts.join(' · ')}`) : null,
       charts.length ? h('div', { class: 'plots' }, charts)
         : h('div', { class: 'empty' }, data.status === 'failed' ? 'The analysis failed before any result: its log says why.' : 'The curves appear as the stages of the analysis end.'));
+  }
+
+  function replicate() {
+    const lanes = ctx.info.lanes || [];
+    formDialog(`Replicas of ${sim.uid}`, {
+      submitLabel: 'Create the replicas',
+      fields: [
+        { name: 'count', label: 'Number of replicas', type: 'number', required: true, value: '2', max: '20',
+          help: 'Each replica is a new simulation with the same system and the same steps, in its own folder. They differ by the '
+            + 'velocities GROMACS draws at the start: random seeds fixed in the .mdp files are set free in the copies.' },
+        { name: 'queue', label: 'Queue them now', type: 'checkbox', value: true,
+          help: `They go to the lane of ${sim.uid} (${sim.lane})${lanes.length > 1 ? ', with the same resources' : ''}.` },
+      ],
+      onSubmit: async (values) => {
+        const count = Number(values.count);
+        if (!Number.isInteger(count) || count < 1 || count > 20) throw new Error('Give a number of replicas from 1 to 20');
+        const made = await api(`${path}/replicas`, { method: 'POST', body: { count, queue: values.queue } });
+        const what = `${made.simulations.map((one) => one.uid).join(', ')} created${values.queue ? ' and queued' : ''}`;
+        await refresh();
+        if ((made.notes || []).length) {
+          // what was changed in the copies, or why they are not independent: to be read, not to flash by.
+          // Opened once the form has closed, for the focus to stay in it.
+          setTimeout(() => {
+            const note = openModal(what);
+            note.body.append(h('ul', { class: 'notes' }, made.notes.map((line) => h('li', {}, line))));
+            note.foot.append(button('OK', { kind: 'primary', onclick: note.close }));
+            note.focus();
+          }, 0);
+        } else toast(what);
+      },
+    });
   }
 
   async function analyse() {

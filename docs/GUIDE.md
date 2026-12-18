@@ -63,13 +63,45 @@ La page d'une simulation montre :
 
 Un job annulé à la main sur la machine (`scancel`) n'est pas relancé tout seul.
 
+## Répéter : les réplicas
+
+Une seule trajectoire ne dit pas ce qui est reproductible. **« Replicas »**, sur la page d'une simulation, en crée
+des copies : mêmes entrées, mêmes étapes, chacune dans son dossier, et lancées si la case est cochée.
+
+- Ce qui les rend indépendantes, ce sont les vitesses que GROMACS tire au départ (`gen_vel = yes`). Si un `.mdp`
+  fixe une graine (`gen_seed`, `ld_seed`), elle est remise à −1 dans les copies, et c'est dit ; le fichier d'origine
+  est gardé en `.orig`. Si aucune étape ne tire de vitesses, les réplicas partiraient du même état : c'est signalé.
+- Un réplica repart des **entrées**, jamais des résultats : on peut en demander que la simulation soit finie, en
+  cours ou pas encore lancée. Si elle a été prolongée, ses réplicas ont sa nouvelle durée.
+- La page de chaque membre de la famille liste les autres (« Replicas », « Replica of »).
+
+## Analyser une trajectoire
+
+**« Analyse »**, sur la page d'une simulation dont une étape de dynamique a commencé, lance un job court sans GPU.
+Il lit la trajectoire de la dernière étape qui en a une, là où elle en est : une simulation en cours s'analyse aussi,
+et on relance l'analyse plus tard pour la suite.
+
+L'onglet **Results** de l'analyse donne, selon ce que le système contient :
+
+| Courbe | Ce qu'elle dit |
+|---|---|
+| RMSD du squelette (et des ligands) | l'écart à la structure de départ, après alignement sur le squelette |
+| Fluctuation par résidu (RMSF) | les régions mobiles ; les résidus les plus mobiles sont nommés |
+| Rayon de giration | la compacité de la protéine |
+| Densité à travers la bicouche | phosphates, eau, protéine le long de z ; **l'épaisseur** est la distance entre les deux pics de phosphates |
+| Aire par phospholipide | l'aire de la boîte divisée par les phospholipides d'un feuillet : une protéine ou du cholestérol dans la bicouche sont comptés avec eux |
+
+Chaque nombre est donné sur l'ensemble et sur la seconde moitié de la trajectoire. L'onglet **Film** rejoue la
+trajectoire dans le navigateur, sans l'eau, molécules entières et centrées (250 images au plus). Les fichiers
+(`results/*.xvg`, `film.xtc`) se téléchargent depuis l'onglet Files.
+
 ## Construire un système
 
 « Build a system », dans un projet, propose trois builders.
 
 | Builder | Ce qu'il construit | Il faut |
 |---|---|---|
-| **All-atom scene** (l'éditeur 3D) | des protéines placées librement, avec ou sans bicouche, dans l'eau avec ions, tout-atome (AMBER, Lipid21) | des PDB, ou des codes PDB ou OPM |
+| **All-atom scene** (l'éditeur 3D) | des protéines et des petites molécules placées librement, avec ou sans bicouche, dans l'eau avec ions, tout-atome (AMBER, Lipid21, GAFF2) | des PDB, ou des codes PDB ou OPM ; des SDF ou MOL2 pour les petites molécules |
 | **Protein in water** | une protéine soluble dans une boîte d'eau avec ions, tout-atome | le PDB de la protéine |
 | **Martini 3 membrane** | une bicouche gros grain dans l'eau, avec ou sans protéine | la composition en lipides ; le PDB d'une protéine orientée selon z (OPM) si l'on en veut une |
 
@@ -77,10 +109,10 @@ Un job annulé à la main sur la machine (`scancel`) n'est pas relancé tout seu
 
 On compose le système comme on le voit : ce qui est dessiné est ce qui sera construit, atome pour atome.
 
-1. **Ajouter des molécules** : « Add PDB files » (ou déposer des fichiers sur la scène), ou un code à quatre
-   caractères — **OPM** pour une protéine membranaire déjà orientée, **PDB** sinon. Ne sont gardées que les protéines :
-   eau, ligands, ions et sucres du fichier sont écartés, et listés sous la molécule. Les hydrogènes sont reconstruits,
-   les ponts disulfure trouvés ; là où des résidus manquent, la chaîne est coupée (c'est dit aussi).
+1. **Ajouter des molécules** : « Add files » (ou déposer des fichiers sur la scène), ou un code à quatre
+   caractères — **OPM** pour une protéine membranaire déjà orientée, **PDB** sinon. D'un fichier PDB de protéine, seule
+   la protéine est gardée : eau, ligands, ions et sucres sont écartés, et listés sous la molécule. Les hydrogènes sont
+   reconstruits, les ponts disulfure trouvés ; là où des résidus manquent, la chaîne est coupée (c'est dit aussi).
 2. **Placer** : cliquer une molécule, puis tirer une flèche pour la **déplacer**, ou passer sur « Turn » et tirer un
    anneau pour la **tourner**. Les nombres (position en nm, rotation en degrés) se règlent aussi à la main. Au
    clavier, dans la scène : flèches et Page ↑/↓ pour déplacer, G et R pour changer d'outil, D pour dupliquer, Suppr
@@ -107,8 +139,37 @@ six équilibrations pour une membrane (trois à 1 fs, d'abord à volume constant
 puis la production. Sur la page d'un build, **« Edit a copy of the scene »** rouvre la scène pour la modifier et
 reconstruire.
 
-Limites : protéines seulement (pas de ligand ni de sucre), champs de force AMBER, histidines selon leur nom (HIS
-devient HIE). Pour CHARMM36 ou un ligand, construire dans CHARMM-GUI et importer l'archive.
+#### Petites molécules
+
+Un ligand s'ajoute comme une protéine, par son fichier : **SDF** ou **MOL2** de préférence, PDB sinon. Il doit porter
+**tous ses hydrogènes**, dans l'état de protonation voulu (au plus 250 atomes ; H, C, N, O, F, P, S, Cl, Br, I).
+antechamber lui donne des paramètres GAFF2 et des charges AM1-BCC pendant le build (une étape de plus, de quelques
+secondes à quelques minutes par molécule).
+
+- **Sa charge nette** est lue dans le fichier (charges formelles d'un SDF) et se corrige dans le panneau de la
+  molécule (« Net charge »). Une charge fausse fait échouer antechamber : c'est la première chose à vérifier.
+- **Attaché à une protéine** : si le fichier du ligand est dans le même repère que celui de la protéine (le ligand
+  extrait du même complexe, par exemple), le champ « Follows » le place dans son site et il **suit la protéine** quand on la
+  déplace ou la tourne. Détaché, il se place librement, dans l'eau ou dans la membrane.
+- Pendant les équilibrations, ses atomes lourds sont retenus avec les chaînes latérales, puis relâchés.
+
+Ne sont pas pris en charge : ligands covalents, ions métalliques et cofacteurs à métal, sucres liés, acides
+nucléiques.
+
+#### États de protonation et bouts de chaîne
+
+Dans le panneau d'une protéine :
+
+- **« States by pKa »** estime le pKa de chaque résidu titrable (PROPKA) et nomme les résidus selon le pH donné :
+  Asp et Glu protonés (ASH, GLH), histidines doublement protonées (HIP), lysines et cystéines déprotonées (LYN, CYM).
+  Les changements sont listés. C'est une estimation empirique : la relire pour les résidus qui comptent (site actif,
+  résidus enfouis dans la membrane).
+- **« Close the cut ends »** pose une coiffe neutre (ACE, NME) aux bouts laissés par des résidus manquants, à la place
+  d'extrémités chargées qui n'existent pas dans la vraie protéine. Les vrais N- et C-terminaux restent chargés.
+
+Limites : champs de force AMBER seulement (pour CHARMM36, construire dans CHARMM-GUI et importer l'archive) ; sans
+« States by pKa », les histidines prennent l'état que leur nom donne (HIS devient HIE) ; les résidus manquants ne sont
+pas reconstruits.
 
 ### Les deux assistants
 
@@ -134,8 +195,15 @@ par nanoflipper (`[quotas] max_running_per_user`).
 ## Piloter par une IA
 
 La page **AI agents** donne l'adresse et la commande pour brancher un agent (Elsa, Claude Code…) par MCP, avec un
-jeton d'API CryoPlug. L'agent agit avec les droits de la personne qui a créé le jeton. Il peut regarder, créer, lancer,
-arrêter et prolonger ; il ne peut rien supprimer ni exécuter de commande.
+jeton d'API CryoPlug. L'agent agit avec les droits de la personne qui a créé le jeton. Il peut regarder, construire
+(scènes, ligands et états de protonation compris), lancer, analyser, répéter, arrêter et prolonger ; il ne peut rien
+supprimer ni exécuter de commande.
+
+## Être prévenu
+
+Si l'administrateur a branché un webhook (`[notify]`), le salon de messagerie du labo reçoit une ligne quand un job
+se termine, échoue, ou est arrêté par sa machine, avec le lien vers sa page. Un job que l'on arrête soi-même n'est
+pas annoncé.
 
 ## Où sont les fichiers
 
@@ -147,10 +215,15 @@ arrêter et prolonger ; il ne peut rien supprimer ni exécuter de commande.
         job.log                     la sortie de grompp et mdrun
         events.tsv                  ce que le job a signalé au serveur
         step6.0_minimization.*      les fichiers GROMACS de chaque étape (.tpr .log .edr .xtc .cpt .gro)
+        .inputs                     la liste des entrées reçues : ce qu'un réplica recopie
     S2/                             un build
         input.pdb                   la protéine, nettoyée
+        ligands/                    les petites molécules d'une scène, telles qu'antechamber les reçoit
         work/                       les fichiers intermédiaires
         system/                     les entrées produites : system.gro, topol.top, index.ndx, *.mdp, recipe.json
+    S3/                             une analyse
+        work/                       ses fichiers intermédiaires
+        results/                    ses courbes (.xvg) et son film (film.xtc, film.gro)
 ```
 
 Ces dossiers sont lisibles directement sur le stockage partagé : rien n'est enfermé dans une base.
@@ -166,5 +239,6 @@ Ouvrir l'onglet **Log** et chercher `Fatal error` : GROMACS y nomme le fichier e
 | `LINCS warnings`, `particles communicated to PME rank` | le système explose | revoir la minimisation et l'équilibration ; réduire le pas de temps |
 | `Job lost … TIMEOUT` | le job a dépassé la limite de temps sans s'arrêter lui-même | « Continue » ; signaler si cela se répète |
 | `Step … stopped before its end` | la limite de temps ne laisse pas le temps de démarrer l'étape | augmenter « Time limit » |
+| `antechamber gave no parameters for …` (build) | la charge nette n'est pas celle de la molécule, ou il lui manque des hydrogènes | corriger la charge dans le panneau du ligand, ou refaire le fichier avec ses hydrogènes |
 
 « Continue » reprend après correction : les étapes finies ne sont pas refaites.

@@ -63,7 +63,35 @@ def cmd_check(args: argparse.Namespace) -> None:
     for maker in BUILDERS.values():
         ok, reason = maker.available(config.builder)
         print(f"    {maker.title}: {'available' if ok else reason}")
+    from urllib.parse import urlsplit
+
+    told = config.notify
+    print("Notifications: " + (f"a webhook at {urlsplit(told.webhook_url).hostname} is told of jobs {', '.join(told.events)} "
+                               "(`nanoflipper notify-test` sends it a message)" if told.webhook_url
+                               else "none ([notify] webhook_url is not set)"))
     sys.exit(1 if failed else 0)
+
+
+def cmd_notify_test(args: argparse.Namespace) -> None:
+    """Send one message to the webhook of [notify], to see it arrive where the lab reads it."""
+    from urllib.parse import urlsplit
+
+    from nanoflipper import notify
+
+    config = load_config(args.config)
+    url = config.notify.webhook_url
+    if not url:
+        sys.exit("[notify] webhook_url is not set in the configuration")
+    host = urlsplit(url).hostname
+    body = {"text": "nanoflipper: this is a test of the notifications. Jobs that end will be told here."
+                    + (f"\n{config.public_url}" if config.public_url else ""), "event": "test"}
+    try:
+        status = notify.post(url, body, config.notify.timeout)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"The message could not be sent to {host}: {getattr(exc, 'reason', exc)}")
+    if status >= 300:
+        sys.exit(f"{host} refused the message (HTTP {status})")
+    print(f"Message sent to {host} (HTTP {status}).")
 
 
 def cmd_lanes(args: argparse.Namespace) -> None:
@@ -151,6 +179,7 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_start)
     sub.add_parser("check", help="Check the configuration and test every lane").set_defaults(func=cmd_check)
     sub.add_parser("lanes", help="List the lanes").set_defaults(func=cmd_lanes)
+    sub.add_parser("notify-test", help="Send a test message to the webhook of [notify]").set_defaults(func=cmd_notify_test)
     p = sub.add_parser("fetch-viewer", help="Download the Mol* viewer and the three.js library, to serve them locally")
     p.add_argument("--version", default=MOLSTAR_VERSION)
     p.add_argument("--tgz", help="Use a local molstar-X.Y.Z.tgz (npm pack molstar) instead of downloading")
