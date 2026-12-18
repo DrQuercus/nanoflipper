@@ -596,9 +596,9 @@ export async function mount(ctx, puid, fromUid) {
           h('button', { class: 'btn small', type: 'button', title: 'See the scene from the side', onclick: () => stage && stage.look('side') }, 'Side'),
           h('button', { class: 'btn small', type: 'button', title: 'See the scene from above', onclick: () => stage && stage.look('top') }, 'Top'),
           h('button', { class: 'btn small', type: 'button', title: 'Bring the whole scene in view (F)', onclick: () => stage && stage.look() }, 'Fit'),
-          h('span', { class: 'grow' }), classKey, display, coloring),
+          h('span', { class: 'grow' }), display, coloring),
         h('div', { class: 'scene-view' }, canvas, hint),
-        status,
+        h('div', { class: 'row wrap' }, status, h('span', { class: 'grow' }), classKey),
         h('div', { class: 'help' }, 'Click a molecule, then drag an arrow to move it or a ring to turn it. Drag the background to look around, '
           + 'right-drag to slide the view, wheel to zoom. z is up: the bilayer lies in the plane z = 0.')),
       h('div', { class: 'scene-panel' },
