@@ -28,7 +28,13 @@ max_running_per_user = 2                 # the jobs all run under the service ac
 [registry]                               # the lab registry is readable on nrrf-hpc only
 command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
 
-[builder]                                # the builder of systems; "protein in water" needs GROMACS only
+[builder]                                # the builders of systems; "protein in water" needs GROMACS only
+# ambertools = true                      # to confirm: enables the all-atom scene editor (packmol-memgen, tleap, ParmEd)
+# amber_registry = ["ambertools"]        # to confirm: its name in the registry
+# amber_python = "python3"               # the Python of AmberTools, which has ParmEd ("amber.python" when compiled from source)
+# amber_setup = ""                       # shell lines run before the commands of these builds
+# packmol_memgen_options = ""            # more options for the packing, for example "--nloop 50"
+# fetch = true                           # the server may download structures from the PDB and from OPM
 # martini_dir = "/srv/data/logiciels/martini/3.0.0"   # to confirm: the Martini 3 .itp files (enables the membrane builder)
 # registry = ["insane", "vermouth"]      # to confirm: their names in the registry (insane, martinize2)
 # setup = ""                             # shell lines run before the commands of a build

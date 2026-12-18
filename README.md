@@ -3,7 +3,7 @@
 Dynamique moléculaire dans le navigateur, sur les machines Slurm du labo : construire un système, lancer et suivre
 des simulations GROMACS, voir les machines et leurs GPU, et piloter le tout depuis une IA par MCP.
 
-Version **1.0.0rc1** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
+Version **1.0.0rc2** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
 serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 - [Guide d'utilisation](docs/GUIDE.md)
@@ -14,14 +14,14 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 | | |
 |---|---|
-| **Construire** | Un assistant avec aperçu 3D et estimation en direct : protéine soluble dans l'eau, tout-atome (GROMACS seul) ; membrane Martini 3, avec ou sans protéine (insane, martinize2). Les membranes tout-atome viennent de CHARMM-GUI. |
+| **Construire** | Un **éditeur de scène 3D** tout-atome : on ajoute des protéines (fichier PDB, code PDB ou OPM), on les déplace et on les tourne à la souris, la bicouche et la boîte d'eau suivent ; AmberTools construit la scène telle qu'elle est dessinée (ff14SB ou ff19SB, Lipid21), convertie pour GROMACS avec son protocole d'équilibration. Et deux assistants : protéine soluble (GROMACS seul), membrane Martini 3 (insane, martinize2). |
 | **Importer** | Une archive CHARMM-GUI déposée dans le navigateur, ou un dossier du serveur : structure, topologie, index et étapes sont reconnus. |
 | **Lancer** | Une lane par machine, par `ssh` puis `sbatch`, avec les logiciels du registre du labo. Placement automatique sur la machine qui a de la place, quota par personne. |
 | **Durer** | Les longues simulations se découpent en jobs sous la limite de temps et s'enchaînent seules. Arrêt propre, reprise au point de contrôle, prolongation. |
 | **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal ; dernière image en 3D pendant le calcul. |
 | **Machines** | Les cartes graphiques de chaque machine (charge, mémoire, qui s'en sert) et sa file Slurm. |
 | **Comptes** | Ceux de CryoPlug : rien à créer, pas de mot de passe propre. Projets partagés entre membres. |
-| **IA** | Un serveur MCP de 20 outils et une skill : un agent regarde, construit, lance, suit, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
+| **IA** | Un serveur MCP de 21 outils et une skill : un agent regarde, construit, lance, suit, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
 
 Rien n'est installé sur les machines de calcul : un job est un script bash, écrit dans le dossier de la simulation
 sur le stockage partagé, qui rend compte par des fichiers. Rien n'est jamais supprimé du disque.
@@ -72,7 +72,7 @@ python tests/toy_bilayer.py ~/nanoflipper_inputs/toy-bilayer 50000
 ## Comment ça marche
 
 ```
-navigateur, agent MCP ──► serveur nanoflipper (FastAPI, SQLite) ──► lane ──► job.sh ──► gmx, insane, martinize2
+navigateur, agent MCP ──► serveur nanoflipper (FastAPI, SQLite) ──► lane ──► job.sh ──► gmx, tleap, packmol-memgen, insane…
                                   ▲                                             │
                                   └──────── events.tsv, job.log, *.log, *.edr ◄─┘     (dossier de la simulation)
 ```
@@ -110,6 +110,8 @@ max_launches = 200                 # jobs qu'une simulation peut enchaîner
 command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/registre-labo env {machine} {tools}"
 
 [builder]
+ambertools = true                                   # active l'éditeur de scène tout-atome (tleap, packmol-memgen, ParmEd)
+amber_registry = ["ambertools"]                     # son nom dans le registre du labo
 martini_dir = "/srv/data/logiciels/martini/3.0.0"   # active le builder de membranes Martini
 
 [[lanes]]
@@ -127,8 +129,8 @@ registry = ["gromacs"]
 pytest
 ```
 
-Les tests utilisent de faux `gmx`, `sbatch`, `squeue`, `scancel`, `sacct`, `sinfo`, `ssh`, `nvidia-smi`, `insane` et
-`martinize2` (`tests/fakes/bin`) et un faux CryoPlug.
+Les tests utilisent de faux `gmx`, `sbatch`, `squeue`, `scancel`, `sacct`, `sinfo`, `ssh`, `nvidia-smi`, `insane`,
+`martinize2`, `tleap` et `packmol-memgen` (`tests/fakes/bin`) et un faux CryoPlug.
 
 Avec les vrais outils dans le `PATH`, d'autres tests font tourner toute la chaîne : simulation, arrêt et reprise,
 tranches, prolongation, lecture des énergies comparée à `gmx energy`, builds puis simulations.
@@ -138,7 +140,7 @@ pytest -m gromacs
 ```
 
 La CI (`.github/workflows/tests.yml`) lance les tests sous Python 3.10, 3.12 et 3.13, les tests avec GROMACS de
-conda-forge, insane, martinize2 et les paramètres Martini 3, et construit l'image Docker.
+conda-forge, insane, martinize2 et les paramètres Martini 3, ceux avec AmberTools, et construit l'image Docker.
 
 ## Vérifié, et pas encore vérifié
 
@@ -146,6 +148,11 @@ Vérifié avec les vrais outils, pendant le développement et en CI :
 
 - GROMACS 2026.3 (CPU) : simulations, arrêt et reprise, tranches sous limite de temps, prolongation ;
 - insane, martinize2 et les paramètres Martini 3.0.0 : construction de membranes puis simulation ;
+- AmberTools 26 (tleap, packmol-memgen, ParmEd) : scènes tout-atome dans l'eau et en membrane (lipides mélangés,
+  feuillets différents, cholestérol, pont disulfure, eau TIP3P et OPC), conversion vers GROMACS, puis
+  minimisation, les six équilibrations et la production ;
+- la recherche de l'orientation d'une protéine dans la membrane, comparée à OPM sur dix protéines : 6° d'écart en
+  moyenne, 12° au pire ;
 - le serveur MCP, avec le SDK MCP officiel, en HTTP et en stdio ;
 - l'interface dans un navigateur ; l'image Docker.
 
@@ -157,5 +164,8 @@ reconstituées). La [mise en service](docs/MISE-EN-SERVICE.md) passe sur chacun 
 
 - Dans Docker, pas de lane locale : Slurm seulement.
 - Une commande `ssh` qui ne répond pas retarde les actions jusqu'à son délai (10 s à la connexion).
-- Le builder de membranes tout-atome n'existe pas : passer par CHARMM-GUI.
+- L'éditeur de scène ne place que des protéines : ligands, sucres, ions liés et cofacteurs d'un fichier sont
+  écartés (et listés). Champs de force AMBER seulement : pour CHARMM36, construire dans CHARMM-GUI et importer.
+- Les histidines prennent l'état que leur nom donne (HIS devient HIE) : pas de calcul de pKa.
+- Là où des résidus manquent, la chaîne est coupée et ses bouts deviennent des extrémités chargées.
 - Pas d'analyses de trajectoire (aire par lipide, épaisseur, RMSD) : les courbes viennent du fichier d'énergie.

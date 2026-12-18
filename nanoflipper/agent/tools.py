@@ -413,14 +413,16 @@ def create_simulation(client: Any, args: Args) -> str:
 
 
 @tool("list_builders", "List the builders",
-      """The builders of systems and the fields of their recipes (choices, defaults, units, ranges): a protein in water,
-      all-atom; a Martini 3 membrane with or without a protein. Read it before create_build.""")
+      """The builders of systems and the fields of their recipes (choices, defaults, units, ranges): an all-atom scene
+      (proteins placed freely, with or without a lipid bilayer); a protein in water, all-atom; a Martini 3 membrane
+      with or without a protein. Read it before create_build.""")
 def list_builders(client: Any, args: Args) -> str:
     lines = []
     for b in client.request("GET", "/api/builders"):
         lines.append(f"{b['name']} — {b['title']}{'' if b['available'] else ' (NOT AVAILABLE: ' + b['unavailable_reason'] + ')'}")
         lines.append(f"  {b['description']}")
-        lines.append(f"  structure of the molecule (PDB file): {b['structure']}")
+        lines.append("  structures: several, by name, each placed by the objects of the recipe (create_build: structures)" if b["structure"] == "scene"
+                     else f"  structure of the molecule (PDB file): {b['structure']}")
         for f in b["fields"]:
             if f["type"] == "choice":
                 what = "one of " + ", ".join(f["choices"])
@@ -429,20 +431,85 @@ def list_builders(client: Any, args: Args) -> str:
                 what = f"list of {{\"name\": lipid, \"ratio\": number}}; lipids: {shown}"
             elif f["type"] == "boolean":
                 what = "true or false"
+            elif f["type"] == "objects":
+                what = "list of placed molecules. " + f["help"]
             else:
                 what = f"number from {f['min']:g} to {f['max']:g}" + (f" {f['unit']}" if f.get("unit") else "")
             lines.append(f"    {f['name']}: {f['label']} — {what}; default {json.dumps(f['default'])}")
-    lines.append("create_build takes the builder, a recipe (only the fields to change) and, for a protein, structure_path.")
+    lines.append("create_build takes the builder, a recipe (only the fields to change) and the structures: structure_path for the "
+                 "builders of one protein, structures for a scene. inspect_structure tells what a file holds and where its molecule is.")
+    return "\n".join(lines)
+
+
+def _structure(value: Any, what: str) -> Any:
+    if isinstance(value, str):
+        value = value.strip()
+        if value.startswith("{"):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                raise ToolError(f"{what}: not a JSON object") from None
+        else:
+            return {"path": value}
+    if not isinstance(value, dict) or set(value) - {"path", "source", "id"} or not value:
+        raise ToolError(f"{what} is {{\"path\": a .pdb file of the server}} or {{\"source\": \"rcsb\" or \"opm\", \"id\": a PDB code}}")
+    return value
+
+
+def _molecule_lines(report: dict[str, Any], indent: str = "") -> list[str]:
+    chains = ", ".join(f"{chain}: {n}" for chain, n in report["chains"].items())
+    lines = [f"{indent}{report['residues']} residues in {len(report['chains'])} chain(s) ({chains}), {report['atoms']} atoms without hydrogens, "
+             f"net charge {report['charge']:+d}",
+             f"{indent}middle at {report['center_nm']} nm in the file, size {report['size_nm']} nm along x, y, z, "
+             f"all within {report['radius_nm']} nm of the middle"]
+    if report["disulfides"]:
+        lines.append(f"{indent}disulfide bridges: " + ", ".join(f"{a} with {b}" for a, b in report["disulfides"]))
+    if report["gaps"]:
+        lines.append(f"{indent}residues are missing, the chain is cut there (the ends become chain ends): "
+                     + ", ".join(f"chain {g['chain']} between {g['after']} and {g['before']}" for g in report["gaps"]))
+    left = ", ".join(f"{n} {name}" for name, n in report["removed"].items())
+    if left:
+        lines.append(f"{indent}left out (not standard amino acids): {left}")
+    if report["residues_removed"]:
+        lines.append(f"{indent}left out: {report['residues_removed']} residue(s) without their backbone")
+    return lines
+
+
+@tool("inspect_structure", "Look at a structure",
+      """What an all-atom scene keeps of a PDB file, before placing it: chains, size, where the middle of the molecule
+      is in the file (the point a position of the scene moves), disulfide bridges, missing residues, what is left
+      out. The file is on the server, or is downloaded from the PDB (source rcsb) or from OPM (source opm), where
+      membrane proteins are already oriented: the bilayer in the plane z = 0.""",
+      {"path": _string("A .pdb file of the server (in a folder browse_inputs allows)"),
+       "source": _string("\"rcsb\" (the Protein Data Bank) or \"opm\" (membrane proteins, oriented)"), "id": _string("PDB code, as 1vii")})
+def inspect_structure(client: Any, args: Args) -> str:
+    body: dict[str, Any] = {"scene": True}
+    if args.given("path"):
+        body["structure_path"] = args.str("path")
+    for key in ("source", "id"):
+        if args.given(key):
+            body[key] = args.str(key)
+    if len(body) == 1:
+        raise ToolError("Give 'path', or 'source' and 'id'")
+    report = client.request("POST", "/api/builders/inspect", body=body)
+    lines = _molecule_lines(report)
+    lines.append("In a scene (builder all_atom_scene), an object without position leaves the molecule where the file puts it; "
+                 "with a bilayer, the plane z = 0 is its middle.")
     return "\n".join(lines)
 
 
 @tool("create_build", "Build a system",
-      """Build a system from a recipe (see list_builders). The build is a short job without GPU; follow it with
+      """Build a system from a recipe (see list_builders). The build is a job without GPU; follow it with
       wait_for_simulations. Once completed, get_simulation gives the folder of the GROMACS inputs it made:
-      create_simulation takes that folder as input_dir.""",
+      create_simulation takes that folder as input_dir. An all-atom scene (builder all_atom_scene) takes its
+      structures by name and places them with the objects of its recipe, for example structures {"gpcr": {"source":
+      "opm", "id": "6cm4"}} and recipe {"objects": [{"structure": "gpcr"}], "lipids_upper": [{"name": "POPC",
+      "ratio": 1}]}; packing a bilayer takes from minutes to more than an hour.""",
       {"project": PROJECT, "builder": _string("Name of the builder (list_builders)"), "title": _string("Title of the build"),
        "recipe": {"type": "object", "description": "Values of the builder's fields, by name; the ones left out keep their defaults"},
-       "structure_path": _string("PDB file of the protein, on the server (in a folder browse_inputs allows)"),
+       "structure_path": _string("For the builders of one protein: its PDB file on the server (in a folder browse_inputs allows)"),
+       "structures": {"type": "object", "description": "For a scene: its structures by name, each {\"path\": a .pdb file of the server} "
+                                                       "or {\"source\": \"rcsb\" or \"opm\", \"id\": a PDB code}"},
        "lane": _string("Where the build runs; \"auto\" for the lane with room, the default lane when left out"),
        "num_cpus": _integer("CPU threads"), "queue": _boolean("Queue it right away (default true)")},
       ["project", "builder", "title"], read_only=False)
@@ -459,6 +526,16 @@ def create_build(client: Any, args: Args) -> str:
     body: dict[str, Any] = {"builder": args.need("builder"), "title": args.need("title"), "recipe": recipe, "queue": args.bool("queue", True)}
     if args.given("structure_path"):
         body["structure_path"] = args.str("structure_path")
+    given = args._get("structures")
+    if isinstance(given, str) and given.strip():
+        try:
+            given = json.loads(given)
+        except ValueError:
+            raise ToolError("'structures' must be an object, e.g. {\"protein\": {\"path\": \"/data/protein.pdb\"}}") from None
+    if given:
+        if not isinstance(given, dict):
+            raise ToolError("'structures' must be an object, e.g. {\"protein\": {\"path\": \"/data/protein.pdb\"}}")
+        body["structures"] = {str(name): _structure(value, f"structures.{name}") for name, value in given.items()}
     if args.given("lane"):
         body["lane"] = args.str("lane")
     if args.given("num_cpus"):
@@ -466,8 +543,15 @@ def create_build(client: Any, args: Args) -> str:
     sim = client.request("POST", f"/api/projects/{project}/builds", body=body)
     lines = [f"Created the build {project}/{sim['uid']} \"{sim['title']}\" ({sim['spec']['builder']}) on lane {sim['lane']}: {sim['status']}.", "Stages:"]
     lines += [f"  {s['name']}: {s['title']}" for s in sim["steps"]]
-    if sim["spec"].get("molecule"):
-        molecule = sim["spec"]["molecule"]
+    molecule = sim["spec"].get("molecule")
+    if molecule and "structures" in molecule:   # a scene
+        for name, report in molecule["structures"].items():
+            lines.append(f"Structure {name}:")
+            lines += _molecule_lines(report, "  ")
+        box = " × ".join(f"{v:g}" for v in molecule["box_nm"])
+        lines.append(f"Scene: {len(sim['spec']['recipe']['objects'])} object(s), {molecule['atoms']} atoms without hydrogens; "
+                     f"box about {box} nm before water and lipids settle.")
+    elif molecule:
         left = ", ".join(f"{n} {name}" for name, n in molecule["removed"].items())
         lines.append(f"Molecule: {molecule['residues']} residues, {molecule['atoms']} atoms" + (f"; left out: {left}" if left else ""))
     lines.append(f"Follow it with wait_for_simulations [\"{project}/{sim['uid']}\"], then get_simulation for the folder of its inputs.")

@@ -36,9 +36,30 @@ registry. You drive it with its MCP tools; people use the same server in their b
 When there are no inputs yet, a **build** makes them from a recipe: `list_builders` gives the builders and the fields
 of their recipes. `protein_in_water` (all-atom, GROMACS alone) needs the PDB file of a protein on the server;
 `martini_membrane` (coarse-grained Martini 3) builds a bilayer, with a protein in it when one is given, oriented
-along z. `create_build` runs it as a short job without GPU. Once it is completed, `get_simulation` gives the folder
-of its inputs and the number of particles: pass that folder to `create_simulation`. An all-atom membrane is not built
-here: the person builds it with CHARMM-GUI and imports the archive.
+along z. `create_build` runs it as a job without GPU. Once it is completed, `get_simulation` gives the folder
+of its inputs and the number of particles: pass that folder to `create_simulation`.
+
+`all_atom_scene` builds an all-atom system (AMBER ff14SB or ff19SB, Lipid21) from a **scene**: proteins placed in
+space, with or without a lipid bilayer, in water with ions.
+
+- The structures are given by name: `structures: {"gpcr": {"source": "opm", "id": "6cm4"}}`, or `{"path": …}` for a
+  file of the server, or `{"source": "rcsb", "id": …}`. Only proteins are kept: ligands, sugars, bound ions and water
+  are left out, and reported. `inspect_structure` tells what a file holds, where the middle of its molecule is, its
+  size, its disulfide bridges and where its chain is cut for missing residues.
+- The recipe places them: `objects: [{"structure": "gpcr", "position": [x, y, z], "rotation_deg": [rx, ry, rz]}]`,
+  in nanometres and degrees (about x, then y, then z of the scene). The position is where the middle of the molecule
+  goes; an object without position stays where its file puts it.
+- The bilayer is the plane z = 0, its normal along z. **A membrane protein from OPM is already oriented**: give it no
+  position and no rotation. For a membrane protein that is not in OPM, tell the person to place it in the 3D editor
+  ("Insert in the bilayer"): do not guess an orientation. A soluble protein above the bilayer needs its lowest atoms
+  above z = 2.5 nm: `position` z of at least 2.5 plus what `inspect_structure` gives as the distance its atoms reach.
+- `membrane: false` builds the scene in water alone. A bilayer alone needs `box_x` and `box_y`.
+- Two objects must not overlap: the build is refused with the names of the two.
+
+Packing a bilayer takes from minutes to more than an hour. The box the answer announces is the one after
+equilibration; the system comes out of the build a little larger. The protocol written with the system lets
+restraints go over six equilibration steps (three in water alone) before the production. Force field CHARMM36 and
+ligands are not built here: the person builds those with CHARMM-GUI and imports the archive.
 
 ## Rules
 

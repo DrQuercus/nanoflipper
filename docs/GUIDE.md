@@ -65,12 +65,50 @@ Un job annulé à la main sur la machine (`scancel`) n'est pas relancé tout seu
 
 ## Construire un système
 
-« Build a system », dans un projet, ouvre l'assistant.
+« Build a system », dans un projet, propose trois builders.
 
 | Builder | Ce qu'il construit | Il faut |
 |---|---|---|
+| **All-atom scene** (l'éditeur 3D) | des protéines placées librement, avec ou sans bicouche, dans l'eau avec ions, tout-atome (AMBER, Lipid21) | des PDB, ou des codes PDB ou OPM |
 | **Protein in water** | une protéine soluble dans une boîte d'eau avec ions, tout-atome | le PDB de la protéine |
 | **Martini 3 membrane** | une bicouche gros grain dans l'eau, avec ou sans protéine | la composition en lipides ; le PDB d'une protéine orientée selon z (OPM) si l'on en veut une |
+
+### L'éditeur de scène tout-atome
+
+On compose le système comme on le voit : ce qui est dessiné est ce qui sera construit, atome pour atome.
+
+1. **Ajouter des molécules** : « Add PDB files » (ou déposer des fichiers sur la scène), ou un code à quatre
+   caractères — **OPM** pour une protéine membranaire déjà orientée, **PDB** sinon. Ne sont gardées que les protéines :
+   eau, ligands, ions et sucres du fichier sont écartés, et listés sous la molécule. Les hydrogènes sont reconstruits,
+   les ponts disulfure trouvés ; là où des résidus manquent, la chaîne est coupée (c'est dit aussi).
+2. **Placer** : cliquer une molécule, puis tirer une flèche pour la **déplacer**, ou passer sur « Turn » et tirer un
+   anneau pour la **tourner**. Les nombres (position en nm, rotation en degrés) se règlent aussi à la main. Au
+   clavier, dans la scène : flèches et Page ↑/↓ pour déplacer, G et R pour changer d'outil, D pour dupliquer, Suppr
+   pour enlever, F pour recadrer.
+3. **La membrane** est le plan z = 0. Une protéine venue d'OPM s'y trouve déjà. Pour une autre, **« Insert in the
+   bilayer »** cherche sa ceinture hydrophobe et la met en place (à quelques degrés près : vérifier, ajuster ; la
+   couleur « hydrophobic and charged » aide). Une protéine soluble est posée dans l'eau, au-dessus. Chaque feuillet a
+   sa composition : lipides et proportions, cholestérol compris.
+4. **La boîte suit les molécules** : carrée dans le plan de la membrane, cubique dans l'eau seule, avec la marge et
+   l'épaisseur d'eau demandées. On peut aussi fixer sa taille en x et y. Une bicouche seule se construit en donnant
+   sa taille.
+5. **Ions, modèle, protocole** : sel et cation ; ff14SB ou ff19SB, eau TIP3P ou OPC ; température, durées.
+6. **« Build »**. L'estimation (lipides, eau, atomes) est donnée avant ; le build donne les nombres réels.
+
+Le build enchaîne tleap (hydrogènes), packmol-memgen (bicouche et eau : **de quelques minutes à plus d'une heure**
+pour une grande membrane), tleap (ions, topologie), la conversion vers GROMACS et une vérification par `grompp`. Les
+tailles affichées sont celles **après équilibration** : la boîte sort plus grande de la construction (les lipides et
+l'eau sont posés avec du jeu) et se resserre dans les premières centaines de picosecondes.
+
+Le protocole écrit avec le système relâche les contraintes pas à pas, comme celui de CHARMM-GUI : minimisation, puis
+six équilibrations pour une membrane (trois à 1 fs, d'abord à volume constant, puis trois à 2 fs), trois dans l'eau,
+puis la production. Sur la page d'un build, **« Edit a copy of the scene »** rouvre la scène pour la modifier et
+reconstruire.
+
+Limites : protéines seulement (pas de ligand ni de sucre), champs de force AMBER, histidines selon leur nom (HIS
+devient HIE). Pour CHARMM36 ou un ligand, construire dans CHARMM-GUI et importer l'archive.
+
+### Les deux assistants
 
 L'assistant montre la molécule en 3D, ce qui sera gardé et écarté du fichier (l'eau, les ligands), puis une esquisse
 et une **estimation** du système qui suivent chaque réglage. Le nombre réel de particules est donné par le build.
@@ -79,8 +117,8 @@ et une **estimation** du système qui suivent chaque réglage. Le nombre réel d
 **« New simulation from this system »** ouvre la création d'une simulation sur les entrées qu'il a écrites, protocole
 compris (minimisation, équilibrations, production).
 
-Une **membrane tout-atome** ne se construit pas ici : la construire dans CHARMM-GUI (Membrane Builder) et importer
-l'archive.
+Un système construit ailleurs (CHARMM-GUI, par exemple pour le champ de force CHARMM36) s'importe depuis la page du
+projet.
 
 ## Ressources
 

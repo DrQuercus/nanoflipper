@@ -1,0 +1,669 @@
+// The scene editor: molecules are added, then moved and turned in 3D with handles; the bilayer and the box of water
+// follow. What is drawn is what the recipe says: the server builds the same scene, atom for atom.
+import { api, fileUrl, simPath } from '../api.js';
+import { h, setChildren, button, icon, toast } from '../dom.js';
+import { fieldControl, recipeOf } from '../recipe-form.js';
+import { createStage, parseMolecule, findMembraneOrientation, OBJECT_COLORS, LIPID_COLORS, LEAFLET_NM } from '../scene3d.js';
+
+const WATERS_PER_NM3 = 33.4;
+const PROTEIN_NM3_PER_ATOM = 0.017;
+const AREA_PER_LIPID = { PC: 0.65, PE: 0.58, PG: 0.66, PS: 0.6, PA: 0.55, SM: 0.52, CHL1: 0.4 };
+const BEAD_AREA = 0.82 * 0.82;
+const drafts = new Map();     // the scene being edited in each project, kept while the page of the application lives
+
+const round = (value) => (value >= 1000 ? Math.round(value / 100) * 100 : Math.round(value / 10) * 10).toLocaleString('en-GB');
+const fixed = (value, digits = 2) => String(Number(value.toFixed(digits)) + 0);
+const lipidArea = (name) => AREA_PER_LIPID[name] || AREA_PER_LIPID[name.slice(-2)] || 0.65;
+const lipidAtoms = (name) => (name === 'CHL1' ? 74 : 130);
+
+function keyFor(label, taken) {
+  const base = (label.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '') || 'molecule').slice(0, 32);
+  let key = base;
+  for (let n = 2; taken.has(key); n += 1) key = `${base}_${n}`;
+  return key;
+}
+
+/** How many atoms of ``second`` are closer than 0.2 nm to an atom of ``first`` (positions as [x, y, z, x…]). */
+function clashes(first, second) {
+  const cell = 0.2;
+  const grid = new Map();
+  const key = (x, y, z) => (Math.floor(x / cell) + 4096) * 67108864 + (Math.floor(y / cell) + 4096) * 8192 + Math.floor(z / cell) + 4096;
+  for (let i = 0; i < first.length; i += 3) {
+    const k = key(first[i], first[i + 1], first[i + 2]);
+    if (grid.has(k)) grid.get(k).push(i); else grid.set(k, [i]);
+  }
+  let count = 0;
+  for (let j = 0; j < second.length; j += 3) {
+    let hit = false;
+    for (let a = -1; a <= 1 && !hit; a += 1) for (let b = -1; b <= 1 && !hit; b += 1) for (let c = -1; c <= 1 && !hit; c += 1) {
+      const found = grid.get(key(second[j] + a * cell, second[j + 1] + b * cell, second[j + 2] + c * cell));
+      if (!found) continue;
+      for (const i of found) {
+        if ((first[i] - second[j]) ** 2 + (first[i + 1] - second[j + 1]) ** 2 + (first[i + 2] - second[j + 2]) ** 2 < 0.04) { hit = true; break; }
+      }
+    }
+    if (hit) count += 1;
+  }
+  return count;
+}
+
+export async function mount(ctx, puid, fromUid) {
+  const [project, builders] = await Promise.all([api(`/api/projects/${puid}`), api('/api/builders')]);
+  const builder = builders.find((b) => b.name === 'all_atom_scene');
+  if (!builder) throw new Error('This server has no builder of all-atom scenes');
+  ctx.setCrumbs([{ label: 'Projects', href: '#/projects' }, { label: `${project.uid} ${project.title}`, href: `#/projects/${puid}` },
+    { label: 'Build a system', href: `#/projects/${puid}/build` }, { label: 'All-atom scene' }]);
+  const fields = builder.fields.filter((field) => field.type !== 'objects');
+  const fieldOf = (name) => fields.find((field) => field.name === name);
+  const lanes = ctx.info.lanes;
+  const draft = drafts.get(puid) || { structures: new Map(), objects: [], values: {}, title: '', nextId: 1 };
+  drafts.set(puid, draft);
+  const { structures, objects, values } = draft;
+  let selected = null;
+  let stage = null;
+  let measured = null;
+  let layoutTimer = 0;
+
+  const recipeNow = () => recipeOf(fields, values);
+  const lipidNames = () => { const r = recipeNow(); return [...new Set([...r.lipids_upper, ...r.lipids_lower].map((lipid) => lipid.name))]; };
+  const lipidColor = (name) => LIPID_COLORS[Math.max(0, lipidNames().indexOf(name)) % LIPID_COLORS.length];
+  const objectColor = (object) => OBJECT_COLORS[(object.id - 1) % OBJECT_COLORS.length];
+
+  // ---- the page
+  const error = h('div', { class: 'alert error', role: 'alert', hidden: true });
+  const fail = (failure) => { error.textContent = failure.message || String(failure); error.hidden = false; error.scrollIntoView({ block: 'nearest' }); };
+  const canvas = h('div', { class: 'scene-canvas', tabindex: '0', 'aria-label': 'The scene. Arrow keys move the selected molecule, Page Up and Page Down along z.' });
+  const hint = h('div', { class: 'scene-hint' });
+  const status = h('div', { class: 'scene-status', 'aria-live': 'polite' });
+  const list = h('ul', { class: 'scene-objects' });
+  const editor = h('div', {});
+  const warnings = h('div', {});
+  const numbers = h('ul', { class: 'estimate' });
+  const legend = h('div', { class: 'scene-legend' });
+  const boxFields = h('div', {});
+  const membraneFields = h('div', {});
+  const title = h('input', { id: 's-title', type: 'text', autocomplete: 'off', value: draft.title });
+  title.addEventListener('input', () => { draft.title = title.value; });
+  const lane = h('select', { id: 's-lane' }, lanes.length > 1 ? h('option', { value: 'auto' }, 'Automatic: where there is room') : null,
+    lanes.map((l) => h('option', { value: l.name }, `${l.name}${l.machine ? ` (${l.machine})` : ''}`)));
+  lane.value = lanes[0].name;
+  const submit = button('Build', { kind: 'primary', iconName: 'play' });
+  submit.disabled = !builder.available;
+  const picker = h('input', { type: 'file', accept: '.pdb,.ent', multiple: true, hidden: true });
+  const code = h('input', { type: 'text', placeholder: '1abc', maxlength: '4', size: '6', 'aria-label': 'PDB code', autocomplete: 'off', spellcheck: 'false' });
+  const source = h('select', { 'aria-label': 'Database' },
+    h('option', { value: 'opm' }, 'OPM (oriented in the membrane)'), h('option', { value: 'rcsb' }, 'PDB'));
+  const modes = {};
+  const setMode = (mode) => {
+    for (const [name, control] of Object.entries(modes)) control.setAttribute('aria-pressed', String(name === mode));
+    if (stage) stage.setMode(mode);
+  };
+  modes.translate = h('button', { class: 'btn small', type: 'button', title: 'Move the selected molecule (G)', onclick: () => setMode('translate') }, 'Move');
+  modes.rotate = h('button', { class: 'btn small', type: 'button', title: 'Turn the selected molecule (R)', onclick: () => setMode('rotate') }, 'Turn');
+  const coloring = h('select', { class: 'small', 'aria-label': 'Colours of the molecules', onchange: () => { if (stage) stage.setColoring(coloring.value); classKey.hidden = coloring.value !== 'residues'; } },
+    h('option', { value: 'objects' }, 'Colour: by molecule'), h('option', { value: 'residues' }, 'Colour: hydrophobic and charged'));
+  const display = h('select', { class: 'small', 'aria-label': 'How molecules are drawn', onchange: () => stage && stage.setDisplay(display.value) },
+    h('option', { value: 'atoms' }, 'Show: atoms'), h('option', { value: 'backbone' }, 'Show: backbone'));
+  const classKey = h('div', { class: 'scene-legend', hidden: true }, [['hydrophobic', '#e0a23a'], ['polar', '#9fb3ad'], ['positive', '#3d6fd6'], ['negative', '#d9483b']]
+    .map(([name, color]) => h('span', {}, h('i', { class: 'key', style: `background: ${color}` }), name)));
+
+  // ---- undo and redo: the scene as it was after each change
+  const history = { past: [], future: [], now: '', timer: 0 };
+  const snapshot = () => JSON.stringify({ objects, values, nextId: draft.nextId, sizedAlone: !!draft.sizedAlone });
+  const undoButton = h('button', { class: 'btn small', type: 'button', title: 'Undo (Ctrl+Z)', disabled: true, onclick: () => travel(history.past, history.future) }, 'Undo');
+  const redoButton = h('button', { class: 'btn small', type: 'button', title: 'Redo (Ctrl+Shift+Z)', disabled: true, onclick: () => travel(history.future, history.past) }, 'Redo');
+  history.now = snapshot();
+  function remember() {
+    const now = snapshot();
+    if (now !== history.now) {
+      history.past.push(history.now);
+      if (history.past.length > 200) history.past.shift();
+      history.future.length = 0;
+      history.now = now;
+    }
+    undoButton.disabled = !history.past.length;
+    redoButton.disabled = !history.future.length;
+  }
+  function travel(from, to) {
+    if (!from.length) return;
+    clearTimeout(history.timer);
+    to.push(history.now);
+    history.now = from.pop();
+    const state = JSON.parse(history.now);
+    for (const object of objects) if (stage) stage.removeObject(object.id);
+    objects.length = 0;
+    for (const object of state.objects) {
+      objects.push(object);
+      if (stage) stage.addObject(object.id, structures.get(object.structure).molecule, objectColor(object), object.position, object.rotation);
+    }
+    for (const key of Object.keys(values)) delete values[key];
+    Object.assign(values, state.values);
+    draft.nextId = state.nextId;
+    draft.sizedAlone = state.sizedAlone;
+    selected = find(selected) ? selected : null;
+    if (stage) stage.select(selected);
+    renderForm();
+    refreshLayout();
+    refreshWarnings();
+    remember();
+  }
+
+  // ---- what the scene measures: the same rules as the server
+  function measure() {
+    const recipe = recipeNow();
+    const worlds = stage ? stage.worldAtoms() : new Map();
+    const low = [Infinity, Infinity, Infinity];
+    const high = [-Infinity, -Infinity, -Infinity];
+    let count = 0;
+    let sumX = 0;
+    let sumY = 0;
+    for (const world of worlds.values()) {
+      for (let i = 0; i < world.length; i += 3) {
+        for (let k = 0; k < 3; k += 1) { if (world[i + k] < low[k]) low[k] = world[i + k]; if (world[i + k] > high[k]) high[k] = world[i + k]; }
+        sumX += world[i]; sumY += world[i + 1]; count += 1;
+      }
+    }
+    const margin = recipe.box_margin;
+    const water = recipe.water_thickness;
+    const sized = recipe.box_x > 0 && recipe.box_y > 0;
+    if (!count) {
+      const size = [recipe.box_x || 8, recipe.box_y || 8, 2 * (LEAFLET_NM + water)];
+      return { recipe, worlds, count, box: { center: [0, 0, 0], size }, low: null, high: null };
+    }
+    let size;
+    let center = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2];
+    if (recipe.membrane) {
+      const z0 = Math.min(low[2], -LEAFLET_NM) - water;
+      const z1 = Math.max(high[2], LEAFLET_NM) + water;
+      let radius = 0;
+      for (const world of worlds.values()) {
+        for (let i = 0; i < world.length; i += 3) radius = Math.max(radius, Math.hypot(world[i] - sumX / count, world[i + 1] - sumY / count));
+      }
+      const side = 2 * (radius + margin);
+      size = sized ? [recipe.box_x, recipe.box_y, z1 - z0] : [side, side, z1 - z0];
+      center = [center[0], center[1], (z0 + z1) / 2];
+    } else {
+      // in water molecules turn every way: a cube, wide enough for their longest side
+      const around = [0, 1, 2].map((k) => high[k] - low[k] + 2 * (k < 2 ? margin : water));
+      size = sized ? [recipe.box_x, recipe.box_y, around[2]] : around.map(() => Math.max(...around));
+    }
+    return { recipe, worlds, count, box: { center, size }, low, high };
+  }
+
+  function refreshNumbers(beadCounts) {
+    const { recipe, count, box, low, high } = measured;
+    const [x, y, z] = box.size;
+    const lines = [`Box: ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
+    const heavy = objects.reduce((sum, object) => sum + structures.get(object.structure).report.atoms, 0);
+    const charge = objects.reduce((sum, object) => sum + structures.get(object.structure).report.charge, 0);
+    let atoms = heavy * 2;
+    let waterVolume = x * y * z - heavy * PROTEIN_NM3_PER_ATOM;
+    let lipidCharge = 0;
+    if (recipe.membrane) {
+      const leaflets = [recipe.lipids_upper, recipe.lipids_lower.length ? recipe.lipids_lower : recipe.lipids_upper];
+      const perLeaflet = leaflets.map((lipids, index) => {
+        const total = lipids.reduce((sum, lipid) => sum + lipid.ratio, 0) || 1;
+        const area = lipids.reduce((sum, lipid) => sum + lipid.ratio * lipidArea(lipid.name), 0) / total;
+        const free = beadCounts ? beadCounts[index] * BEAD_AREA : x * y;
+        const n = free / area;
+        atoms += lipids.reduce((sum, lipid) => sum + (n * lipid.ratio / total) * lipidAtoms(lipid.name), 0);
+        lipidCharge += lipids.reduce((sum, lipid) => sum + (/P[GSA]$/.test(lipid.name) ? -1 : 0) * (n * lipid.ratio / total), 0);
+        return Math.round(n);
+      });
+      lines.push(`About ${perLeaflet[0]} lipids in the upper leaflet, ${perLeaflet[1]} in the lower one`);
+      waterVolume = x * y * (z - 2 * LEAFLET_NM) - (low ? heavy * PROTEIN_NM3_PER_ATOM * 0.5 : 0);
+    }
+    const waters = Math.max(0, waterVolume * WATERS_PER_NM3);
+    const ions = recipe.salt * 0.6022 * Math.max(0, waterVolume) * 2 + Math.abs(charge + lipidCharge);
+    atoms += waters * (recipe.water === 'opc' ? 4 : 3) + ions;
+    lines.push(`About ${round(waters)} water molecules, ${Math.round(ions)} ions`);
+    lines.push(`About ${round(atoms)} atoms in all`);
+    if (objects.length) lines.push(`Net charge of the molecules: ${charge > 0 ? '+' : ''}${charge} (neutralized with ${charge > 0 ? 'Cl-' : recipe.cation})`);
+    if (recipe.membrane && low && (high[2] < -LEAFLET_NM || low[2] > LEAFLET_NM)) lines.push('No molecule touches the bilayer.');
+    setChildren(numbers, lines.map((line) => h('li', {}, line)));
+    setChildren(legend, recipe.membrane ? lipidNames().map((name) => h('span', {}, h('i', { class: 'key', style: `background: ${lipidColor(name)}` }), name)) : null);
+    status.textContent = `${count ? `${objects.length} molecule${objects.length === 1 ? '' : 's'}` : 'No molecule'}`
+      + `${recipe.membrane ? ', bilayer' : ''} · box ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm · about ${round(atoms)} atoms`;
+  }
+
+  /** Box, bilayer and numbers, after any change. While a molecule is dragged, the beads wait a little. */
+  function refreshLayout(now = true) {
+    clearTimeout(history.timer);
+    history.timer = setTimeout(remember, 350);      // a change is remembered once it has settled
+    measured = measure();
+    hint.hidden = objects.length > 0 || !stage;
+    if (!stage) { refreshNumbers(null); return; }
+    clearTimeout(layoutTimer);
+    const draw = () => {
+      const { recipe, box } = measured;
+      const lower = recipe.lipids_lower.length ? recipe.lipids_lower : recipe.lipids_upper;
+      const colors = Object.fromEntries(lipidNames().map((name) => [name, lipidColor(name)]));
+      refreshNumbers(stage.setLayout(box, recipe.membrane && recipe.lipids_upper.length ? { upper: recipe.lipids_upper, lower, colors } : null));
+    };
+    if (now) draw(); else { stage.setBox(measured.box); layoutTimer = setTimeout(draw, 90); }
+  }
+
+  function refreshWarnings() {
+    const found = [];
+    if (stage) {
+      const worlds = stage.worldAtoms();
+      for (let i = 0; i < objects.length; i += 1) {
+        for (let j = 0; j < i; j += 1) {
+          const a = objects[i];
+          const b = objects[j];
+          const reach = structures.get(a.structure).molecule.radius + structures.get(b.structure).molecule.radius + 0.2;
+          if (Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1], a.position[2] - b.position[2]) > reach) continue;
+          if (clashes(worlds.get(b.id), worlds.get(a.id))) found.push(`${b.name} and ${a.name} are on top of each other: move them apart.`);
+        }
+      }
+    }
+    setChildren(warnings, found.map((text) => h('div', { class: 'alert warn', style: 'margin: 8px 0 0' }, text)));
+  }
+
+  // ---- objects
+  const find = (id) => objects.find((object) => object.id === id);
+
+  function renderList() {
+    setChildren(list, objects.map((object) => {
+      const report = structures.get(object.structure).report;
+      return h('li', { class: object.id === selected ? 'on' : '' },
+        h('button', { class: 'scene-object', type: 'button', 'aria-pressed': String(object.id === selected), onclick: () => select(object.id) },
+          h('i', { class: 'key', style: `background: ${objectColor(object)}` }), h('span', { class: 'grow' }, object.name),
+          h('span', { class: 'muted small' }, `${report.residues} residues`)),
+        h('button', { class: 'icon-btn', type: 'button', title: `Duplicate ${object.name}`, 'aria-label': `Duplicate ${object.name}`, onclick: () => duplicate(object.id) }, icon('plus')),
+        h('button', { class: 'icon-btn', type: 'button', title: `Remove ${object.name}`, 'aria-label': `Remove ${object.name}`, onclick: () => remove(object.id) }, icon('trash')));
+    }), objects.length ? null : h('li', { class: 'muted small', style: 'padding: 6px 2px' }, 'No molecule yet: a bilayer can be built alone.'));
+  }
+
+  const inputs = {};
+  function renderEditor() {
+    const object = find(selected);
+    if (!object) {
+      setChildren(editor, objects.length ? h('div', { class: 'muted small' }, 'Click a molecule, in the scene or in the list, to move it.') : null);
+      return;
+    }
+    const structure = structures.get(object.structure);
+    const report = structure.report;
+    const number = (key, index, step, label) => {
+      const input = h('input', { type: 'number', step: String(step), 'aria-label': label, oninput: () => {
+        if (input.value === '' || Number.isNaN(Number(input.value))) return;
+        if (key === 'position') object.position[index] = Number(input.value);
+        else if (stage) {
+          const degrees = ['x', 'y', 'z'].map((axis) => Number(inputs[`rotation-${axis}`].value) || 0);
+          object.rotation = stage.fromDegrees(degrees);
+        }
+        if (stage) stage.setTransform(object.id, object.position, object.rotation);
+        refreshLayout(false);
+        moved();
+      } });
+      inputs[`${key}-${'xyz'[index]}`] = input;
+      return h('label', { class: 'scene-number' }, h('span', {}, 'xyz'[index]), input);
+    };
+    const name = h('input', { type: 'text', value: object.name, maxlength: '60', 'aria-label': 'Name of the molecule',
+      oninput: () => { object.name = name.value.trim() || object.structure; renderList(); } });
+    const notes = [];
+    if (report.disulfides.length) notes.push(`${report.disulfides.length} disulfide bridge${report.disulfides.length === 1 ? '' : 's'} (${report.disulfides.map((pair) => pair.join('–')).join(', ')})`);
+    if (report.gaps.length) notes.push(`residues are missing: the chain is cut ${report.gaps.map((gap) => `between ${gap.after} and ${gap.before} (${gap.chain})`).join(', ')}, the ends become chain ends`);
+    const left = Object.entries(report.removed).map(([resname, n]) => `${n} ${resname}`);
+    if (left.length) notes.push(`left out: ${left.join(', ')}`);
+    if (report.residues_removed) notes.push(`${report.residues_removed} residue${report.residues_removed === 1 ? '' : 's'} without backbone left out`);
+    const membrane = recipeNow().membrane;
+    setChildren(editor,
+      h('div', { class: 'field' }, h('label', {}, 'Name'), name),
+      h('div', { class: 'field' }, h('label', {}, 'Position of its middle ', h('span', { class: 'muted' }, '(nm)')),
+        h('div', { class: 'scene-numbers' }, number('position', 0, 0.1, 'Position along x, in nm'), number('position', 1, 0.1, 'Position along y, in nm'), number('position', 2, 0.1, 'Position along z, in nm'))),
+      h('div', { class: 'field' }, h('label', {}, 'Rotation ', h('span', { class: 'muted' }, '(degrees about x, then y, then z)')),
+        h('div', { class: 'scene-numbers' }, number('rotation', 0, 5, 'Rotation about x, in degrees'), number('rotation', 1, 5, 'Rotation about y, in degrees'), number('rotation', 2, 5, 'Rotation about z, in degrees'))),
+      h('div', { class: 'row wrap' },
+        membrane ? button('Insert in the bilayer', { small: true, title: 'Find how this protein sits in a bilayer (its hydrophobic belt) and put it there', onclick: () => insert(object.id, true) }) : null,
+        button('Flip', { small: true, title: 'Turn it upside down', onclick: () => {
+          object.rotation = stage ? stage.multiply([1, 0, 0, 0], object.rotation) : object.rotation;
+          applyTransform(object);
+        } }),
+        button('Centre', { small: true, title: 'Put it at x = 0, y = 0', onclick: () => { object.position[0] = 0; object.position[1] = 0; applyTransform(object); } }),
+        button('As in the file', { small: true, title: 'Put it back where and how its file has it', onclick: () => {
+          object.position = [...report.center_nm]; object.rotation = [0, 0, 0, 1]; applyTransform(object);
+        } })),
+      h('div', { class: 'help', style: 'margin-top: 8px' }, `${report.residues} residues in ${Object.keys(report.chains).length} chain${Object.keys(report.chains).length === 1 ? '' : 's'}, `
+        + `${report.atoms.toLocaleString('en-GB')} atoms without hydrogens, charge ${report.charge > 0 ? '+' : ''}${report.charge}`
+        + `${notes.length ? `; ${notes.join('; ')}` : ''}.`));
+    syncEditor();
+  }
+
+  function syncEditor() {
+    const object = find(selected);
+    if (!object || !inputs['position-x']) return;
+    const degrees = stage ? stage.toDegrees(object.rotation) : [0, 0, 0];
+    ['x', 'y', 'z'].forEach((axis, index) => {
+      if (document.activeElement !== inputs[`position-${axis}`]) inputs[`position-${axis}`].value = fixed(object.position[index]);
+      if (document.activeElement !== inputs[`rotation-${axis}`]) inputs[`rotation-${axis}`].value = fixed(degrees[index], 1);
+    });
+  }
+
+  let movedTimer = 0;
+  const moved = () => { clearTimeout(movedTimer); movedTimer = setTimeout(refreshWarnings, 250); };
+
+  function applyTransform(object) {
+    if (stage) stage.setTransform(object.id, object.position, object.rotation);
+    syncEditor();
+    refreshLayout();
+    refreshWarnings();
+  }
+
+  function select(id) {
+    selected = find(id) ? id : null;
+    if (stage) stage.select(selected);
+    renderList();
+    renderEditor();
+  }
+
+  /** Puts a protein in the bilayer the way its hydrophobic belt asks. Says so when it has none. */
+  function insert(id, tell) {
+    const object = find(id);
+    const found = stage ? findMembraneOrientation(structures.get(object.structure).molecule) : null;
+    if (!found) {
+      if (tell) toast(`${object.name} has no hydrophobic belt: it looks like a soluble protein. Place it by hand.`);
+      return false;
+    }
+    const aligned = stage.alignToZ(found.normal, object.rotation);
+    object.rotation = aligned.quaternion;
+    object.position[2] = -aligned.sign * found.offset;
+    applyTransform(object);
+    return true;
+  }
+
+  function addObject(key, { position = null, rotation = [0, 0, 0, 1], name = null, place = false } = {}) {
+    const structure = structures.get(key);
+    const object = { id: draft.nextId, structure: key, name: name || structure.label, position: position ? [...position] : [0, 0, 0], rotation: [...rotation] };
+    draft.nextId += 1;
+    const base = object.name;
+    for (let n = 2; objects.some((other) => other.name === object.name); n += 1) object.name = `${base} (${n})`;
+    objects.push(object);
+    if (stage) stage.addObject(object.id, structure.molecule, objectColor(object), object.position, object.rotation);
+    if (place) {
+      const membrane = recipeNow().membrane;
+      if (membrane && structure.source === 'opm') object.position[2] = structure.report.center_nm[2];     // OPM files have the bilayer at z = 0
+      else if (membrane && !insert(object.id, false)) object.position[2] = LEAFLET_NM + structure.molecule.radius + 0.6;   // a soluble protein: in the water above
+      const free = () => objects.every((other) => other === object || Math.hypot(other.position[0] - object.position[0],
+        other.position[1] - object.position[1], other.position[2] - object.position[2]) > structures.get(other.structure).molecule.radius + structure.molecule.radius + 0.3);
+      for (let tries = 0; tries < 400 && !free(); tries += 1) object.position[0] += 0.5;
+      if (stage) stage.setTransform(object.id, object.position, object.rotation);
+    }
+    return object;
+  }
+
+  function duplicate(id) {
+    const original = find(id);
+    const reach = 2 * structures.get(original.structure).molecule.radius + 0.4;
+    const copy = addObject(original.structure, { position: [original.position[0] + reach, original.position[1], original.position[2]],
+      rotation: original.rotation, name: original.name.replace(/ \(\d+\)$/, '') });
+    refreshLayout();
+    select(copy.id);
+    refreshWarnings();
+    if (stage) stage.look();
+  }
+
+  function remove(id) {
+    const index = objects.findIndex((object) => object.id === id);
+    if (index < 0) return;
+    objects.splice(index, 1);
+    if (stage) stage.removeObject(id);
+    if (selected === id) selected = null;
+    ensureBox();
+    renderList();
+    renderEditor();
+    renderBoxFields();
+    refreshLayout();
+    refreshWarnings();
+  }
+
+  /** A molecule read by the server (what it keeps of the file, and its text): in the scene, placed where it makes sense. */
+  function addStructure(label, inspected, from) {
+    const { text, ...report } = inspected;
+    const key = keyFor(label, new Set(structures.keys()));
+    structures.set(key, { key, label: label.replace(/\.[^.]+$/, ''), text, report, source: from, molecule: parseMolecule(text, report.center_nm) });
+    const object = addObject(key, { place: true });
+    if (!draft.title && !title.value) { title.value = draft.title = `${structures.get(key).label}, all-atom`; }
+    ensureBox();
+    renderBoxFields();
+    refreshLayout();
+    select(object.id);
+    refreshWarnings();
+    if (stage) stage.look(objects.length === 1 ? 'side' : undefined);
+  }
+
+  async function addFiles(files) {
+    error.hidden = true;
+    for (const file of files) {
+      try {
+        addStructure(file.name, await api('/api/builders/inspect', { method: 'POST', body: { structure: await file.text(), scene: true } }), 'file');
+      } catch (failure) { fail(new Error(`${file.name}: ${failure.message}`)); }
+    }
+  }
+
+  async function addFromDatabase() {
+    const id = code.value.trim();
+    if (!id) { code.focus(); return; }
+    error.hidden = true;
+    try {
+      addStructure(id.toLowerCase(), await api('/api/builders/inspect', { method: 'POST', body: { source: source.value, id, scene: true } }), source.value);
+      code.value = '';
+    } catch (failure) { fail(failure); }
+  }
+
+  // ---- the form
+  /** A bilayer alone has no molecule to take its size from: the box is then given. */
+  function ensureBox() {
+    if (!objects.length && !(values.box_x > 0 && values.box_y > 0)) { values.box_x = 8; values.box_y = 8; draft.sizedAlone = true; }
+    // a size that was only given for the bilayer alone: with a molecule, the box follows it again
+    if (objects.length && draft.sizedAlone) { values.box_x = 0; values.box_y = 0; draft.sizedAlone = false; }
+  }
+
+  function renderBoxFields() {
+    const recipe = recipeNow();
+    const sized = recipe.box_x > 0 && recipe.box_y > 0;
+    const alone = !objects.length;
+    const toggle = h('input', { type: 'checkbox', id: 's-sized', checked: sized, disabled: alone, onchange: () => {
+      draft.sizedAlone = false;
+      if (toggle.checked) { values.box_x = Number(fixed(measured.box.size[0], 1)); values.box_y = Number(fixed(measured.box.size[1], 1)); } else { values.box_x = 0; values.box_y = 0; }
+      renderBoxFields();
+      refreshLayout();
+    } });
+    const control = (name) => fieldControl({ ...fieldOf(name), min: 3, help: null }, values, () => { draft.sizedAlone = false; refreshLayout(); }, { prefix: 's' });
+    setChildren(boxFields,
+      h('div', { class: 'fields' }, sized ? null : fieldControl(fieldOf('box_margin'), values, () => refreshLayout(), { prefix: 's' }),
+        fieldControl(fieldOf('water_thickness'), values, () => refreshLayout(), { prefix: 's' })),
+      h('div', { class: 'field check' }, toggle, h('label', { for: 's-sized' }, 'Set the size of the box in x and y')),
+      sized ? h('div', { class: 'fields' }, control('box_x'), control('box_y')) : null,
+      h('div', { class: 'help' }, alone ? 'A bilayer alone needs its size.' : (sized ? 'The box no longer follows the molecules: keep them inside.'
+        : (recipe.membrane ? 'The box follows the molecules as they move: square in x and y, wide enough for them to turn in the bilayer.'
+          : 'The box follows the molecules as they move: a cube, wide enough for them to turn every way.'))));
+  }
+
+  function renderMembraneFields() {
+    const on = recipeNow().membrane;
+    const changed = (name) => {
+      if (name === 'membrane') { ensureBox(); renderMembraneFields(); renderEditor(); }
+      renderBoxFields();
+      if (name !== 'membrane') renderMembraneLegend();
+      refreshLayout();
+    };
+    setChildren(membraneFields, fieldControl(fieldOf('membrane'), values, changed, { prefix: 's' }),
+      on ? ['lipids_upper', 'lipids_lower'].map((name) => fieldControl(fieldOf(name), values, changed, { prefix: 's', colors: lipidColor })) : null);
+  }
+
+  // the colour keys of the lipid rows follow the list of lipids, which a change in one leaflet can reorder
+  function renderMembraneLegend() {
+    for (const row of membraneFields.querySelectorAll('.row')) {
+      const key = row.querySelector('.key');
+      const chosen = row.querySelector('select');
+      if (key && chosen) key.style.background = lipidColor(chosen.value);
+    }
+  }
+
+  const otherGroups = ['Ions', 'Model', 'Protocol'].map((group) => h('details', { class: 'box scene-more' }, h('summary', {}, group),
+    h('div', { class: 'fields', style: 'margin-top: 10px', 'data-group': group })));
+  function renderOthers() {
+    for (const details of otherGroups) {
+      const holder = details.querySelector('[data-group]');
+      setChildren(holder, fields.filter((field) => field.group === holder.dataset.group)
+        .map((field) => fieldControl(field, values, () => refreshLayout(), { prefix: 's' })));
+    }
+  }
+
+  function renderForm() {
+    ensureBox();
+    renderMembraneFields();
+    renderBoxFields();
+    renderOthers();
+    renderList();
+    renderEditor();
+  }
+
+  function reset() {
+    for (const object of objects) if (stage) stage.removeObject(object.id);
+    objects.length = 0;
+    structures.clear();
+    for (const key of Object.keys(values)) delete values[key];
+    selected = null;
+    draft.sizedAlone = false;
+    title.value = draft.title = '';
+    error.hidden = true;
+    renderForm();
+    refreshLayout();
+    refreshWarnings();
+    if (stage) stage.look('side');
+  }
+
+  picker.addEventListener('change', async () => { await addFiles([...picker.files]); picker.value = ''; });
+  code.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addFromDatabase(); } });
+  canvas.addEventListener('dragover', (event) => { event.preventDefault(); });
+  canvas.addEventListener('drop', (event) => { event.preventDefault(); addFiles([...event.dataTransfer.files].filter((file) => /\.(pdb|ent)$/i.test(file.name))); });
+  canvas.addEventListener('keydown', (event) => {
+    const object = find(selected);
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+      if (key === 'y' || event.shiftKey) travel(history.future, history.past); else travel(history.past, history.future);
+    } else if (event.ctrlKey || event.metaKey || event.altKey) return;
+    else if (key === 'g' || key === 't') setMode('translate');
+    else if (key === 'r') setMode('rotate');
+    else if (key === 'f' && stage) stage.look();
+    else if (key === 'escape') select(null);
+    else if (!object) return;
+    else if (key === 'delete' || key === 'backspace') remove(object.id);
+    else if (key === 'd') duplicate(object.id);
+    else {
+      const step = event.shiftKey ? 0.5 : 0.1;
+      const move = { arrowleft: [-step, 0, 0], arrowright: [step, 0, 0], arrowup: [0, step, 0], arrowdown: [0, -step, 0], pageup: [0, 0, step], pagedown: [0, 0, -step] }[key];
+      if (!move) return;
+      object.position = object.position.map((value, index) => value + move[index]);
+      applyTransform(object);
+    }
+    event.preventDefault();
+  });
+
+  submit.addEventListener('click', async () => {
+    error.hidden = true;
+    submit.disabled = true;
+    try {
+      const recipe = { ...recipeNow(), objects: objects.map((object) => ({ structure: object.structure, name: object.name,
+        position: object.position.map((value) => Number(value.toFixed(4))), rotation: object.rotation })) };
+      if (!recipe.membrane) { delete recipe.lipids_upper; delete recipe.lipids_lower; }
+      const placed = new Set(objects.map((object) => object.structure));
+      const given = Object.fromEntries([...structures.values()].filter((structure) => placed.has(structure.key)).map((structure) => [structure.key, structure.text]));
+      const sim = await api(`/api/projects/${puid}/builds`, { method: 'POST',
+        body: { builder: builder.name, title: title.value.trim(), recipe, structures: given, lane: lane.value, queue: true } });
+      drafts.delete(puid);
+      toast(`${sim.uid}: the build is queued`, 'ok');
+      location.hash = `#/projects/${puid}/${sim.uid}`;
+    } catch (failure) {
+      fail(failure);
+      submit.disabled = false;
+    }
+  });
+
+  setChildren(ctx.content, h('div', { class: 'page wide' },
+    h('div', { class: 'page-head' }, h('div', { class: 'title' }, h('h2', {}, 'All-atom scene'),
+      h('div', { class: 'sub' }, 'Add molecules, move and turn them in space; the bilayer and the water follow. The build then makes exactly this scene: '
+        + 'AMBER force fields, hydrogens, lipids, water and ions, converted to GROMACS with its equilibration protocol.')),
+    h('div', { class: 'actions' }, button('Start again', { title: 'Empty the scene and put every setting back to its default', onclick: reset }))),
+    builder.available ? null : h('div', { class: 'alert warn' }, `${builder.unavailable_reason} The scene can be composed, not built.`),
+    error,
+    h('div', { class: 'scene-editor' },
+      h('div', { class: 'box scene-stage' },
+        h('div', { class: 'scene-toolbar', role: 'toolbar', 'aria-label': 'Tools of the scene' },
+          modes.translate, modes.rotate, h('span', { class: 'sep' }), undoButton, redoButton, h('span', { class: 'sep' }),
+          h('button', { class: 'btn small', type: 'button', title: 'See the scene from the side', onclick: () => stage && stage.look('side') }, 'Side'),
+          h('button', { class: 'btn small', type: 'button', title: 'See the scene from above', onclick: () => stage && stage.look('top') }, 'Top'),
+          h('button', { class: 'btn small', type: 'button', title: 'Bring the whole scene in view (F)', onclick: () => stage && stage.look() }, 'Fit'),
+          h('span', { class: 'grow' }), classKey, display, coloring),
+        h('div', { class: 'scene-view' }, canvas, hint),
+        status,
+        h('div', { class: 'help' }, 'Click a molecule, then drag an arrow to move it or a ring to turn it. Drag the background to look around, '
+          + 'right-drag to slide the view, wheel to zoom. z is up: the bilayer lies in the plane z = 0.')),
+      h('div', { class: 'scene-panel' },
+        h('div', { class: 'box' }, h('h4', {}, 'Molecules'),
+          h('div', { class: 'row wrap' }, button('Add PDB files', { iconName: 'plus', onclick: () => picker.click() }), picker,
+            h('span', { class: 'row', style: 'gap: 4px' }, code, source, button('Add', { onclick: addFromDatabase }))),
+          h('div', { class: 'help', style: 'margin: 6px 0 8px' }, 'Proteins: water, ligands and ions of a file are left out, hydrogens are rebuilt. Files can also be dropped on the scene.'),
+          list, editor, warnings),
+        h('div', { class: 'box' }, h('h4', {}, 'Membrane'), membraneFields),
+        h('div', { class: 'box' }, h('h4', {}, 'Box and water'), boxFields),
+        otherGroups,
+        h('div', { class: 'box' }, h('h4', {}, 'What will be built (estimate)'), legend, numbers,
+          h('div', { class: 'fields', style: 'margin-top: 12px' },
+            h('div', { class: 'field' }, h('label', { for: 's-title' }, 'Title'), title),
+            h('div', { class: 'field' }, h('label', { for: 's-lane' }, 'Lane'), lane)),
+          h('div', { class: 'row' }, submit, h('span', { class: 'muted small' }, 'Packing a bilayer takes from minutes to more than an hour, on CPU.')))))));
+
+  renderForm();
+  try {
+    stage = await createStage(canvas, ctx.info.three, {
+      onChange: (id, position, quaternion) => {
+        const object = find(id);
+        if (!object) return;
+        object.position = position; object.rotation = quaternion;
+        syncEditor();
+        refreshLayout(false);
+      },
+      onSelect: (id) => { selected = id; renderList(); renderEditor(); },
+      onMoved: () => { refreshLayout(); refreshWarnings(); },
+    });
+    for (const object of objects) stage.addObject(object.id, structures.get(object.structure).molecule, objectColor(object), object.position, object.rotation);
+    setMode('translate');
+  } catch (failure) {
+    setChildren(hint, failure.message);
+    hint.hidden = false;
+  }
+  setChildren(hint, hint.textContent || 'Add a molecule to start: a PDB file, or a code of the PDB or of OPM. A bilayer can also be built alone.');
+  if (fromUid && !objects.length) {
+    try { await loadFrom(fromUid); } catch (failure) { fail(new Error(`Could not open the scene of ${fromUid}: ${failure.message}`)); }
+  }
+  refreshLayout();
+  refreshWarnings();
+  if (stage) stage.look('side');
+  clearTimeout(history.timer);
+  history.past.length = 0;          // the history starts with the scene as the page first shows it
+  history.now = snapshot();
+  remember();
+
+  /** Opens the scene of a build, to change it and build again. */
+  async function loadFrom(uid) {
+    const sim = await api(simPath(puid, uid));
+    const recipe = sim.spec && sim.spec.recipe;
+    if (!recipe || sim.spec.builder !== builder.name) throw new Error('it is not an all-atom scene');
+    for (const field of fields) if (recipe[field.name] !== undefined) values[field.name] = recipe[field.name];
+    for (const key of new Set(recipe.objects.map((object) => object.structure))) {
+      const response = await fetch(fileUrl(puid, uid, `input/${key}.pdb`), { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`its file input/${key}.pdb is gone`);
+      const inspected = await api('/api/builders/inspect', { method: 'POST', body: { structure: await response.text(), scene: true } });
+      const { text, ...report } = inspected;
+      structures.set(key, { key, label: key, text, report, source: 'file', molecule: parseMolecule(text, report.center_nm) });
+    }
+    for (const object of recipe.objects) addObject(object.structure, { position: object.position, rotation: object.rotation, name: object.name });
+    title.value = draft.title = sim.title;
+    renderForm();
+  }
+
+  return { destroy: () => { clearTimeout(layoutTimer); clearTimeout(movedTimer); clearTimeout(history.timer); if (stage) stage.dispose(); stage = null; } };
+}

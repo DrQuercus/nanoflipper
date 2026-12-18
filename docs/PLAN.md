@@ -6,7 +6,7 @@
 > externe (Elsa en premier).
 >
 > Statut : plan d'origine (version 2 du 18/12/2026), conservé pour ses choix de conception. **Les phases 0 à 5
-> sont réalisées dans la version 1.0.0rc1** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
+> sont réalisées dans la version 1.0.0rc2** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
 > les serveurs dans la [mise en service](MISE-EN-SERVICE.md).
 ---
 
@@ -356,7 +356,7 @@ quoi corriger) et ses conventions de noms.
 
 ## 11. Feuille de route
 
-### État à la version 1.0.0rc1
+### État à la version 1.0.0rc2
 
 | Phase | Contenu | État |
 |---|---|---|
@@ -366,7 +366,7 @@ quoi corriger) et ses conventions de noms.
 | 3 | Serveur MCP et skill | fait, vérifié avec le SDK MCP officiel ; essais avec Elsa à faire |
 | 4 | Trois machines, cartes graphiques, placement automatique, quotas, projets partagés | fait ; `nvidia-smi` et Slurm réels à valider |
 | 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
-| 6 | Builder natif de membranes tout-atome | non fait : passer par CHARMM-GUI |
+| 6 | Builder natif tout-atome | fait : éditeur de scène 3D (protéines placées librement, bicouche, eau, ions) construit par AmberTools (packmol-memgen, tleap) et converti pour GROMACS ; vérifié avec les vrais outils. Protéines seulement, champs de force AMBER ; ligands et CHARMM36 par CHARMM-GUI |
 | 7 | Analyses à la demande, figures, export complet d'un projet | non fait, sauf le zip des résultats et la recette de chaque build |
 
 Écarts au plan, en plus de ceux de la phase 0 ci-dessous :

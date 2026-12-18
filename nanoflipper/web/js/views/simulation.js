@@ -29,6 +29,30 @@ export function fmtSpeed(nsPerDay) {
   return nsPerDay >= 100 ? `${Math.round(nsPerDay)} ns/day` : `${Number(nsPerDay.toPrecision(3))} ns/day`;
 }
 
+/** The recipe of a build, in a line. */
+function recipeText(recipe) {
+  const parts = [];
+  for (const [key, value] of Object.entries(recipe)) {
+    if (key === 'scene' || (recipe.membrane === false && key.startsWith('lipids_'))) continue;
+    const label = key.replace(/_/g, ' ');
+    if (key === 'objects') {
+      parts.push(`objects: ${value.length ? value.map((object) => `${object.name} at (${object.position.map((v) => Number(v.toFixed(2))).join(', ')}) nm`).join(', ') : 'none'}`);
+    } else if (Array.isArray(value)) parts.push(`${label}: ${value.map((lipid) => `${lipid.name} ${lipid.ratio}`).join(' + ')}`);
+    else if ((key === 'box_x' || key === 'box_y') && value === 0) continue;
+    else parts.push(`${label}: ${value === true ? 'yes' : value === false ? 'no' : value}`);
+  }
+  return parts.join(' · ');
+}
+
+function moleculeText(spec) {
+  const molecule = spec.molecule;
+  if (!molecule) return '';
+  if (!molecule.structures) return `${molecule.residues} residues, ${molecule.atoms} atoms`;
+  const names = Object.keys(molecule.structures);
+  return `${spec.recipe.objects.length} placed (${names.join(', ') || 'none'}): ${molecule.residues} residues, ${molecule.atoms.toLocaleString('en-GB')} atoms without hydrogens, `
+    + `charge ${molecule.charge > 0 ? '+' : ''}${molecule.charge}; box of about ${molecule.box_nm.join(' × ')} nm once equilibrated`;
+}
+
 export async function mount(ctx, puid, suid) {
   const path = simPath(puid, suid);
   const project = await api(`/api/projects/${puid}`);
@@ -105,6 +129,8 @@ export async function mount(ctx, puid, suid) {
       h('div', { class: 'actions' },
         sim.built ? button('New simulation from this system', { iconName: 'play', kind: 'primary',
           title: 'Create a simulation from the inputs this build made', onclick: () => newSimulationDialog(ctx, project, sim.built.folder) }) : null,
+        sim.kind === 'build' && sim.spec.builder === 'all_atom_scene' ? h('a', { class: 'btn', href: `#/projects/${puid}/scene/${sim.uid}`,
+          title: 'Open this scene in the 3D editor, to change it and build again' }, icon('cube'), 'Edit a copy of the scene') : null,
         simulationActions(sim, refresh, { small: false }),
         ACTIVE.includes(sim.status) ? null : button('Remove', { iconName: 'trash', kind: 'danger', onclick: remove })));
     alert.hidden = !sim.error;
@@ -134,9 +160,8 @@ export async function mount(ctx, puid, suid) {
       ...(isBuild ? [
         ['Builder', sim.spec.builder.replace(/_/g, ' ')],
         ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in a box of ${sim.built.box_nm.join(' × ')} nm` : ''],
-        ['Recipe', Object.entries(sim.spec.recipe).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${Array.isArray(value)
-          ? value.map((lipid) => `${lipid.name} ${lipid.ratio}`).join(' + ') : value}`).join(' · ')],
-        ['Molecule', sim.spec.molecule ? `${sim.spec.molecule.residues} residues, ${sim.spec.molecule.atoms} atoms` : ''],
+        ['Recipe', recipeText(sim.spec.recipe)],
+        ['Molecule', moleculeText(sim.spec)],
       ] : [
         ['Inputs', [sim.spec.structure, sim.spec.topology, sim.spec.index].filter(Boolean).join(', ')],
         ['Imported from', sim.spec.imported_from],

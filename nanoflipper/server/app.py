@@ -133,6 +133,12 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         cdn = f"https://cdn.jsdelivr.net/npm/molstar@{MOLSTAR_VERSION}/build/viewer"
         return {"js": f"{cdn}/molstar.js", "css": f"{cdn}/molstar.css", "local": False}
 
+    def three_urls() -> dict[str, Any]:
+        """The 3D library of the scene editor, when `nanoflipper fetch-viewer` installed it."""
+        base = "/viewer-assets/three"
+        return {"module": f"{base}/three.module.js", "orbit": f"{base}/OrbitControls.js", "transform": f"{base}/TransformControls.js",
+                "local": (config.molstar_dir / "three" / "three.module.js").is_file()}
+
     def lanes_info(user: dict[str, Any]) -> list[dict[str, Any]]:
         load = manager.lane_load()
         out = []
@@ -148,7 +154,7 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     def info(request: Request) -> dict[str, Any]:
         user = current_user(request)
         return {"version": __version__, "auth": auth.mode, "user": public(user), "lanes": lanes_info(user),
-                "molstar": molstar_urls(), "public_url": config.public_url,
+                "molstar": molstar_urls(), "three": three_urls(), "public_url": config.public_url,
                 "quotas": {"max_running_per_user": config.max_running_per_user},
                 "cryoplug_url": config.auth.cryoplug_login_url, "projects_root": str(manager.projects_root)}
 
@@ -240,28 +246,31 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
 
     @app.post("/api/builders/inspect")
     def inspect_structure(request: Request, body: dict = Body(...)) -> dict[str, Any]:
-        """What a builder would keep of a PDB file: chains, residues, size, and what is left out."""
+        """What a builder would keep of a PDB file: chains, residues, size, and what is left out. The file is given as
+        ``structure`` (its text), ``structure_path`` (a file of the server) or ``source`` and ``id`` (an entry of the
+        PDB, ``rcsb``, or of OPM, ``opm``). With ``scene``, the answer is the molecule as an all-atom scene places it:
+        its middle, its disulfide bridges, where its chains are cut, and its text."""
         user = current_user(request)
-        try:
-            text = manager.read_structure(body.get("structure"), body.get("structure_path"), roots_for(user))
-            if not text:
-                raise HTTPException(400, "Give the structure: the text of a PDB file, or structure_path on the server")
-            return buildermod.clean_pdb(text)[1]
-        except buildermod.RecipeError as exc:
-            raise HTTPException(400, str(exc)) from exc
+        unknown = set(body) - {"structure", "structure_path", "source", "id", "scene"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        given = {"text": body.get("structure"), "path": body.get("structure_path"), "source": body.get("source"), "id": body.get("id")}
+        return manager.inspect_structure({key: value for key, value in given.items() if value}, roots_for(user), scene=bool(body.get("scene")))
 
     @app.post("/api/projects/{puid}/builds")
     def create_build(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
         """Build a system from a recipe. The build is a job: once completed, its folder ``system`` holds the
-        GROMACS inputs a simulation is created from."""
+        GROMACS inputs a simulation is created from. A scene takes its structures by name in ``structures``: each the
+        text of a PDB file, or {path} of a file of the server, or {source, id} of a public database."""
         project_for(request, puid)
         user = current_user(request)
-        unknown = set(body) - {"builder", "title", "recipe", "structure", "structure_path", "lane", "resources", "queue"}
+        unknown = set(body) - {"builder", "title", "recipe", "structure", "structure_path", "structures", "lane", "resources", "queue"}
         if unknown:
             raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
         sim = manager.create_build(puid, builder=body.get("builder"), title=body.get("title"), recipe=body.get("recipe") or {},
                                    roots=roots_for(user), structure=body.get("structure"), structure_path=body.get("structure_path"),
-                                   lane=body.get("lane"), resources=body.get("resources"), created_by=user.get("username") or "")
+                                   given=body.get("structures"), lane=body.get("lane"), resources=body.get("resources"),
+                                   created_by=user.get("username") or "")
         audit(request, "create_build", f"{puid}/{sim['uid']}", f"{sim['title']} ({sim['spec']['builder']})")
         if body.get("queue"):
             sim = manager.queue(puid, sim["uid"])

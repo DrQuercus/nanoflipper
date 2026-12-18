@@ -58,6 +58,32 @@ jobs:
           echo "NANOFLIPPER_MARTINI_DIR=$RUNNER_TEMP/martini-forcefields/martini_forcefields/regular/v3.0.0/gmx_files" >> "$GITHUB_ENV"
       - run: pytest -q -m gromacs -rs
 
+  ambertools:
+    name: Real AmberTools and GROMACS (conda-forge), for the all-atom scenes
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: ambertools
+          create-args: >-
+            -c conda-forge
+            python=3.12
+            gromacs=*=nompi*
+            ambertools
+          cache-environment: true
+      - run: |
+          gmx --version | grep -i "gromacs version"
+          packmol-memgen --available_lipids | head -3
+          python -c "import parmed; print('ParmEd', parmed.__version__)"
+      - run: pip install -e ".[test]"
+      - name: Scenes built by tleap and packmol-memgen, then run by GROMACS
+        run: NANOFLIPPER_AMBER_PYTHON=python pytest -q -m gromacs -k ambertools -rs
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest
@@ -72,4 +98,6 @@ jobs:
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:39600/api/info > info.json && break || sleep 1; done
           grep -q '"local":true' info.json
           curl -fsS -o /dev/null http://127.0.0.1:39600/viewer-assets/molstar.js
+          curl -fsS -o /dev/null http://127.0.0.1:39600/viewer-assets/three/three.module.js
+          curl -fsS http://127.0.0.1:39600/viewer-assets/three/TransformControls.js | grep -q "from './three.module.js'"
           docker logs nanoflipper

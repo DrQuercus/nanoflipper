@@ -2,8 +2,9 @@
 // The 3D view shows the molecule as it was given; the sketch and the numbers follow every change of the form. They are
 // estimates: the build itself says how many particles the system has.
 import { api } from '../api.js';
-import { h, setChildren, button, toast } from '../dom.js';
+import { h, setChildren, button, icon, toast } from '../dom.js';
 import { createViewer } from '../molstar.js';
+import { fieldControl, recipeOf } from '../recipe-form.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const WATERS_PER_NM3 = 33.4;        // liquid water
@@ -120,7 +121,8 @@ export async function mount(ctx, puid) {
   ctx.setCrumbs([{ label: 'Projects', href: '#/projects' }, { label: `${project.uid} ${project.title}`, href: `#/projects/${puid}` },
     { label: 'Build a system' }]);
   const lanes = ctx.info.lanes;
-  const state = { builder: builders.find((b) => b.available) || builders[0], molecule: null, structure: '', fileName: '', values: {} };
+  const wizards = builders.filter((b) => b.structure !== 'scene');   // a scene has its own page, the 3D editor
+  const state = { builder: wizards.find((b) => b.available) || wizards[0], molecule: null, structure: '', fileName: '', values: {} };
   const error = h('div', { class: 'alert error', role: 'alert', hidden: true });
   const choices = h('div', { class: 'builder-choices', role: 'radiogroup', 'aria-label': 'What to build' });
   const moleculeBox = h('div', { class: 'box' });
@@ -139,11 +141,7 @@ export async function mount(ctx, puid) {
   let titleTouched = false;
   title.addEventListener('input', () => { titleTouched = true; });
 
-  function recipe() {
-    const out = {};
-    for (const field of state.builder.fields) out[field.name] = state.values[field.name] ?? field.default;
-    return out;
-  }
+  const recipe = () => recipeOf(state.builder.fields, state.values);
 
   function refreshEstimate() {
     const now = recipe();
@@ -162,44 +160,6 @@ export async function mount(ctx, puid) {
     }
   }
 
-  function lipidEditor(field) {
-    const rows = h('div', { class: 'stack', style: 'gap: 6px' });
-    const read = () => { state.values[field.name] = [...rows.children].map((row) => ({ name: row.querySelector('select').value,
-      ratio: Number(row.querySelector('input').value) || 0 })).filter((lipid) => lipid.ratio > 0); refreshEstimate(); };
-    const add = (lipid) => {
-      const row = h('div', { class: 'row' },
-        h('select', { 'aria-label': 'Lipid', onchange: read }, field.choices.map((name) => h('option', { value: name, selected: name === lipid.name }, name))),
-        h('input', { type: 'number', min: '0', step: 'any', value: String(lipid.ratio), 'aria-label': 'Ratio', style: 'max-width: 90px', oninput: read }),
-        h('button', { class: 'btn small', type: 'button', 'aria-label': 'Remove this lipid', onclick: () => { row.remove(); read(); } }, '×'));
-      rows.append(row);
-    };
-    (state.values[field.name] ?? field.default).forEach(add);
-    return h('div', { class: 'field' }, h('label', {}, field.label), rows,
-      h('div', {}, button('Add a lipid', { iconName: 'plus', small: true, onclick: () => { add({ name: field.choices[0], ratio: 1 }); read(); } })),
-      h('div', { class: 'help' }, field.help || 'Each lipid with its share of the leaflet (ratios, not percentages).'));
-  }
-
-  function control(field) {
-    const id = `b-${field.name}`;
-    if (field.type === 'lipids') return lipidEditor(field);
-    const set = (value) => { state.values[field.name] = value; refreshEstimate(); };
-    if (field.type === 'boolean') {
-      const box = h('input', { type: 'checkbox', id, checked: state.values[field.name] ?? field.default, onchange: () => set(box.checked) });
-      return h('div', { class: 'field' }, h('div', { class: 'field check' }, box, h('label', { for: id }, field.label)),
-        field.help ? h('div', { class: 'help' }, field.help) : null);
-    }
-    let input;
-    if (field.type === 'choice') {
-      input = h('select', { id, onchange: () => set(input.value) }, field.choices.map((choice) => h('option', { value: choice }, choice)));
-      input.value = state.values[field.name] ?? field.default;
-    } else {
-      input = h('input', { id, type: 'number', step: 'any', min: field.min, max: field.max, value: String(state.values[field.name] ?? field.default),
-        oninput: () => { if (input.value !== '' && !Number.isNaN(Number(input.value))) set(Number(input.value)); } });
-    }
-    return h('div', { class: 'field' }, h('label', { for: id }, field.label, field.unit ? h('span', { class: 'muted' }, ` (${field.unit})`) : null), input,
-      field.help ? h('div', { class: 'help' }, field.help) : null);
-  }
-
   function renderFields() {
     const groups = [];
     for (const field of state.builder.fields) {
@@ -209,7 +169,8 @@ export async function mount(ctx, puid) {
       group.fields.push(field);
     }
     setChildren(fieldsBox, groups.map((group) => h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, group.name),
-      h('div', { class: group.fields.some((f) => f.type === 'lipids') ? '' : 'fields' }, group.fields.map(control)))));
+      h('div', { class: group.fields.some((f) => f.type === 'lipids') ? '' : 'fields' },
+        group.fields.map((field) => fieldControl(field, state.values, refreshEstimate))))));
   }
 
   function renderMolecule() {
@@ -234,6 +195,11 @@ export async function mount(ctx, puid) {
   function renderChoices() {
     setChildren(choices, builders.map((builder) => {
       const id = `b-kind-${builder.name}`;
+      if (builder.structure === 'scene') {
+        return h(builder.available ? 'a' : 'div', { class: `builder-choice scene${builder.available ? '' : ' off'}`, href: builder.available ? `#/projects/${puid}/scene` : null },
+          icon('cube'), h('span', {}, h('b', {}, `${builder.title}: the 3D editor`),
+            h('span', { class: 'muted small' }, builder.available ? builder.description : builder.unavailable_reason)));
+      }
       const radio = h('input', { type: 'radio', name: 'builder', id, checked: builder === state.builder, disabled: !builder.available,
         onchange: () => { state.builder = builder; state.values = {}; renderAll(); } });
       return h('label', { class: `builder-choice${builder === state.builder ? ' on' : ''}${builder.available ? '' : ' off'}`, for: id }, radio,
@@ -289,7 +255,7 @@ export async function mount(ctx, puid) {
 
   setChildren(ctx.content, h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'title' }, h('h2', {}, 'Build a system'),
-      h('div', { class: 'sub' }, 'The build runs as a job and leaves GROMACS inputs in the project; a simulation is then created from them. For an all-atom membrane, build it with CHARMM-GUI and import its archive.'))),
+      h('div', { class: 'sub' }, 'The build runs as a job and leaves GROMACS inputs in the project; a simulation is then created from them. A system built elsewhere (CHARMM-GUI) is imported from the page of the project.'))),
     error,
     h('div', { class: 'builder' },
       h('div', { class: 'builder-form' }, choices, moleculeBox, fieldsBox,

@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from nanoflipper import __version__
-from nanoflipper.config import DEFAULT_CONFIG_PATH, EXAMPLE_CONFIG, MOLSTAR_VERSION, ConfigError, load_config
+from nanoflipper.config import DEFAULT_CONFIG_PATH, EXAMPLE_CONFIG, MOLSTAR_VERSION, THREE_VERSION, ConfigError, load_config
 
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -55,6 +55,14 @@ def cmd_check(args: argparse.Namespace) -> None:
             print(f"    {line}")
     molstar = config.molstar_dir / "molstar.js"
     print(f"\nMol* viewer: {'installed in ' + str(config.molstar_dir) if molstar.is_file() else 'not installed (nanoflipper fetch-viewer); the CDN is used'}")
+    three = config.molstar_dir / "three" / "three.module.js"
+    print(f"three.js (the 3D editor of scenes): {'installed' if three.is_file() else 'not installed (nanoflipper fetch-viewer): the editor cannot open'}")
+    from nanoflipper.builder import BUILDERS
+
+    print("Builders:")
+    for maker in BUILDERS.values():
+        ok, reason = maker.available(config.builder)
+        print(f"    {maker.title}: {'available' if ok else reason}")
     sys.exit(1 if failed else 0)
 
 
@@ -65,30 +73,50 @@ def cmd_lanes(args: argparse.Namespace) -> None:
               + (f", partition {lane.partition}" if lane.partition else "") + (f", registry {', '.join(lane.registry)}" if lane.registry else ""))
 
 
-def cmd_fetch_viewer(args: argparse.Namespace) -> None:
-    dest = Path(args.dest).expanduser() if args.dest else load_config(args.config).molstar_dir
+def _npm_tarball(package: str, version: str, local: str | None) -> bytes:
+    if local:
+        return Path(local).read_bytes()
+    url = f"https://registry.npmjs.org/{package}/-/{package}-{version}.tgz"
+    print(f"Downloading {url}")
+    with urllib.request.urlopen(url, timeout=300) as resp:
+        return resp.read()
+
+
+def _extract(data: bytes, wanted: dict[str, str], dest: Path, what: str) -> None:
     dest.mkdir(parents=True, exist_ok=True)
-    if args.tgz:
-        data = Path(args.tgz).read_bytes()
-    else:
-        url = f"https://registry.npmjs.org/molstar/-/molstar-{args.version}.tgz"
-        print(f"Downloading {url}")
-        with urllib.request.urlopen(url, timeout=300) as resp:
-            data = resp.read()
-    wanted = {"package/build/viewer/molstar.js": "molstar.js", "package/build/viewer/molstar.css": "molstar.css"}
     found = 0
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            if member.name in wanted and member.isfile():
-                fh = tar.extractfile(member)
-                if fh is None:
-                    continue
-                with open(dest / wanted[member.name], "wb") as out:
-                    shutil.copyfileobj(fh, out)
-                found += 1
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                if member.name in wanted and member.isfile():
+                    fh = tar.extractfile(member)
+                    if fh is None:
+                        continue
+                    with open(dest / wanted[member.name], "wb") as out:
+                        shutil.copyfileobj(fh, out)
+                    found += 1
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        sys.exit(f"{what}: this file is not an archive of the package, a .tgz as npm gives it ({exc})")
     if found != len(wanted):
-        sys.exit("molstar.js / molstar.css not found in the archive")
+        sys.exit(f"{what}: files missing in the archive")
+
+
+def cmd_fetch_viewer(args: argparse.Namespace) -> None:
+    """Mol* (to look at structures) and three.js (the 3D editor of the scene builder), served by nanoflipper itself."""
+    dest = Path(args.dest).expanduser() if args.dest else load_config(args.config).molstar_dir
+    _extract(_npm_tarball("molstar", args.version, args.tgz),
+             {"package/build/viewer/molstar.js": "molstar.js", "package/build/viewer/molstar.css": "molstar.css"}, dest, "molstar")
     print(f"Mol* viewer installed in {dest} (served locally, no internet needed).")
+    three = dest / "three"
+    _extract(_npm_tarball("three", args.three_version, args.three_tgz),
+             {"package/build/three.module.js": "three.module.js", "package/build/three.core.js": "three.core.js",
+              "package/examples/jsm/controls/OrbitControls.js": "OrbitControls.js",
+              "package/examples/jsm/controls/TransformControls.js": "TransformControls.js", "package/LICENSE": "LICENSE"}, three, "three")
+    for name in ("OrbitControls.js", "TransformControls.js"):
+        # the controls import the library by its package name: here it is the file beside them
+        text = (three / name).read_text(encoding="utf-8")
+        (three / name).write_text(text.replace("from 'three'", "from './three.module.js'"), encoding="utf-8")
+    print(f"three.js installed in {three}.")
 
 
 def cmd_rescue_password(args: argparse.Namespace) -> None:
@@ -123,10 +151,12 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_start)
     sub.add_parser("check", help="Check the configuration and test every lane").set_defaults(func=cmd_check)
     sub.add_parser("lanes", help="List the lanes").set_defaults(func=cmd_lanes)
-    p = sub.add_parser("fetch-viewer", help="Download the Mol* 3D viewer, to serve it locally")
+    p = sub.add_parser("fetch-viewer", help="Download the Mol* viewer and the three.js library, to serve them locally")
     p.add_argument("--version", default=MOLSTAR_VERSION)
     p.add_argument("--tgz", help="Use a local molstar-X.Y.Z.tgz (npm pack molstar) instead of downloading")
     p.add_argument("--dest", help="Folder to install it in (default: [server] viewer_dir, or data_dir/viewer)")
+    p.add_argument("--three-version", default=THREE_VERSION)
+    p.add_argument("--three-tgz", help="Use a local three-X.Y.Z.tgz (npm pack three) instead of downloading")
     p.set_defaults(func=cmd_fetch_viewer)
     sub.add_parser("rescue-password", help="Hash a password for the [auth.rescue] account").set_defaults(func=cmd_rescue_password)
     p = sub.add_parser("mcp", help="MCP server for AI agents, on stdin/stdout (started by the AI client)")

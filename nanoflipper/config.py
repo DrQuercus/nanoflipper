@@ -18,7 +18,8 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 DEFAULT_CONFIG_PATH = Path(os.environ.get("NANOFLIPPER_CONFIG", "~/.nanoflipper/config.toml")).expanduser()
-MOLSTAR_VERSION = "5.13.0"  # the version CryoPlug serves
+MOLSTAR_VERSION = "5.13.0"
+THREE_VERSION = "0.187.0"     # three.js, for the 3D editor of the scene builder  # the version CryoPlug serves
 AUTH_MODES = ("none", "local", "cryoplug")
 LANE_TYPES = ("local", "slurm")
 
@@ -350,7 +351,7 @@ def _builder_settings(section: dict[str, Any]) -> Any:
     unknown = set(section) - set(BuilderSettings.__dataclass_fields__)
     if unknown:
         raise ConfigError(f"[builder]: unknown key(s) {', '.join(sorted(unknown))}")
-    for key in ("force_fields", "registry"):
+    for key in ("force_fields", "registry", "amber_registry", "amber_lipids"):
         if key in section:
             values = section[key]
             if not isinstance(values, list) or not values or not all(isinstance(v, str) and WORD_RE.fullmatch(v) for v in values):
@@ -361,13 +362,19 @@ def _builder_settings(section: dict[str, Any]) -> Any:
         if text and not re.fullmatch(r"/[A-Za-z0-9._+/-]*", text):
             raise ConfigError("[builder] martini_dir is an absolute path of letters, digits and . _ + - /")
         settings.martini_dir = text
-    for key in ("insane", "martinize2", "martinize2_options"):
+    for key in ("insane", "martinize2", "martinize2_options", "packmol_memgen", "packmol_memgen_options", "tleap", "amber_python"):
         if key in section:
             setattr(settings, key, _one_line(section[key], f"[builder] {key}"))
-    if "setup" in section:
-        if not isinstance(section["setup"], str):
-            raise ConfigError("[builder] setup is text (shell lines)")
-        settings.setup = section["setup"].strip()
+    for key in ("setup", "amber_setup"):
+        if key in section:
+            if not isinstance(section[key], str):
+                raise ConfigError(f"[builder] {key} is text (shell lines)")
+            setattr(settings, key, section[key].strip())
+    for key in ("ambertools", "fetch"):
+        if key in section:
+            if not isinstance(section[key], bool):
+                raise ConfigError(f"[builder] {key} is true or false")
+            setattr(settings, key, section[key])
     return settings
 
 

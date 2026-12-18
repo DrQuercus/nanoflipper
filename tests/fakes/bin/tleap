@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Fake tleap: reads its input far enough to write what a build expects of it. Like the real one, it ends with the
+status 0 even when it could not write the topology: its messages say why.
+
+What it writes as a topology is a JSON text: the fake Python of AmberTools (amber-python) reads it in place of ParmEd.
+Environment: FAKE_AMBER_CALLS (file that records every call), FAKE_TLEAP_FAIL (a residue it refuses),
+FAKE_TLEAP_NO_BOND (it forgets the disulfide bridges).
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+script = Path(args[args.index("-f") + 1])
+state = {"pdb": None, "atoms": [], "bonds": [], "sources": [], "solvent": None, "ions": [], "box": None}
+commands = []
+
+
+def run(lines):
+    for line in lines:
+        words = line.replace("{", " ").replace("}", " ").split()
+        if not words or words[0].startswith("#"):
+            continue
+        commands.append(line.strip())
+        if words[0] == "source" and words[1].startswith("leaprc."):
+            state["sources"].append(words[1])
+        elif words[0] == "source":
+            run(Path(words[1]).read_text().splitlines())
+        elif "loadpdb" in words:
+            path = Path(words[-1])
+            if not path.is_file():
+                print(f"Could not open file {path}: No such file or directory")
+                continue
+            state["pdb"] = str(path)
+            state["atoms"] = [[line[12:16].strip(), line[17:20].strip()] for line in path.read_text().splitlines() if line.startswith("ATOM")]
+        elif words[0] == "bond" and not os.environ.get("FAKE_TLEAP_NO_BOND"):
+            state["bonds"].append(words[1:3])
+        elif words[0] == "solvatebox":
+            state["solvent"], state["box"] = words[2], [float(v) + 30 for v in words[3:6]]
+            state["atoms"] += [[atom, "WAT"] for _ in range(300) for atom in ("O", "H1", "H2")]
+        elif words[0].lower() == "setbox":
+            state["box"] = [50.0, 50.0, 80.0]
+        elif words[0] == "addionsrand":
+            for ion, count in zip(words[2::2], words[3::2]):
+                state["ions"].append([ion, int(count)])
+                state["atoms"] += [[ion, ion]] * int(count)
+        elif words[0] == "savepdb" and state["pdb"]:
+            source = Path(state["pdb"]).read_text().splitlines()
+            Path(words[2]).write_text("\n".join(line for line in source if line.startswith(("ATOM", "TER"))) + "\nEND\n")
+        elif words[0] == "saveamberparm":
+            if state["pdb"] is None or os.environ.get("FAKE_TLEAP_FAIL"):
+                print("FATAL:  Atom .R<XYZ 5>.A<CD 9> does not have a type.\nFailed to generate parameters\n"
+                      "Warning!\nParameter file was not saved.")
+                continue
+            Path(words[2]).write_text(json.dumps(state))
+            Path(words[3]).write_text("fake coordinates\n")
+
+
+run(script.read_text().splitlines())
+if os.environ.get("FAKE_AMBER_CALLS"):
+    with open(os.environ["FAKE_AMBER_CALLS"], "a") as fh:
+        fh.write(json.dumps({"tool": "tleap", "script": script.name, "commands": commands, "cwd": os.getcwd()}) + "\n")
+print(f"tleap (fake): {len(commands)} commands from {script}")
+print("Exiting LEaP: Errors = 0; Warnings = 1; Notes = 0.")

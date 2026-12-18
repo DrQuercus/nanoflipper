@@ -16,6 +16,7 @@ corriger.
 | Docker | le compte peut lancer `docker compose` sur nrrf-hpc ; un port libre (39600 par défaut) | ☐ |
 | GROMACS au registre | son nom dans le registre, et la commande (`gmx` ou `gmx_mpi`) | ☐ |
 | CryoPlug | son adresse sur nrrf-hpc (port, http ou https) | ☐ |
+| Pour l'éditeur de scène tout-atome | AmberTools (récent : `packmol-memgen`, `tleap`, et son Python avec ParmEd) au registre | ☐ |
 | Pour le builder Martini | insane, martinize2 (vermouth) et les fichiers `.itp` de Martini 3, accessibles aux nœuds | ☐ |
 
 Vérifier le registre, sur nrrf-hpc :
@@ -160,6 +161,38 @@ Lancer la simulation en réduisant la production à 1 ns pour l'essai.
 **Protéine dans l'eau** (GROMACS seul) : « Build a system », déposer un PDB, « Build ». Attendu : six étapes, puis
 « New simulation from this system ».
 
+**Scène tout-atome** : il faut AmberTools sur les machines. Le trouver au registre, puis vérifier, dans un job, que ses
+trois outils répondent :
+
+```bash
+L=/srv/data/Elsa_AI/infra/claude-science/registre-labo; "$L" cherche ambertools; "$L" env rfhpc6 ambertools
+```
+
+```bash
+packmol-memgen --available_lipids | head -3; tleap -h | head -2; python3 -c "import parmed; print(parmed.__version__)"
+```
+
+Renseigner `[builder]` dans `deploy/config.toml` (`ambertools = true`, `amber_registry`, et `amber_python` si le Python
+d'AmberTools ne s'appelle pas `python3` : `amber.python` pour une installation compilée), redémarrer. Puis, dans
+« Build a system », ouvrir l'éditeur :
+
+1. une **bicouche POPC seule** de 6 × 6 nm : attendu, quatre étapes, une dizaine de minutes ;
+2. une **protéine membranaire d'OPM** (code `1py6`, par exemple) avec la bicouche par défaut : elle arrive dans la
+   membrane ; attendu, cinq étapes ;
+3. la même **dans l'eau seule** (décocher la membrane) : attendu, trois étapes, moins d'une minute.
+
+Lancer la simulation du deuxième système en réduisant la production : les six équilibrations doivent passer, et la
+boîte se resserrer vers la taille annoncée.
+
+| Si | C'est que |
+|---|---|
+| « All-atom scene » est grisé | `ambertools = true` manque dans `[builder]` |
+| l'éditeur dit qu'il lui faut three.js | `nanoflipper fetch-viewer` n'a pas été lancé (l'image Docker le fait à sa construction) |
+| « Add » avec un code PDB ou OPM échoue | le serveur n'a pas accès à Internet : déposer le fichier, ou mettre `fetch = false` pour retirer la tentative |
+| l'étape `membrane` échoue tout de suite | `packmol-memgen` ou `packmol` n'est pas dans le `PATH` du job : voir `amber_registry` ou `amber_setup` |
+| l'étape `convert` échoue sur `import parmed` | `amber_python` ne désigne pas le Python d'AmberTools |
+| l'étape `topology` dit « tleap wrote no topology » | tleap refuse un résidu ou un atome : son message est dans le journal |
+
 **Membrane Martini** : renseigner d'abord `[builder]` dans `deploy/config.toml` (`martini_dir`, et `registry` ou
 `setup` pour rendre `insane` et `martinize2` disponibles), redémarrer, puis construire une bicouche POPC seule, et une
 membrane avec protéine.
@@ -192,6 +225,9 @@ qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** q
 | GROMACS sur GPU | testé sur CPU seulement |
 | `nvidia-smi` | testé avec un faux |
 | Archives CHARMM-GUI réelles | testé sur des archives reconstituées |
+| AmberTools du registre | testé avec AmberTools 26 de conda-forge : une version plus ancienne peut avoir d'autres options |
+| Téléchargement PDB | testé avec OPM seulement (la PDB n'était pas joignable depuis l'environnement de développement) |
 
 Vérifié avec les vrais outils pendant le développement : GROMACS 2026.3 (CPU), insane, martinize2 et les paramètres
-Martini 3.0.0, de la construction d'un système à la fin de sa simulation.
+Martini 3.0.0, AmberTools 26 (tleap, packmol-memgen, ParmEd), de la construction d'un système à la fin de sa
+simulation ; l'éditeur de scène dans un navigateur.

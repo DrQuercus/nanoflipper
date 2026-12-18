@@ -15,6 +15,7 @@ from typing import Any
 import json
 
 from nanoflipper import builder as buildermod
+from nanoflipper import structures
 from nanoflipper import gmxfiles, jobscript
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
@@ -409,11 +410,46 @@ class Manager:
             return source.read_text(errors="replace")
         return ""
 
+    def fetch_structure(self, source: Any, code: Any) -> str:
+        """A structure downloaded from a public database: the PDB, or OPM where membrane proteins are oriented."""
+        if not self.config.builder.fetch:
+            raise ManagerError("The administrator has switched off downloads of structures ([builder] fetch)", 403)
+        try:
+            return structures.fetch(source, code)
+        except buildermod.RecipeError as exc:
+            raise ManagerError(str(exc)) from exc
+
+    def given_structure(self, value: Any, roots: list[Path]) -> str:
+        """One structure of a request: its text, or {text}, {path} of a file of the server, {source, id} of a database."""
+        if isinstance(value, str):
+            return self.read_structure(value, None, roots)
+        if isinstance(value, dict) and not set(value) - {"text", "path", "source", "id"}:
+            if value.get("source") or value.get("id"):
+                return self.fetch_structure(value.get("source"), value.get("id"))
+            if value.get("text") or value.get("path"):
+                return self.read_structure(value.get("text"), value.get("path"), roots)
+        raise ManagerError("A structure is the text of a PDB file, or {path: a .pdb file of the server}, "
+                           "or {source: 'rcsb' or 'opm', id: a PDB code}")
+
+    def inspect_structure(self, value: Any, roots: list[Path], scene: bool = False) -> dict[str, Any]:
+        """What a builder keeps of a structure. For a scene: the molecule as tleap will receive it, with its text."""
+        text = self.given_structure(value, roots)
+        if not text:
+            raise ManagerError("Give a structure: the text of a PDB file, a path, or a code of the PDB or of OPM")
+        try:
+            if not scene:
+                return buildermod.clean_pdb(text)[1]
+            molecule = structures.prepare_molecule(text)
+        except buildermod.RecipeError as exc:
+            raise ManagerError(str(exc)) from exc
+        return {**molecule.report, "text": molecule.text()}
+
     def create_build(self, project_uid: str, *, builder: Any, title: Any, recipe: Any, roots: list[Path],
-                     structure: Any = None, structure_path: Any = None, lane: Any = None, resources: Any = None,
-                     created_by: str = "") -> dict[str, Any]:
+                     structure: Any = None, structure_path: Any = None, given: Any = None, lane: Any = None,
+                     resources: Any = None, created_by: str = "") -> dict[str, Any]:
         """A build: a job that makes a system from a recipe and leaves GROMACS inputs in the folder ``system`` of
-        its run folder. A simulation is then created from that folder."""
+        its run folder. A simulation is then created from that folder. ``structure`` (or ``structure_path``) is the
+        molecule of the builders that take one; ``given`` holds the structures of a scene, by name."""
         project = self.project(project_uid)
         title = clean_text(title, "The title", required=True)
         settings = self.config.builder
@@ -425,15 +461,24 @@ class Manager:
             if unknown:
                 known = ", ".join(f["name"] for f in maker.fields(settings))
                 raise buildermod.RecipeError(f"Unknown field(s) in the recipe: {', '.join(sorted(unknown))} (fields: {known})")
+            if given is not None and (not isinstance(given, dict) or len(given) > buildermod.MAX_OBJECTS):
+                raise buildermod.RecipeError(f"structures is an object: at most {buildermod.MAX_OBJECTS} structures, by name")
+            texts = {str(name): self.given_structure(value, roots) for name, value in (given or {}).items()}
+            if any(not text for text in texts.values()):
+                raise buildermod.RecipeError("A structure of the request is empty")
+            if sum(len(text) for text in texts.values()) > 2 * buildermod.MAX_STRUCTURE_BYTES:
+                raise buildermod.RecipeError(f"The structures of a scene hold at most {2 * buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB in all")
             text = self.read_structure(structure, structure_path, roots)
-            if text and maker.structure == "none":
-                raise buildermod.RecipeError(f"The builder {maker.name} takes no structure")
-            cleaned, molecule = buildermod.clean_pdb(text) if text else ("", None)
-            clean = maker.clean(recipe, settings, bool(text))
+            if text:
+                if maker.structure == "scene":
+                    raise buildermod.RecipeError(f"The builder {maker.name} takes its structures by name, in 'structures', "
+                                                 "and its recipe places them (objects)")
+                texts["structure"] = text
+            clean, files, molecule = maker.prepare(recipe, settings, texts)
         except buildermod.RecipeError as exc:
             raise ManagerError(str(exc)) from exc
-        given = resources if isinstance(resources, dict) else {}
-        lane_name, checked = self.check_resources(lane, {**given, "num_gpus": 0})
+        given_resources = resources if isinstance(resources, dict) else {}
+        lane_name, checked = self.check_resources(lane, {**given_resources, "num_gpus": 0})
         steps = [{"name": stage["name"], "kind": "build", "title": stage["title"]} for stage in maker.stages(clean)]
         spec = {"kind": "build", "builder": maker.name, "recipe": clean, "molecule": molecule, "steps": steps,
                 "structure": "system/system.gro", "topology": "system/topol.top", "index": "system/index.ndx",
@@ -445,9 +490,8 @@ class Manager:
             run_dir = self.sim_dir(project, sim["uid"])
             try:
                 (run_dir / "system").mkdir(parents=True, exist_ok=False)
-                if cleaned:
-                    (run_dir / "input.pdb").write_text(cleaned)
-                for name, content in maker.helper_files(clean).items():
+                for name, content in files.items():
+                    (run_dir / name).parent.mkdir(parents=True, exist_ok=True)
                     (run_dir / name).write_text(content)
                 for name, content in maker.protocol(clean).items():
                     (run_dir / "system" / name).write_text(content)
@@ -759,10 +803,10 @@ class Manager:
             if sim["spec"].get("kind") == "build":
                 settings = self.config.builder
                 maker = buildermod.get(sim["spec"]["builder"])
-                tools = list(dict.fromkeys([*cfg.registry, *settings.registry])) if cfg.registry else []
+                tools = list(dict.fromkeys([*cfg.registry, *maker.registry(settings)])) if cfg.registry else []
                 lines = self.registry.lines(cfg.registry_machine, tools)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], maker.script(sim["spec"]["recipe"], settings, cfg.gmx),
-                                              lines, settings.setup)
+                                              lines, maker.setup(settings))
             else:
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)
