@@ -1,0 +1,5101 @@
+{
+ "source": "PACKMOL-Memgen 2026.3.25, memgen.parm",
+ "note": "areas per lipid in square angstroms: area_ff from simulations with the AMBER lipid force field (DOPC:X 4:1, 300 K), area_exp from experiments where the table has one; the table itself warns that they are initial guesses",
+ "lipids": [
+  {
+   "name": "AHPA",
+   "full_name": "1-arachidonoyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AHPC",
+   "full_name": "1-arachidonoyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 80.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AHPE",
+   "full_name": "1-arachidonoyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AHPG",
+   "full_name": "1-arachidonoyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AHPS",
+   "full_name": "1-arachidonoyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ALPA",
+   "full_name": "1-arachidonoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ALPC",
+   "full_name": "1-arachidonoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ALPE",
+   "full_name": "1-arachidonoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ALPG",
+   "full_name": "1-arachidonoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ALPS",
+   "full_name": "1-arachidonoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AMPA",
+   "full_name": "1-arachidonoyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AMPC",
+   "full_name": "1-arachidonoyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AMPE",
+   "full_name": "1-arachidonoyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AMPG",
+   "full_name": "1-arachidonoyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AMPS",
+   "full_name": "1-arachidonoyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AOPA",
+   "full_name": "1-arachidonoyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AOPC",
+   "full_name": "1-arachidonoyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 78.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AOPE",
+   "full_name": "1-arachidonoyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AOPG",
+   "full_name": "1-arachidonoyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 73.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "AOPS",
+   "full_name": "1-arachidonoyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "APPA",
+   "full_name": "1-arachidonoyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "APPC",
+   "full_name": "1-arachidonoyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "APPE",
+   "full_name": "1-arachidonoyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "APPG",
+   "full_name": "1-arachidonoyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "APPS",
+   "full_name": "1-arachidonoyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASPA",
+   "full_name": "1-arachidonoyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 59.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASPC",
+   "full_name": "1-arachidonoyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASPE",
+   "full_name": "1-arachidonoyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASPG",
+   "full_name": "1-arachidonoyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASPS",
+   "full_name": "1-arachidonoyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DAPA",
+   "full_name": "1,2-diarachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DAPC",
+   "full_name": "1,2-diarachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 81.0,
+   "area_exp": 73.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DAPE",
+   "full_name": "1,2-diarachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DAPG",
+   "full_name": "1,2-diarachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DAPS",
+   "full_name": "1,2-diarachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "arachidonoyl",
+     "20:4"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DHPA",
+   "full_name": "1,2-didocosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 73.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DHPC",
+   "full_name": "1,2-didocosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 81.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DHPE",
+   "full_name": "1,2-didocosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DHPG",
+   "full_name": "1,2-didocosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 78.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DHPS",
+   "full_name": "1,2-didocosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DLPA",
+   "full_name": "1,2-dilauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 54.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DLPC",
+   "full_name": "1,2-dilauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": 63.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DLPE",
+   "full_name": "1,2-dilauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DLPG",
+   "full_name": "1,2-dilauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 62.0,
+   "area_exp": 66.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DLPS",
+   "full_name": "1,2-dilauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DMPA",
+   "full_name": "1,2-dimyristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DMPC",
+   "full_name": "1,2-dimyristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 65.0,
+   "area_exp": 60.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DMPE",
+   "full_name": "1,2-dimyristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 54.0,
+   "area_exp": 63.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DMPG",
+   "full_name": "1,2-dimyristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": 65.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DMPS",
+   "full_name": "1,2-dimyristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 59.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DOPA",
+   "full_name": "1,2-dioleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DOPC",
+   "full_name": "1,2-dioleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 70.0,
+   "area_exp": 67.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DOPE",
+   "full_name": "1,2-dioleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 63.0,
+   "area_exp": 65.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DOPG",
+   "full_name": "1,2-dioleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": 71.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DOPS",
+   "full_name": "1,2-dioleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": 54.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DPPA",
+   "full_name": "1,2-dipalmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DPPC",
+   "full_name": "1,2-dipalmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": 63.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DPPE",
+   "full_name": "1,2-dipalmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 47.0,
+   "area_exp": 61.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DPPG",
+   "full_name": "1,2-dipalmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DPPS",
+   "full_name": "1,2-dipalmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DSPA",
+   "full_name": "1,2-distearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DSPC",
+   "full_name": "1,2-distearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 63.0,
+   "area_exp": 66.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DSPE",
+   "full_name": "1,2-distearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 50.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DSPG",
+   "full_name": "1,2-distearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "DSPS",
+   "full_name": "1,2-distearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 50.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HAPA",
+   "full_name": "1-docosahexaenoyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HAPC",
+   "full_name": "1-docosahexaenoyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 77.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HAPE",
+   "full_name": "1-docosahexaenoyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HAPG",
+   "full_name": "1-docosahexaenoyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 82.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HAPS",
+   "full_name": "1-docosahexaenoyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HLPA",
+   "full_name": "1-docosahexaenoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HLPC",
+   "full_name": "1-docosahexaenoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HLPE",
+   "full_name": "1-docosahexaenoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HLPG",
+   "full_name": "1-docosahexaenoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HLPS",
+   "full_name": "1-docosahexaenoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HMPA",
+   "full_name": "1-docosahexaenoyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HMPC",
+   "full_name": "1-docosahexaenoyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HMPE",
+   "full_name": "1-docosahexaenoyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HMPG",
+   "full_name": "1-docosahexaenoyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HMPS",
+   "full_name": "1-docosahexaenoyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HOPA",
+   "full_name": "1-docosahexaenoyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HOPC",
+   "full_name": "1-docosahexaenoyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HOPE",
+   "full_name": "1-docosahexaenoyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HOPG",
+   "full_name": "1-docosahexaenoyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HOPS",
+   "full_name": "1-docosahexaenoyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HPPA",
+   "full_name": "1-docosahexaenoyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HPPC",
+   "full_name": "1-docosahexaenoyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 73.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HPPE",
+   "full_name": "1-docosahexaenoyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HPPG",
+   "full_name": "1-docosahexaenoyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HPPS",
+   "full_name": "1-docosahexaenoyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSPA",
+   "full_name": "1-docosahexaenoyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSPC",
+   "full_name": "1-docosahexaenoyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSPE",
+   "full_name": "1-docosahexaenoyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSPG",
+   "full_name": "1-docosahexaenoyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSPS",
+   "full_name": "1-docosahexaenoyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LAPA",
+   "full_name": "1-lauroyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LAPC",
+   "full_name": "1-lauroyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 78.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LAPE",
+   "full_name": "1-lauroyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 59.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LAPG",
+   "full_name": "1-lauroyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LAPS",
+   "full_name": "1-lauroyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LHPA",
+   "full_name": "1-lauroyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LHPC",
+   "full_name": "1-lauroyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 77.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LHPE",
+   "full_name": "1-lauroyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LHPG",
+   "full_name": "1-lauroyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LHPS",
+   "full_name": "1-lauroyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LMPA",
+   "full_name": "1-lauroyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LMPC",
+   "full_name": "1-lauroyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LMPE",
+   "full_name": "1-lauroyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 52.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LMPG",
+   "full_name": "1-lauroyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LMPS",
+   "full_name": "1-lauroyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LOPA",
+   "full_name": "1-lauroyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LOPC",
+   "full_name": "1-lauroyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LOPE",
+   "full_name": "1-lauroyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LOPG",
+   "full_name": "1-lauroyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LOPS",
+   "full_name": "1-lauroyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LPPA",
+   "full_name": "1-lauroyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LPPC",
+   "full_name": "1-lauroyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LPPE",
+   "full_name": "1-lauroyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LPPG",
+   "full_name": "1-lauroyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LPPS",
+   "full_name": "1-lauroyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSPA",
+   "full_name": "1-lauroyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSPC",
+   "full_name": "1-lauroyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSPE",
+   "full_name": "1-lauroyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 53.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSPG",
+   "full_name": "1-lauroyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSPS",
+   "full_name": "1-lauroyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "lauroyl",
+     "12:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MAPA",
+   "full_name": "1-myristoyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MAPC",
+   "full_name": "1-myristoyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MAPE",
+   "full_name": "1-myristoyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MAPG",
+   "full_name": "1-myristoyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MAPS",
+   "full_name": "1-myristoyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MHPA",
+   "full_name": "1-myristoyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MHPC",
+   "full_name": "1-myristoyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MHPE",
+   "full_name": "1-myristoyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MHPG",
+   "full_name": "1-myristoyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MHPS",
+   "full_name": "1-myristoyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MLPA",
+   "full_name": "1-myristoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MLPC",
+   "full_name": "1-myristoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MLPE",
+   "full_name": "1-myristoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MLPG",
+   "full_name": "1-myristoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MLPS",
+   "full_name": "1-myristoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MOPA",
+   "full_name": "1-myristoyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MOPC",
+   "full_name": "1-myristoyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 73.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MOPE",
+   "full_name": "1-myristoyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MOPG",
+   "full_name": "1-myristoyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MOPS",
+   "full_name": "1-myristoyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MPPA",
+   "full_name": "1-myristoyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MPPC",
+   "full_name": "1-myristoyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MPPE",
+   "full_name": "1-myristoyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 51.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MPPG",
+   "full_name": "1-myristoyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MPPS",
+   "full_name": "1-myristoyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSPA",
+   "full_name": "1-myristoyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 50.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSPC",
+   "full_name": "1-myristoyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSPE",
+   "full_name": "1-myristoyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 49.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSPG",
+   "full_name": "1-myristoyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSPS",
+   "full_name": "1-myristoyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "myristoyl",
+     "14:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OAPA",
+   "full_name": "1-oleoyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OAPC",
+   "full_name": "1-oleoyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OAPE",
+   "full_name": "1-oleoyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OAPG",
+   "full_name": "1-oleoyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OAPS",
+   "full_name": "1-oleoyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OHPA",
+   "full_name": "1-oleoyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OHPC",
+   "full_name": "1-oleoyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 76.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OHPE",
+   "full_name": "1-oleoyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OHPG",
+   "full_name": "1-oleoyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 71.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OHPS",
+   "full_name": "1-oleoyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 73.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OLPA",
+   "full_name": "1-oleoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OLPC",
+   "full_name": "1-oleoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OLPE",
+   "full_name": "1-oleoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OLPG",
+   "full_name": "1-oleoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OLPS",
+   "full_name": "1-oleoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OMPA",
+   "full_name": "1-oleoyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OMPC",
+   "full_name": "1-oleoyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OMPE",
+   "full_name": "1-oleoyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OMPG",
+   "full_name": "1-oleoyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OMPS",
+   "full_name": "1-oleoyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OPPA",
+   "full_name": "1-oleoyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OPPC",
+   "full_name": "1-oleoyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OPPE",
+   "full_name": "1-oleoyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OPPG",
+   "full_name": "1-oleoyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OPPS",
+   "full_name": "1-oleoyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSPA",
+   "full_name": "1-oleoyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSPC",
+   "full_name": "1-oleoyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSPE",
+   "full_name": "1-oleoyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 47.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSPG",
+   "full_name": "1-oleoyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSPS",
+   "full_name": "1-oleoyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "oleoyl",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PAPA",
+   "full_name": "1-palmitoyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PAPC",
+   "full_name": "1-palmitoyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PAPE",
+   "full_name": "1-palmitoyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PAPG",
+   "full_name": "1-palmitoyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PAPS",
+   "full_name": "1-palmitoyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PHPA",
+   "full_name": "1-palmitoyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PHPC",
+   "full_name": "1-palmitoyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 72.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PHPE",
+   "full_name": "1-palmitoyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PHPG",
+   "full_name": "1-palmitoyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PHPS",
+   "full_name": "1-palmitoyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PLPA",
+   "full_name": "1-palmitoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 59.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PLPC",
+   "full_name": "1-palmitoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 67.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PLPE",
+   "full_name": "1-palmitoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PLPG",
+   "full_name": "1-palmitoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PLPS",
+   "full_name": "1-palmitoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PMPA",
+   "full_name": "1-palmitoyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 57.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PMPC",
+   "full_name": "1-palmitoyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 69.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PMPE",
+   "full_name": "1-palmitoyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 49.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PMPG",
+   "full_name": "1-palmitoyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PMPS",
+   "full_name": "1-palmitoyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "POPA",
+   "full_name": "1-palmitoyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "POPC",
+   "full_name": "1-palmitoyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 67.0,
+   "area_exp": 64.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "POPE",
+   "full_name": "1-palmitoyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 55.0,
+   "area_exp": 57.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "POPG",
+   "full_name": "1-palmitoyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": 66.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "POPS",
+   "full_name": "1-palmitoyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSPA",
+   "full_name": "1-palmitoyl-2-stearoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 53.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSPC",
+   "full_name": "1-palmitoyl-2-stearoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSPE",
+   "full_name": "1-palmitoyl-2-stearoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 49.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSPG",
+   "full_name": "1-palmitoyl-2-stearoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 59.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSPS",
+   "full_name": "1-palmitoyl-2-stearoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "palmitoyl",
+     "16:0"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SAPA",
+   "full_name": "1-stearoyl-2-arachidonoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SAPC",
+   "full_name": "1-stearoyl-2-arachidonoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SAPE",
+   "full_name": "1-stearoyl-2-arachidonoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SAPG",
+   "full_name": "1-stearoyl-2-arachidonoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 74.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SAPS",
+   "full_name": "1-stearoyl-2-arachidonoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 65.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SHPA",
+   "full_name": "1-stearoyl-2-docosahexaenoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SHPC",
+   "full_name": "1-stearoyl-2-docosahexaenoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 75.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SHPE",
+   "full_name": "1-stearoyl-2-docosahexaenoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 64.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SHPG",
+   "full_name": "1-stearoyl-2-docosahexaenoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SHPS",
+   "full_name": "1-stearoyl-2-docosahexaenoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 68.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SLPA",
+   "full_name": "1-stearoyl-2-lauroyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 56.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SLPC",
+   "full_name": "1-stearoyl-2-lauroyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SLPE",
+   "full_name": "1-stearoyl-2-lauroyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 54.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SLPG",
+   "full_name": "1-stearoyl-2-lauroyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SLPS",
+   "full_name": "1-stearoyl-2-lauroyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SMPA",
+   "full_name": "1-stearoyl-2-myristoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 55.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SMPC",
+   "full_name": "1-stearoyl-2-myristoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SMPE",
+   "full_name": "1-stearoyl-2-myristoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 51.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SMPG",
+   "full_name": "1-stearoyl-2-myristoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 61.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SMPS",
+   "full_name": "1-stearoyl-2-myristoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SOPA",
+   "full_name": "1-stearoyl-2-oleoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 62.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SOPC",
+   "full_name": "1-stearoyl-2-oleoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 70.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SOPE",
+   "full_name": "1-stearoyl-2-oleoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SOPG",
+   "full_name": "1-stearoyl-2-oleoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 66.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SOPS",
+   "full_name": "1-stearoyl-2-oleoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 60.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SPPA",
+   "full_name": "1-stearoyl-2-palmitoyl-sn-glycero-3-phosphate",
+   "class": "glycerophospholipid",
+   "head": "PA",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 54.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SPPC",
+   "full_name": "1-stearoyl-2-palmitoyl-sn-glycero-3-phosphocholine",
+   "class": "glycerophospholipid",
+   "head": "PC",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SPPE",
+   "full_name": "1-stearoyl-2-palmitoyl-sn-glycero-3-phosphoethanolamine",
+   "class": "glycerophospholipid",
+   "head": "PE",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 51.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SPPG",
+   "full_name": "1-stearoyl-2-palmitoyl-sn-glycero-3-phosphoglycerol",
+   "class": "glycerophospholipid",
+   "head": "PG",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 63.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SPPS",
+   "full_name": "1-stearoyl-2-palmitoyl-sn-glycero-3-phosphoserine",
+   "class": "glycerophospholipid",
+   "head": "PS",
+   "tails": [
+    [
+     "stearoyl",
+     "18:0"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": -1,
+   "area_ff": 58.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "ASM",
+   "full_name": "N-arachidonoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "arachidonoyl",
+     "20:4"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 49.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "HSM",
+   "full_name": "N-docosahexaenoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "docosahexaenoyl",
+     "22:6"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 48.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "LSM",
+   "full_name": "N-lauroyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "lauroyl",
+     "12:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 42.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "MSM",
+   "full_name": "N-myristoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "myristoyl",
+     "14:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 32.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "OSM",
+   "full_name": "N-oleoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "oleoyl",
+     "18:1"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 43.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "PSM",
+   "full_name": "N-palmitoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "palmitoyl",
+     "16:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 34.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "SSM",
+   "full_name": "N-stearoyl-D-erythro-sphingosylphosphorylcholine",
+   "class": "sphingomyelin",
+   "head": "SM",
+   "tails": [
+    [
+     "sphingosine",
+     "18:1"
+    ],
+    [
+     "stearoyl",
+     "18:0"
+    ]
+   ],
+   "charge": 0,
+   "area_ff": 37.0,
+   "area_exp": null,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "CHL1",
+   "full_name": "cholesterol",
+   "class": "sterol",
+   "head": null,
+   "tails": [],
+   "charge": 0,
+   "area_ff": 19.0,
+   "area_exp": 39.0,
+   "parameters": "lipid21"
+  },
+  {
+   "name": "CAM",
+   "full_name": "campesterol",
+   "class": "sterol",
+   "head": null,
+   "tails": [],
+   "charge": 0,
+   "area_ff": 15.0,
+   "area_exp": null,
+   "parameters": "lipid_ext"
+  },
+  {
+   "name": "ERG",
+   "full_name": "ergosterol",
+   "class": "sterol",
+   "head": null,
+   "tails": [],
+   "charge": 0,
+   "area_ff": 13.0,
+   "area_exp": null,
+   "parameters": "lipid_ext"
+  },
+  {
+   "name": "SIT",
+   "full_name": "sitosterol",
+   "class": "sterol",
+   "head": null,
+   "tails": [],
+   "charge": 0,
+   "area_ff": 15.0,
+   "area_exp": null,
+   "parameters": "lipid_ext"
+  },
+  {
+   "name": "STI",
+   "full_name": "stigmasterol",
+   "class": "sterol",
+   "head": null,
+   "tails": [],
+   "charge": 0,
+   "area_ff": 17.0,
+   "area_exp": null,
+   "parameters": "lipid_ext"
+  }
+ ]
+}

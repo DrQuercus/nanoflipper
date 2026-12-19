@@ -61,6 +61,7 @@ export async function mount(ctx, puid, suid) {
   const project = await api(`/api/projects/${puid}`);
   const head = h('div', { class: 'page-head' });
   const alert = h('div', { class: 'alert error', role: 'alert', hidden: true });
+  const warnings = h('div', { class: 'alert warn', hidden: true });     // what the job says a person should know, without stopping
   const steps = h('ol', { class: 'steps' });
   const stepsTitle = h('h4', {}, 'Steps');
   const facts = h('dl', { class: 'kv' });
@@ -158,6 +159,8 @@ export async function mount(ctx, puid, suid) {
         ACTIVE.includes(sim.status) ? null : button('Remove', { iconName: 'trash', kind: 'danger', onclick: remove })));
     alert.hidden = !sim.error;
     alert.textContent = sim.error || '';
+    warnings.hidden = !(sim.warnings || []).length;
+    warnings.textContent = (sim.warnings || []).join('\n');
     const now = sim.current || {};
     setChildren(steps, (sim.steps || []).map((step) => {
       const took = step.started_at && step.ended_at ? fmtDuration(step.ended_at - step.started_at)
@@ -540,7 +543,7 @@ export async function mount(ctx, puid, suid) {
   tabs.files.append(files);
   tabs.results.append(resultsBox);
   tabs.family.append(familyBox);
-  setChildren(ctx.content, h('div', { class: 'page' }, head, alert,
+  setChildren(ctx.content, h('div', { class: 'page' }, head, alert, warnings,
     h('div', { class: 'cols' },
       h('div', { class: 'box' }, stepsTitle, steps),
       h('div', { class: 'box' }, h('h4', {}, 'Run'), facts)),

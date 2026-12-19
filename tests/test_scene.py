@@ -195,7 +195,7 @@ def test_a_scene_recipe_is_completed_and_checked():
     assert second["name"] == "below" and second["rotation"] == [1, 0, 0, 0]
     assert clean["membrane"] is True and clean["lipids_upper"] == clean["lipids_lower"] == [{"name": "POPC", "ratio": 1.0}]
     assert clean["force_field"] == "ff14SB" and clean["water"] == "tip3p" and clean["temperature"] == 303.15
-    assert set(files) == {"input/villin.pdb", "solute.pdb", "leap.in", "leap_molecules.in", "amber_to_gromacs.py", "amber_salt.py"}
+    assert set(files) == {"input/villin.pdb", "solute.pdb", "leap.in", "leap_molecules.in", "amber_to_gromacs.py", "amber_salt.py", "packing_contacts.py"}
     assert files["solute.pdb"].count("TER") == 2 and report["atoms"] == 590 and report["charge"] == 4
     assert json.loads(json.dumps(clean)) == clean                                       # it is stored as JSON
     same = scene({"objects": [{"structure": "villin"}, {"structure": "villin", "position": [0, 0, 1.0]}]})[0]["objects"]
@@ -306,7 +306,8 @@ def test_the_script_of_a_scene_is_valid_bash_and_asks_the_tools_what_the_recipe_
     script = SCENE.script(clean, settings, "gmx")
     # packmol-memgen reads the lower leaflet first
     assert ("packmol-memgen --pdb molecules.pdb --preoriented --notprotonate --nottrim --lipids POPE//POPC:CHL1 --ratio 2//3:1 --dist_wat 20 "
-            "--dist 12 --nocounter --fflip lipid21 --overwrite --noprogress --output packed.pdb --cpus \"$NF_THREADS\" --nloop 50") in script
+            "--dist 12 --nocounter --nloop 20 --nloop_all 100 --fflip lipid21 --overwrite --noprogress --output packed.pdb --cpus \"$NF_THREADS\" "
+            "--nloop 50") in script     # what the administrator adds comes last, and the last word is the one packmol-memgen keeps
     assert "amber.python ../amber_salt.py packed.pdb 0.15 Na+ Cl- > salt.in" in script and "amber.python ../amber_to_gromacs.py system.prmtop system.inpcrd 0" in script
     given = SCENE.prepare({**recipe, "box_x": 8, "box_y": 7}, settings, {"villin": VILLIN.read_text()})[0]
     assert f"--dims 80 70 {given['scene']['box_nm'][2] * 10:g} --nocounter" in SCENE.script(given, settings, "gmx")

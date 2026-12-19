@@ -613,31 +613,7 @@ class Manager:
         molecule of the builders that take one; ``given`` holds the structures of a scene, by name."""
         project = self.project(project_uid)
         title = clean_text(title, "The title", required=True)
-        settings = self.config.builder
-        try:
-            maker = buildermod.get(builder)
-            if not isinstance(recipe, dict):
-                raise buildermod.RecipeError("recipe is an object: the values of the builder's fields, by name")
-            unknown = maker.unknown_keys(recipe, settings)
-            if unknown:
-                known = ", ".join(f["name"] for f in maker.fields(settings))
-                raise buildermod.RecipeError(f"Unknown field(s) in the recipe: {', '.join(sorted(unknown))} (fields: {known})")
-            if given is not None and (not isinstance(given, dict) or len(given) > buildermod.MAX_OBJECTS):
-                raise buildermod.RecipeError(f"structures is an object: at most {buildermod.MAX_OBJECTS} structures, by name")
-            texts = {str(name): self.given_structure(value, roots) for name, value in (given or {}).items()}
-            if any(not text for text in texts.values()):
-                raise buildermod.RecipeError("A structure of the request is empty")
-            if sum(len(text) for text in texts.values()) > 2 * buildermod.MAX_STRUCTURE_BYTES:
-                raise buildermod.RecipeError(f"The structures of a scene hold at most {2 * buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB in all")
-            text = self.read_structure(structure, structure_path, roots)
-            if text:
-                if maker.structure == "scene":
-                    raise buildermod.RecipeError(f"The builder {maker.name} takes its structures by name, in 'structures', "
-                                                 "and its recipe places them (objects)")
-                texts["structure"] = text
-            clean, files, molecule = maker.prepare(recipe, settings, texts)
-        except buildermod.RecipeError as exc:
-            raise ManagerError(str(exc)) from exc
+        maker, clean, files, molecule = self._prepare_build(builder, recipe, roots, structure, structure_path, given)
         given_resources = resources if isinstance(resources, dict) else {}
         lane_name, checked = self.check_resources(lane, {**given_resources, "num_gpus": 0})
         steps = [{"name": stage["name"], "kind": "build", "title": stage["title"]} for stage in maker.stages(clean)]
@@ -663,6 +639,46 @@ class Manager:
                 shutil.rmtree(run_dir, ignore_errors=True)
                 raise ManagerError(f"Could not write the build: {exc}", 500) from exc
         return sim
+
+    def check_build(self, *, builder: Any, recipe: Any, roots: list[Path], structure: Any = None, structure_path: Any = None,
+                    given: Any = None) -> dict[str, Any]:
+        """What a build would be, without creating anything: the recipe as the builder reads it, its stages, what it
+        measured of the molecules, and what a person should know before launching it (``advice``). A recipe the
+        builder refuses raises the same error as create_build."""
+        maker, clean, _, molecule = self._prepare_build(builder, recipe, roots, structure, structure_path, given)
+        settings = self.config.builder
+        return {"builder": maker.name, "recipe": clean, "summary": molecule,
+                "stages": [{"name": stage["name"], "title": stage["title"]} for stage in maker.stages(clean)],
+                "advice": maker.advice(clean, settings), "preset": maker.preset(clean, settings)}
+
+    def _prepare_build(self, builder: Any, recipe: Any, roots: list[Path], structure: Any, structure_path: Any,
+                       given: Any) -> tuple[Any, dict[str, Any], dict[str, str], Any]:
+        settings = self.config.builder
+        try:
+            maker = buildermod.get(builder)
+            if not isinstance(recipe, dict):
+                raise buildermod.RecipeError("recipe is an object: the values of the builder's fields, by name")
+            unknown = maker.unknown_keys(recipe, settings)
+            if unknown:
+                known = ", ".join(f["name"] for f in maker.fields(settings))
+                raise buildermod.RecipeError(f"Unknown field(s) in the recipe: {', '.join(sorted(unknown))} (fields: {known})")
+            if given is not None and (not isinstance(given, dict) or len(given) > buildermod.MAX_OBJECTS):
+                raise buildermod.RecipeError(f"structures is an object: at most {buildermod.MAX_OBJECTS} structures, by name")
+            texts = {str(name): self.given_structure(value, roots) for name, value in (given or {}).items()}
+            if any(not text for text in texts.values()):
+                raise buildermod.RecipeError("A structure of the request is empty")
+            if sum(len(text) for text in texts.values()) > 2 * buildermod.MAX_STRUCTURE_BYTES:
+                raise buildermod.RecipeError(f"The structures of a scene hold at most {2 * buildermod.MAX_STRUCTURE_BYTES // 1024**2} MB in all")
+            text = self.read_structure(structure, structure_path, roots)
+            if text:
+                if maker.structure == "scene":
+                    raise buildermod.RecipeError(f"The builder {maker.name} takes its structures by name, in 'structures', "
+                                                 "and its recipe places them (objects)")
+                texts["structure"] = text
+            clean, files, molecule = maker.prepare(recipe, settings, texts)
+        except buildermod.RecipeError as exc:
+            raise ManagerError(str(exc)) from exc
+        return maker, clean, files, molecule
 
     # ------------------------------------------------------------ analyses
     def create_analysis(self, project_uid: str, uid: str, *, step: Any = None, title: Any = None, lane: Any = None,
@@ -1157,6 +1173,9 @@ class Manager:
             out["spec"] = sim.get("spec")
             project = self.db.get_project(sim["project_uid"])
             out["folder"] = str(self.sim_dir(project, sim["uid"])) if project else ""
+            # what the job wanted a person to know without stopping (a packing that did not converge…)
+            out["warnings"] = (jobscript.summarize(jobscript.read_events(Path(out["folder"])), [])["job"]["warnings"]
+                               if project else [])
             if out["kind"] in ("analysis", "benchmark"):
                 out["parent"] = sim["spec"].get("parent")
             elif out["kind"] == "simulation":

@@ -438,8 +438,40 @@ def list_builders(client: Any, args: Args) -> str:
             else:
                 what = f"number from {f['min']:g} to {f['max']:g}" + (f" {f['unit']}" if f.get("unit") else "")
             lines.append(f"    {f['name']}: {f['label']} — {what}; default {json.dumps(f['default'])}")
+            if f.get("help") and f["type"] not in ("objects", "charges"):
+                lines.append(f"      {f['help']}")
     lines.append("create_build takes the builder, a recipe (only the fields to change) and the structures: structure_path for the "
                  "builders of one protein, structures for a scene. inspect_structure tells what a file holds and where its molecule is.")
+    return "\n".join(lines)
+
+
+@tool("list_membranes", "List the known membranes",
+      """The membranes of known organisms (and usual model membranes) a builder can place: what was measured and in
+      which article, the lipids of the model for each leaflet, and what the model replaces or leaves out because
+      the force field does not hold every lipid of a cell. Give its name as membrane_preset in the recipe of
+      create_build (without lipids_upper: the preset fills the leaflets), and tell the person the approximations.""",
+      {"builder": _string("all_atom_scene (default) or martini_membrane")}, [])
+def list_membranes(client: Any, args: Args) -> str:
+    builder = args.str("builder", "all_atom_scene") or "all_atom_scene"
+    data = client.request("GET", f"/api/builders/{builder}/membranes")
+    lines = []
+    for entry in data["membranes"]:
+        lines.append(f"{entry['name']} — {entry['title']}" + ("" if entry["available"] else f" (NOT AVAILABLE: {entry['reason']})"))
+        lines.append(f"  {entry['summary']}")
+        for item in entry["measured"]:
+            values = ", ".join(f"{name} {value}" for name, value in item["values"])
+            lines.append(f"  measured ({item['citation']}, {item['where']}; {item['sample']}; {item['unit']}): {values}")
+        for side, rows in (("upper leaflet", entry["lipids_upper"]), ("lower leaflet", entry["lipids_lower"])):
+            if rows:
+                lines.append(f"  {side}: " + ", ".join(f"{row['name']} {row['ratio']:g}" for row in rows))
+                lines += [f"    {row['name']}: {row['stands_for']}" for row in rows if row["stands_for"]]
+        if entry["available"] and not entry["lipids_lower"]:
+            lines.append("  lower leaflet: the same as the upper one")
+        lines += [f"  approximation: {text}" for text in entry["approximations"]]
+        lines += [f"  source: {ref['text']} PMID {ref['pmid']}, {ref['url']}" + (f" Note: {ref['note']}" if ref.get("note") else "")
+                  for ref in entry["references"]]
+    lines.append("Not offered, and why:")
+    lines += [f"  {item['membrane']}: {item['why']}" for item in data["not_offered"]]
     return "\n".join(lines)
 
 

@@ -177,6 +177,8 @@ nf_event() { printf '%%(%%s)T\t%%s\t%%s\t%%s\n' -1 "$1" "$2" "${3:-}" >> "$NF_RU
 # nf_fail MESSAGE [CODE]: the job ends here on a problem told in words for a person: it is kept with the events of
 # the job and shown on its page, in place of a bare exit code.
 nf_fail() { echo "!! $1"; nf_event problem said "$1"; exit "${2:-1}"; }
+# nf_warn MESSAGE: something a person should know of a job that goes on: kept with its events, shown on its page.
+nf_warn() { echo "** $1"; nf_event warning said "$1"; }
 # nf_need COMMAND NAME REMEDY: a tool the job cannot do without. Found missing before anything is run, not in the
 # middle of the work.
 nf_need() { if ! command -v "$1" > /dev/null 2>&1; then nf_fail "$2 ($1) was not found on $HOSTNAME: $3" 127; fi; }
@@ -509,7 +511,8 @@ def read_events(run_dir: Path) -> list[Event]:
 def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any]:
     """The state of the current launch and of each step, from the events of the run folder."""
     last_launch = max((i for i, e in enumerate(events) if e.kind == "launch"), default=-1)
-    job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None, "problem": ""}
+    job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None, "problem": "",
+                           "warnings": []}
     states = {step["name"]: "pending" for step in steps}
     times: dict[str, dict[str, float]] = {}
     advanced = 0  # steps finished by the current launch
@@ -531,6 +534,10 @@ def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any
                 times.setdefault(event.detail, {})["ended_at"] = event.at
         elif event.kind == "problem" and i > last_launch:
             job["problem"] = event.detail          # what the job said of its failure, in words (nf_fail)
+        elif event.kind == "warning":
+            # what the job wanted a person to know (nf_warn): of every launch, since a stage that is done is not run again
+            if event.detail and event.detail not in job["warnings"]:
+                job["warnings"].append(event.detail)
         elif event.kind == "job" and i > last_launch and event.state in JOB_STATES:
             job["state"] = event.state
             if event.state == "running":

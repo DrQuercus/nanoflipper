@@ -402,7 +402,7 @@ def _builder_settings(section: dict[str, Any]) -> Any:
             if not isinstance(section[key], str):
                 raise ConfigError(f"[builder] {key} is text (shell lines)")
             setattr(settings, key, section[key].strip())
-    for key in ("ambertools", "fetch"):
+    for key in ("ambertools", "fetch", "amber_lipid_ext"):
         if key in section:
             if not isinstance(section[key], bool):
                 raise ConfigError(f"[builder] {key} is true or false")

@@ -2,7 +2,8 @@
 """Fake packmol-memgen: writes a packed system (the molecules it was given, a few lipids, water) as a PDB file.
 
 Environment: FAKE_AMBER_CALLS (file that records every call), FAKE_PACKMOL_FAIL (fails like a packing that does not
-converge), FAKE_PACKMOL_WATERS (water molecules it writes, default 370: one pair of ions at 0.15 mol/L).
+converge), FAKE_PACKMOL_WATERS (water molecules it writes, default 370: one pair of ions at 0.15 mol/L),
+FAKE_PACKMOL_FORCED (PACKMOL reaches its limit of rounds: the system is written all the same, as the real tool does).
 """
 import json
 import os
@@ -42,4 +43,10 @@ for i in range(int(os.environ.get("FAKE_PACKMOL_WATERS", "370"))):
     lines += [f"ATOM  {(serial + 3 * i + k) % 100000:>5}  {atom} WAT  {i % 10000:>4}       2.000   2.000   2.000  1.00  0.00" for k, atom in enumerate(("O  ", "H1 ", "H2 "))]
     lines.append("TER")
 Path(output[0]).write_text("\n".join(["REMARK   Packmol generated pdb file (fake)", *lines, "END"]) + "\n")
+# the log of PACKMOL itself, next to the system: what it says when it ends tells whether the packing converged
+Path("packmol.log").write_text(
+    "  Maximum violation of target distance:     3.965527\n  Maximum violation of the constraints: .10040E+02\n"
+    "  STOP: Maximum number of GENCAN loops achieved.\n  ENDED WITHOUT PERFECT PACKING: \n"
+    if os.environ.get("FAKE_PACKMOL_FORCED") else
+    "  Success! \n  Final objective function value: .12345E-01 \n  Maximum violation of target distance:   0.009867\n")
 print(f"packmol-memgen (fake): {lipids[0]} at {ratio[0]}, written to {output[0]}")

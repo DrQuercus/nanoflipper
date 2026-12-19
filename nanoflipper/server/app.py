@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 
 from nanoflipper import __version__, gmxfiles
 from nanoflipper import builder as buildermod
+from nanoflipper import lipids as lipidmod
+from nanoflipper import membranes as membranemod
 from nanoflipper.config import MOLSTAR_VERSION, Config, load_config
 from nanoflipper.manager import ACTIVE, ARCHIVE_SUFFIXES, Manager, ManagerError
 from nanoflipper.scheduler import Scheduler
@@ -248,6 +250,44 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         """The builders of systems, each with the fields of its recipe."""
         current_user(request)
         return [maker.describe(config.builder) for maker in buildermod.BUILDERS.values()]
+
+    @app.get("/api/builders/{name}/lipids")
+    def builder_lipids(request: Request, name: str) -> dict[str, Any]:
+        """The lipids a builder places, each with what it is: full name, head group, chains, net charge, area per
+        lipid where the tool gives one, and whether its parameters are experimental. ``source`` names the table of
+        the tool they come from."""
+        current_user(request)
+        if name == "all_atom_scene":
+            return lipidmod.amber_catalog(config.builder)
+        if name == "martini_membrane":
+            return lipidmod.martini_catalog(config.builder.martini_dir, buildermod.MARTINI_FILES[1])
+        raise HTTPException(404, f"The builder {name} places no lipid")
+
+    @app.get("/api/builders/{name}/membranes")
+    def builder_membranes(request: Request, name: str) -> dict[str, Any]:
+        """The known membranes a builder can place: for each, the composition that was measured with the article it
+        was read in, the lipids of the model for each leaflet with what each stands for, and what the model replaces
+        or leaves out. ``not_offered``: the membranes that are not there, and why."""
+        current_user(request)
+        maker = buildermod.BUILDERS.get(name)
+        if maker is None or name not in ("all_atom_scene", "martini_membrane"):
+            raise HTTPException(404, f"The builder {name} places no membrane")
+        allowed = lipidmod.amber_allowed(config.builder) if name == "all_atom_scene" else maker.lipids(config.builder)
+        return {"membranes": membranemod.for_builder(name, allowed), "not_offered": membranemod.not_offered()}
+
+    @app.post("/api/builders/{name}/check")
+    def check_build(request: Request, name: str, body: dict = Body(...)) -> dict[str, Any]:
+        """What a build would be, without creating anything: the recipe as the builder reads it (defaults filled in,
+        a known membrane turned into its lipids), its stages, what was measured of the molecules, and ``advice``:
+        what to know before launching, each {level: warning or note, text}. A recipe the builder refuses answers 400
+        with the reason, as the creation of the build would."""
+        user = current_user(request)
+        unknown = set(body) - {"recipe", "structure", "structure_path", "structures"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        return manager.check_build(builder=name, recipe=body.get("recipe") or {}, roots=roots_for(user),
+                                   structure=body.get("structure"), structure_path=body.get("structure_path"),
+                                   given=body.get("structures"))
 
     @app.get("/api/builders/{name}/tools")
     def builder_tools(request: Request, name: str, lane: str = "") -> dict[str, Any]:

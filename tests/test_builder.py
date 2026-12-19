@@ -96,13 +96,59 @@ def test_a_martini_recipe_names_lipids_of_the_martini_files(martini_dir):
     recipe = membrane.clean(MARTINI, conf, True)
     assert recipe["lipids_lower"] == recipe["lipids_upper"] and recipe["protein"] is True and recipe["box_z"] == 10.0
     assert membrane.clean({**MARTINI, "lipids_lower": [{"name": "xypc", "ratio": 1}]}, conf, False)["lipids_lower"] == [{"name": "XYPC", "ratio": 1.0}]
-    for bad, message in [({}, "at least one lipid"), ({"lipids_upper": [{"name": "CHOL", "ratio": 1}]}, "not a lipid"),
+    assert membrane.clean({}, conf, False)["lipids_upper"] == [{"name": "POPC", "ratio": 1.0}]     # the default of the field
+    for bad, message in [({"lipids_upper": []}, "at least one lipid"), ({"lipids_upper": [{"name": "CHOL", "ratio": 1}]}, "not a lipid"),
                          ({"lipids_upper": [{"name": "POPC", "ratio": 0}]}, "ratio"), ({"lipids_upper": "POPC"}, "list"),
                          ({"lipids_upper": [{"name": "POPC", "ratio": 1}, {"name": "POPC", "ratio": 2}]}, "twice"),
                          ({"lipids_upper": [{"name": "POPC; echo x", "ratio": 1}]}, "not a lipid"),
                          ({**MARTINI, "box_x": 1}, "box_x")]:
         with pytest.raises(RecipeError, match=message):
             membrane.clean(bad, conf, False)
+
+
+def test_the_settings_of_a_martini_system_reach_its_tools_and_its_protocol(martini_dir):
+    membrane = builder.get("martini_membrane")
+    conf = settings(martini_dir)
+    usual = membrane.clean(MARTINI, conf, True)
+    script = membrane.script(usual, conf, "gmx")
+    # the elastic network of the recipe replaces the one the line of the administrator holds
+    assert "martinize2 -f ../input.pdb -x protein_cg.pdb -o protein.top -ff martini3001 -p backbone -cys auto -dssp -ignh -elastic -ef 700 -el 0.5 -eu 0.9\n" in script
+    assert " -a 0.6 " in script
+    chosen = membrane.clean({**MARTINI, "elastic_force": 1000, "elastic_upper": 1.0, "neutral_termini": True, "area_per_lipid": 0.55,
+                             "time_step": "10", "trajectory_ps": 50, "seed": 3}, conf, True)
+    script = membrane.script(chosen, conf, "gmx")
+    assert "-cys auto -dssp -ignh -elastic -ef 1000 -el 0.5 -eu 1 -nt\n" in script and " -a 0.55 " in script
+    loose = membrane.script(membrane.clean({**MARTINI, "elastic_network": False}, conf, True), conf, "gmx")
+    assert "-elastic" not in loose and "-ef" not in loose and "-cys auto -dssp -ignh\n" in loose
+    production = jobscript.read_mdp(membrane.protocol(chosen)["step6_production.mdp"])
+    assert production["dt"] == "0.01" and production["nstxout_compressed"] == "5000"            # a frame every 50 ps at 10 fs
+    assert jobscript.read_mdp(membrane.protocol(chosen)["step2_equilibration.mdp"])["gen_seed"] == "3"
+    assert jobscript.read_mdp(membrane.protocol(usual)["step6_production.mdp"])["dt"] == "0.02"
+    assert jobscript.read_mdp(membrane.protocol(usual)["step5_equilibration.mdp"])["nstxout_compressed"] == "5000"
+    with pytest.raises(RecipeError, match="elastic_lower must be under elastic_upper"):
+        membrane.clean({**MARTINI, "elastic_lower": 0.9, "elastic_upper": 0.6}, conf, True)
+    # every field of every builder says what it is for
+    for maker in builder.BUILDERS.values():
+        for entry in maker.fields(BuilderSettings(martini_dir=str(martini_dir), ambertools=True)):
+            assert entry.get("help"), f"{maker.name}.{entry['name']} has no description"
+            assert set(entry.get("labels") or {}) <= set(entry.get("choices") or []), entry["name"]
+
+
+def test_the_production_of_a_protein_in_water_takes_the_settings_asked():
+    water = builder.get("protein_in_water")
+    recipe = water.clean({"thermostat": "nose-hoover", "barostat": "parrinello-rahman", "trajectory_ps": 2, "seed": 11}, settings(), True)
+    files = {name: jobscript.read_mdp(text) for name, text in water.protocol(recipe).items()}
+    production = files["step4_production.mdp"]
+    assert production["tcoupl"] == "nose-hoover" and production["pcoupl"] == "Parrinello-Rahman" and production["tau_p"] == "5.0"
+    assert production["nstxout_compressed"] == "1000" and production["nstenergy"] == "5000"
+    # the equilibration keeps the couplings that settle a system, and the seed starts it
+    assert files["step3_npt.mdp"]["tcoupl"] == "v-rescale" and files["step3_npt.mdp"]["pcoupl"] == "c-rescale"
+    assert files["step2_nvt.mdp"]["gen_seed"] == "11" and files["step3_npt.mdp"]["nstxout_compressed"] == "5000"
+    usual = {name: jobscript.read_mdp(text) for name, text in water.protocol(water.clean({}, settings(), True)).items()}
+    assert usual["step4_production.mdp"]["tcoupl"] == "v-rescale" and usual["step4_production.mdp"]["pcoupl"] == "c-rescale"
+    assert usual["step4_production.mdp"]["nstxout_compressed"] == "5000" and usual["step2_nvt.mdp"]["gen_seed"] == "-1"
+    fast = jobscript.read_mdp(water.protocol(water.clean({"time_step": "4", "trajectory_ps": 10}, settings(), True))["step4_production.mdp"])
+    assert fast["dt"] == "0.004" and fast["nstxout_compressed"] == "2500"
 
 
 def test_the_protocol_follows_the_recipe(martini_dir):
