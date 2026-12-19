@@ -260,6 +260,8 @@ boîte se resserrer vers la taille annoncée.
 | l'éditeur dit qu'il lui faut three.js | `nanoflipper fetch-viewer` n'a pas été lancé (l'image Docker le fait à sa construction) |
 | « Add » avec un code PDB ou OPM échoue | le serveur n'a pas accès à Internet : déposer le fichier, ou mettre `fetch = false` pour retirer la tentative |
 | l'étape `membrane` échoue tout de suite | `packmol-memgen` ou `packmol` n'est pas dans le `PATH` du job : voir `amber_registry` ou `amber_setup` |
+| « Packmol path defined but not found on » dans le journal (versions avant le 19/12/2026) | packmol-memgen ne cherche `packmol` que dans `$AMBERHOME/bin`, et `AMBERHOME` n'était pas défini : nanoflipper lui donne maintenant le `packmol` du `PATH` (ou `[builder] packmol`) |
+| « packmol-memgen: error: unrecognized arguments » | une version de packmol-memgen qui ne connaît pas une option : la page du build la nomme ; donner la version (premières lignes du journal) |
 | l'étape `convert` échoue sur `import parmed` | `amber_python` ne désigne pas le Python d'AmberTools |
 | l'étape `topology` dit « tleap wrote no topology » | tleap refuse un résidu ou un atome : son message est dans le journal |
 | l'étape `ligands` échoue tout de suite | `antechamber`, `sqm` ou `parmchk2` n'est pas dans le `PATH` du job (ils font partie d'AmberTools) |

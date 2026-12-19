@@ -154,6 +154,8 @@ def test_a_recipe_is_checked_before_it_is_built(make_app):
     assert any(text.startswith("A bilayer in OPC water: Lipid21 was validated in TIP3P water") for text in told)
     assert any(text.startswith("A bilayer with a cut-off of 1.2 nm") for text in told) and any(text.startswith("ERG: parameters from Lipid_ext") for text in told)
     assert not any("ff19SB with TIP3P" in text for text in told)
+    thick = client.post("/api/builders/all_atom_scene/check", json={"recipe": {"objects": [], "box_x": 6, "box_y": 6, "water_thickness": 10}}).json()
+    assert [item["text"][:72] for item in thick["advice"]] == ["10 nm of water above and below: PACKMOL-Memgen uses 1.75 nm by default, "]
     quiet = client.post("/api/builders/all_atom_scene/check", json={"recipe": {"objects": [], "box_x": 6, "box_y": 6}}).json()
     assert quiet["advice"] == [] and quiet["preset"] is None
     # a small molecule alone in water can have a box under twice the cut-off

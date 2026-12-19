@@ -217,3 +217,46 @@ Could not open file leaprc.lipid_ext: not found
 Exiting LEaP: Errors = 1; Warnings = 0; Notes = 0.
 """
     assert jobscript.diagnose(log) == "tleap: Could not open file leaprc.lipid_ext: not found"
+
+
+def test_packmol_is_given_to_packmol_memgen_and_looked_for_before_the_build(make_app, amber_calls, monkeypatch):
+    """What a lab saw with AmberTools in its PATH but no AMBERHOME: "Packmol path defined but not found on", then a
+    build without a system. packmol-memgen looks for packmol in $AMBERHOME/bin only: it is now given its path."""
+    import json
+
+    monkeypatch.delenv("AMBERHOME", raising=False)
+    client = make_app(builder={"ambertools": True, "amber_python": "amber-python"})
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    recipe = {"objects": [], "box_x": 5, "box_y": 5}
+    assert client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True, "recipe": recipe}).status_code == 200
+    done = run_until(manager, "P1", "S1", ("completed", "failed"))
+    assert done["status"] == "completed", done["error"]
+    args = [json.loads(line)["args"] for line in amber_calls.read_text().splitlines() if json.loads(line)["tool"] == "packmol-memgen"][-1]
+    assert Path(args[args.index("--packmol") + 1]).name == "packmol"
+    assert "packmol: " in manager.log_tail("P1", "S1", 40_000)["text"]
+
+
+def test_a_packmol_that_is_not_there_is_said_before_anything_runs(make_app, amber_calls):
+    client = make_app(builder={"ambertools": True, "amber_python": "amber-python", "packmol": "/opt/nowhere/packmol"})
+    manager = client.app.state.manager
+    assert "/opt/nowhere/packmol" in client.get("/api/builders/all_atom_scene/tools").json()["missing"]
+    client.post("/api/projects", json={"title": "Scenes"})
+    made = client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True,
+                                                        "recipe": {"objects": [], "box_x": 5, "box_y": 5}}).json()
+    done = run_until(manager, "P1", made["uid"], ("completed", "failed"))
+    assert done["status"] == "failed" and (
+        "packmol, of AmberTools, which packmol-memgen runs to place the lipids and the water (/opt/nowhere/packmol) was not found") in done["error"]
+    assert not [line for line in amber_calls.read_text().splitlines()] if amber_calls.exists() else True       # nothing ran
+
+
+def test_a_packmol_memgen_that_did_not_run_packmol_says_so(make_app, amber_calls, monkeypatch):
+    monkeypatch.setenv("FAKE_PACKMOL_NOT_RUN", "1")
+    client = make_app(builder={"ambertools": True, "amber_python": "amber-python"})
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    made = client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True,
+                                                        "recipe": {"objects": [], "box_x": 5, "box_y": 5}}).json()
+    done = run_until(manager, "P1", made["uid"], ("completed", "failed"))
+    assert done["status"] == "failed" and done["error"].startswith(
+        "The job failed in step membrane: packmol-memgen did not run packmol (it says: Packmol path not found) and wrote no system")

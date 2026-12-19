@@ -4,7 +4,8 @@
 Environment: FAKE_AMBER_CALLS (file that records every call), FAKE_PACKMOL_FAIL (fails like a packing that does not
 converge), FAKE_PACKMOL_WATERS (water molecules it writes, default 370: one pair of ions at 0.15 mol/L),
 FAKE_PACKMOL_FORCED (PACKMOL reaches its limit of rounds: the system is written all the same, as the real tool does),
-FAKE_PACKMOL_VERSION (2025.1.29: the version of AmberTools 25, which refuses --cpus).
+FAKE_PACKMOL_VERSION (2025.1.29: the version of AmberTools 25, which refuses --cpus), FAKE_PACKMOL_NOT_RUN (it
+does not run packmol, as when the one it was given cannot run).
 """
 import json
 import os
@@ -29,6 +30,15 @@ if os.environ.get("FAKE_AMBER_CALLS"):
 if os.environ.get("FAKE_PACKMOL_FAIL"):
     print("Running Packmol...\nERROR: Packmol could not find a solution: the lipids do not fit around the protein")
     sys.exit(1)
+# as the real one: packmol is the one given with --packmol, else $AMBERHOME/bin/packmol, never the one in the PATH
+given = option("--packmol")
+packmol = given[0] if given else (os.path.join(os.environ["AMBERHOME"], "bin", "packmol") if os.environ.get("AMBERHOME") else "")
+if not packmol or not os.path.exists(packmol) or os.environ.get("FAKE_PACKMOL_NOT_RUN"):
+    miss = "Packmol path defined but not found on " + packmol
+    text = f"\n{len(miss) * '#'}\n{miss}\n{len(miss) * '#'}\n\nThe script generated can be run by using a packmol executable ($PACKMOL_PATH < memgen.inp)\n"
+    print(text)
+    Path("packmol-memgen.log").write_text(text)
+    sys.exit(0)        # the real one ends without an error: it only wrote the input of packmol
 lipids, ratio, output = option("--lipids"), option("--ratio"), option("--output")
 if not lipids or not ratio or not output:
     sys.exit("packmol-memgen (fake): --lipids, --ratio and --output are needed")

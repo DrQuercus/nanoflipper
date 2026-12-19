@@ -69,6 +69,7 @@ class BuilderSettings:
     amber_registry: list[str] = field(default_factory=list)   # tools asked to the lab registry for these builds
     amber_setup: str = ""           # shell lines run before their commands
     packmol_memgen: str = "packmol-memgen"
+    packmol: str = "packmol"        # the program packmol-memgen runs: it looks for it in $AMBERHOME/bin only, so it is given
     packmol_memgen_options: str = ""
     tleap: str = "tleap"
     antechamber: str = "antechamber"
@@ -809,6 +810,8 @@ class AllAtomScene(Builder):
         out = [(settings.tleap, "tleap, of AmberTools", AMBER_REMEDY)]
         if membrane:
             out.append((settings.packmol_memgen, "packmol-memgen, of AmberTools, which packs the bilayer", AMBER_REMEDY))
+            out.append((settings.packmol, "packmol, of AmberTools, which packmol-memgen runs to place the lipids and the water",
+                        AMBER_REMEDY + "; or set [builder] packmol to its path"))
         if small:
             out += [(settings.antechamber, "antechamber, of AmberTools, which parameterizes the small molecules", AMBER_REMEDY),
                     (settings.parmchk2, "parmchk2, of AmberTools", AMBER_REMEDY),
@@ -1201,6 +1204,10 @@ class AllAtomScene(Builder):
             warn(f"The box is {least:g} nm in its shortest direction: GROMACS needs more than twice the cut-off "
                  f"({2 * recipe['cutoff']:g} nm) all along the run, and the box shrinks a little while it equilibrates. "
                  "Give it more room.")
+        if recipe["water_thickness"] > 4.0:
+            note(f"{recipe['water_thickness']:g} nm of water above and below: PACKMOL-Memgen uses 1.75 nm by default, and the "
+                 "water makes most of the atoms of the system (see the estimate). Keep a thick layer only for what reaches far "
+                 "out of the molecules, or for a study of the water itself.")
         if recipe["seed"] != -1:
             note("The seed of the velocities is fixed: replicas of this system would all start with the same velocities. "
                  "Leave -1 for replicas.")
@@ -1381,7 +1388,16 @@ class AllAtomScene(Builder):
   NF_PACKMOL_CPUS=()
   {settings.packmol_memgen} --help > packmol-memgen.help 2>&1 || true
   if grep -q -e "--cpus" packmol-memgen.help; then NF_PACKMOL_CPUS=(--cpus "$NF_THREADS"); fi
-  {settings.packmol_memgen} {' '.join(shlex.quote(option) for option in options)} ${{NF_PACKMOL_CPUS[@]+"${{NF_PACKMOL_CPUS[@]}}"}} {settings.packmol_memgen_options}
+  # packmol-memgen looks for packmol in its own folder and in $AMBERHOME/bin, never in the PATH: it is given the one there is
+  NF_PACKMOL=
+  type -P {shlex.quote(settings.packmol)} > packmol.where 2> /dev/null || true
+  read -r NF_PACKMOL < packmol.where || true
+  if [ -z "$NF_PACKMOL" ]; then nf_fail "packmol, which packmol-memgen runs to place the lipids and the water, was not found on $HOSTNAME: it comes with AmberTools (in the same bin folder as tleap); set [builder] packmol to its path if it is elsewhere"; fi
+  echo "packmol: $NF_PACKMOL"
+  {settings.packmol_memgen} {' '.join(shlex.quote(option) for option in options)} --packmol "$NF_PACKMOL" ${{NF_PACKMOL_CPUS[@]+"${{NF_PACKMOL_CPUS[@]}}"}} {settings.packmol_memgen_options}
+  if [ ! -s packed.pdb ] && grep -q "Packmol path" packmol-memgen.log 2> /dev/null; then
+    nf_fail "packmol-memgen did not run packmol (it says: Packmol path not found) and wrote no system: the packmol it was given ($NF_PACKMOL) does not run on $HOSTNAME"
+  fi
   if [ ! -s packed.pdb ]; then nf_fail "packmol-memgen wrote no system: its messages in the log and in work/packmol.log say why (a box too small for the molecules and their lipids is the usual cause)"; fi
   if grep -q "ENDED WITHOUT PERFECT PACKING" packmol.log 2> /dev/null; then
     # PACKMOL-Memgen goes on with the best point PACKMOL reached: how far it is from a clean packing is measured and told

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fake packmol: packmol-memgen (the fake one) only checks that it is there.
+exit 0

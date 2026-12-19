@@ -866,3 +866,40 @@ def test_a_stop_ends_after_mdrun_even_when_bash_has_lost_track_of_it(make_manage
     done = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=30)
     assert done.returncode == 143 and time.time() - start < 5
     zombie.wait()
+
+
+def test_a_project_number_is_never_given_twice(make_manager, inputs):
+    """Seen at the lab: the last project deleted, the next one took its number, and with it its folder, kept on the
+    disk with the simulations of the old one: the first simulation of the new project could not be written."""
+    manager = make_manager()
+    first = manager.create_project("First", owner="alice")
+    old = manager.create_project("Old one", owner="alice")
+    assert old["uid"] == "P2"
+    old_run = manager.create_simulation(old["uid"], title="Old run", input_dir=str(inputs), roots=manager.import_roots([old]))
+    old_folder = manager.sim_dir(old, old_run["uid"])
+    assert old_folder.is_dir()
+    assert manager.delete_project(old["uid"])["folder_kept"] == old["dir"]
+    # the next project takes a new number and a new folder: nothing of the old one is reached
+    new = manager.create_project("New one", owner="alice")
+    assert new["uid"] == "P3" and new["dir"] != old["dir"]
+    run = manager.create_simulation(new["uid"], title="New run", input_dir=str(inputs), roots=manager.import_roots([new]))
+    assert run["uid"] == "S1" and manager.sim_dir(new, "S1").is_dir() and (old_folder / "conf.gro").is_file()
+    # and so after a restart, and after the deletion of the project with the highest number
+    manager.delete_project(new["uid"])
+    assert manager.create_project("Again", owner="alice")["uid"] == "P4"
+    assert first["uid"] == "P1"
+
+
+def test_a_folder_left_on_the_disk_is_never_written_into(make_manager, inputs):
+    """A database made before the counter of projects (or a folder put there by hand): a number whose folder exists
+    is skipped, for projects and for simulations."""
+    manager = make_manager()
+    project = manager.create_project("Runs", owner="alice")
+    root = Path(project["dir"]).parent
+    (root / "P2").mkdir()
+    (root / "P2" / "S1").mkdir()
+    assert manager.create_project("Next", owner="alice")["uid"] == "P3"
+    (Path(project["dir"]) / "S1").mkdir()
+    (Path(project["dir"]) / "S1" / "kept.txt").write_text("results of a deleted project\n")
+    run = manager.create_simulation(project["uid"], title="Run", input_dir=str(inputs), roots=manager.import_roots([project]))
+    assert run["uid"] == "S2" and (Path(project["dir"]) / "S1" / "kept.txt").read_text() == "results of a deleted project\n"

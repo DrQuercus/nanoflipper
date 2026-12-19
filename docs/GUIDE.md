@@ -14,7 +14,9 @@ Un **projet** regroupe des simulations et correspond à un dossier sur le stocka
 partager avec des membres (« Edit », champ *Shared with*, noms de compte CryoPlug) : ils voient le projet, y ajoutent et
 y lancent des simulations. Les autres ne le voient pas.
 
-« Remove » retire un projet ou une simulation de nanoflipper **sans rien supprimer du disque**.
+« Remove » retire un projet ou une simulation de nanoflipper **sans rien supprimer du disque**. Le numéro d'un projet
+retiré n'est jamais redonné : le projet suivant prend un nouveau numéro et un nouveau dossier, et ne touche pas à ce
+que l'ancien a laissé.
 
 « Export », sur la page d'un projet, le télécharge en entier dans un zip : pour chaque simulation, build et analyse,
 ses entrées, le script qui a tourné, ses journaux, ses énergies et ses résultats, **sans les trajectoires ni les

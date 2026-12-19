@@ -389,7 +389,14 @@ même membrane se construit et se simule jusqu'à la production. Au premier essa
 plus donnée qu'aux versions qui la connaissent, et une option refusée est maintenant dite sur la page du build. En
 le vérifiant avec AmberTools 25.3, un autre défaut est apparu et a été corrigé : une scène avec une protéine et un
 stérol de Lipid_ext échouait au premier tleap, quelle que soit la version. La même scène (villine, cholestérol,
-ergostérol) a ensuite été construite avec AmberTools 25 et simulée jusqu'à la production. Reste à valider au labo : l'option de `mdrun` retirée
+ergostérol) a ensuite été construite avec AmberTools 25 et simulée jusqu'à la production. Deuxième essai du labo :
+packmol-memgen ne trouvait pas `packmol`, qu'il ne cherche que dans `$AMBERHOME/bin` (AmberTools était dans le PATH,
+sans `AMBERHOME`) ; il reçoit maintenant le chemin du `packmol` du PATH, cherché avant le build. Et le numéro d'un
+projet supprimé était redonné au suivant, avec son dossier encore plein : un numéro n'est plus jamais redonné, et un
+dossier existant n'est jamais réutilisé. Vérifié dans un environnement comme celui du labo (AmberTools 25 dans le
+PATH, pas d'`AMBERHOME`) : bicouche d'*E. coli* seule, villine et benzamidine dans un octaèdre, protéine dans l'eau
+(GROMACS), villine dans une membrane Martini, chacune construite puis simulée jusqu'à la production, après la
+suppression d'un projet. Reste à valider au labo : l'option de `mdrun` retirée
 des minimisations (`-update gpu`), qui n'a pas pu être essayée sans carte graphique. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
 champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 

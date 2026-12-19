@@ -38,6 +38,7 @@ command = "ssh nanoflipper@nrrf-hpc /srv/data/Elsa_AI/infra/claude-science/regis
 # amber_registry = ["ambertools"]        # to confirm: its name in the registry
 # amber_python = "python3"               # the Python of AmberTools, which has ParmEd ("amber.python" when compiled from source)
 # amber_setup = ""                       # shell lines run before the commands of these builds
+# packmol = "packmol"                    # the packmol packmol-memgen runs (it would look in $AMBERHOME/bin only): its name or path
 # packmol_memgen_options = ""            # more options for the packing; they come last, so they win over the effort a recipe asks
 # amber_lipid_ext = true                 # the four sterols of Lipid_ext (ergosterol…): beta parameters that come with PACKMOL-Memgen
 # amber_lipids = []                      # the all-atom lipids a scene may hold; empty: the 257 of the table of PACKMOL-Memgen

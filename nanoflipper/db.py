@@ -122,13 +122,21 @@ class Database:
 
     # ------------------------------------------------------------ projects
     def create_project(self, title: str, description: str, root: Path, owner: str) -> dict[str, Any]:
+        """A new project, with a number never given before: a deleted project keeps its folder on the disk, and a new
+        one that took its number would write into it. The last number given is kept in ``meta``; a number whose
+        folder exists (a database older than that counter, a folder made by hand) is skipped too."""
         with self._lock:
-            row = self._one("SELECT COALESCE(MAX(num), 0) + 1 AS n FROM projects")
-            num = int(row["n"])
+            row = self._one("SELECT COALESCE(MAX(num), 0) AS n FROM projects")
+            given = self._one("SELECT value FROM meta WHERE key = 'last_project'")
+            num = max(int(row["n"]), int(given["value"]) if given else 0) + 1
+            while (root / f"P{num}").exists():
+                num += 1
             uid = f"P{num}"
             now = time.time()
             self._run("INSERT INTO projects (uid, num, title, description, dir, owner, created_at, updated_at) "
                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (uid, num, title, description, str(root / uid), owner, now, now))
+            self._run("INSERT INTO meta (key, value) VALUES ('last_project', ?) "
+                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(num),))
             return self.get_project(uid)  # type: ignore[return-value]
 
     def get_project(self, uid: str) -> dict[str, Any] | None:
@@ -152,10 +160,13 @@ class Database:
     # --------------------------------------------------------- simulations
     def create_simulation(self, project_uid: str, **fields: Any) -> dict[str, Any]:
         with self._lock:
-            row = self._one("SELECT sim_counter FROM projects WHERE uid = ?", (project_uid,))
+            row = self._one("SELECT sim_counter, dir FROM projects WHERE uid = ?", (project_uid,))
             if row is None:
                 raise KeyError(project_uid)
             num = int(row["sim_counter"]) + 1
+            # a folder already there (left by a deleted project of the same number) is never written into
+            while row["dir"] and (Path(row["dir"]) / f"S{num}").exists():
+                num += 1
             uid = f"S{num}"
             self._run("UPDATE projects SET sim_counter = ?, updated_at = ? WHERE uid = ?", (num, time.time(), project_uid))
             data = _encode({"project_uid": project_uid, "uid": uid, "num": num, "created_at": time.time(),
