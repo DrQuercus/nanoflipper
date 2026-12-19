@@ -44,6 +44,7 @@ class SpecError(ValueError):
 
 
 # ---------------------------------------------------------------- GROMACS inputs
+UPDATE_GPU_RE = re.compile(r"\s-update\s+gpu(?=\s)")
 MAXWARN_RE = re.compile(r"^[ \t]*;[ \t]*nanoflipper:[ \t]*maxwarn[ \t]+(\d{1,2})[ \t]*$", re.M)
 
 
@@ -231,6 +232,7 @@ printf '== nanoflipper %(tag)s on %%s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$HOSTNAM
 set -u
 nf_gmx() { %(gmx)s "$@"; }
 NF_MDRUN_FLAGS=(%(mdrun_flags)s)
+NF_MIN_FLAGS=(%(min_flags)s)
 NF_THREADS=%(threads)d
 NF_REF=%(structure)s
 NF_TOP=%(topology)s
@@ -299,7 +301,11 @@ nf_step() {
   nf_preview "$name" &
   NF_HELPER=$!
   # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
-  %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+  if [ -n "${NF_MINIMIZATION:-}" ]; then
+    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MIN_FLAGS[@]+"${NF_MIN_FLAGS[@]}"} &
+  else
+    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+  fi
   NF_MDRUN=$!
   local code=0
   wait "$NF_MDRUN" || code=$?
@@ -448,6 +454,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
             call += f" {q(previous_cpt)}"
         if int(step.get("maxwarn") or 0) > int(spec.get("maxwarn", 0)):
             call = f"NF_MAXWARN={int(step['maxwarn'])} {call}"      # the warnings this step is known to raise, for it alone
+        if step.get("kind") == "minimization":
+            call = f"NF_MINIMIZATION=1 {call}"                      # it takes the settings of mdrun a minimization accepts
         calls.append(call)
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
@@ -459,6 +467,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     threads = min(int(tuning.get("threads") or resources["num_cpus"]), int(resources["num_cpus"])) if tuning else int(resources["num_cpus"])
     # a checkpoint every few minutes: less is lost when a job dies, and the 3D preview follows the run
     mdrun_flags = flags if "-cpt" in flags.split() else f"-cpt {CHECKPOINT_MINUTES} {flags}".strip()
+    # GROMACS refuses to integrate a minimization on the GPU: that one option is left out for the steps that minimize
+    min_flags = " ".join(UPDATE_GPU_RE.sub(" ", f" {mdrun_flags} ").split())
     lines = ["#!/bin/bash"]
     if lane.type == "slurm":
         name = job_name(sim)
@@ -466,7 +476,7 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     lines.append(f"# nanoflipper {tag}: written by the server at each launch, do not edit")
     body = BODY % {
         "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
-        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "threads": threads,
+        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "min_flags": min_flags, "threads": threads,
         "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
