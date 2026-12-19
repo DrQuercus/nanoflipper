@@ -338,19 +338,30 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         return manager.describe(sim)
 
     # --------------------------------------------------------- simulations
+    @app.get("/api/mdrun-settings")
+    def mdrun_settings(request: Request, lane: str = "", num_gpus: int | None = None, num_cpus: int | None = None) -> list[dict[str, Any]]:
+        """The settings of mdrun a simulation may be created with on a lane, for these resources: what runs on the
+        GPU and how the CPU threads are shared, each with what it is for. The first, with an empty name, leaves the
+        flags of the lane. Give the name of another as ``mdrun`` when creating the simulation; a benchmark measures
+        which one is fastest for a system."""
+        current_user(request)
+        resources = {key: value for key, value in (("num_gpus", num_gpus), ("num_cpus", num_cpus)) if value is not None}
+        return manager.mdrun_settings(lane or None, resources)
+
     @app.post("/api/projects/{puid}/simulations")
     def create_simulation(request: Request, puid: str, body: dict = Body(...)) -> dict[str, Any]:
         project_for(request, puid)
         user = current_user(request)
         unknown = set(body) - {"title", "input_dir", "structure", "topology", "index", "steps", "maxwarn", "lane",
-                               "resources", "queue", "nsteps"}
+                               "resources", "queue", "nsteps", "mdrun"}
         if unknown:
             raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
         sim = manager.create_simulation(
             puid, title=body.get("title"), input_dir=body.get("input_dir"), roots=roots_for(user),
             structure=body.get("structure") or "", topology=body.get("topology") or "", index=body.get("index"),
             steps=body.get("steps"), maxwarn=body.get("maxwarn", 0), lane=body.get("lane"),
-            resources=body.get("resources"), created_by=user.get("username") or "", nsteps=body.get("nsteps"))
+            resources=body.get("resources"), created_by=user.get("username") or "", nsteps=body.get("nsteps"),
+            mdrun=body.get("mdrun"))
         audit(request, "create_simulation", f"{puid}/{sim['uid']}", f"{sim['title']} from {sim['spec']['imported_from']}")
         if body.get("queue"):
             sim = manager.queue(puid, sim["uid"])

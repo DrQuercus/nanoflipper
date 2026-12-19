@@ -334,10 +334,12 @@ class Manager:
 
     def create_simulation(self, project_uid: str, *, title: Any, input_dir: Any, roots: list[Path], structure: Any = "",
                           topology: Any = "", index: Any = None, steps: Any = None, maxwarn: Any = 0, lane: Any = None,
-                          resources: Any = None, created_by: str = "", nsteps: Any = None) -> dict[str, Any]:
+                          resources: Any = None, created_by: str = "", nsteps: Any = None, mdrun: Any = None) -> dict[str, Any]:
         """A simulation from a folder of GROMACS inputs: the folder is copied into the run folder, the steps are its
         .mdp files in order (or the ones named). ``nsteps`` gives another number of MD steps to some of them
-        ({"step7_production": 50000000}): their .mdp is rewritten in the run folder, the original kept beside it."""
+        ({"step7_production": 50000000}): their .mdp is rewritten in the run folder, the original kept beside it.
+        ``mdrun`` names one of the settings of mdrun_settings (what runs on the GPU, how the threads are shared), in
+        place of the flags of the lane."""
         project = self.project(project_uid)
         title = clean_text(title, "The title", required=True)
         source = self.resolve_allowed(input_dir, roots)
@@ -387,6 +389,13 @@ class Manager:
         except SpecError as exc:
             raise ManagerError(str(exc)) from exc
         lane_name, resources = self.check_resources(lane, resources)
+        if mdrun not in (None, ""):
+            chosen = next((one for one in self.mdrun_settings(lane_name, resources) if one["name"] and one["name"] == mdrun), None)
+            if chosen is None:
+                names = ", ".join(one["name"] for one in self.mdrun_settings(lane_name, resources) if one["name"])
+                raise ManagerError(f"mdrun: {mdrun!r} is not a setting for these resources on {lane_name} ({names})")
+            # chosen by hand, not measured: a benchmark tells whether it is the fastest
+            spec["tuning"] = {"flags": chosen["flags"], "threads": chosen["threads"], "variant": chosen["name"], "chosen": True}
         plan = self._plan_copy(source)
         with self.lock:
             sim = self.db.create_simulation(project_uid, title=title, lane=lane_name, spec=spec, resources=resources,
@@ -400,6 +409,12 @@ class Manager:
                 shutil.rmtree(run_dir, ignore_errors=True)
                 raise ManagerError(f"Could not copy the inputs: {exc}", 500) from exc
         return sim
+
+    def mdrun_settings(self, lane: Any, resources: Any) -> list[dict[str, Any]]:
+        """The settings of mdrun a simulation may be given on a lane with these resources (what runs on the GPU, how
+        the threads are shared), each with what it is for. The first, without a name, is what the lane does."""
+        lane_name, checked = self.check_resources(lane, resources)
+        return benchmod.settings(checked["num_cpus"], checked["num_gpus"], self.config.lane(lane_name).mdrun_flags)
 
     @staticmethod
     def _write_inputs(run_dir: Path, plan: list[tuple[Path, Path]], rewritten: dict[str, tuple[str, str]]) -> None:

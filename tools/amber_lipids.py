@@ -13,6 +13,7 @@ write such a topology for GROMACS ("mixed 1-4 scaling"; tried with POPI and Ambe
 import json
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 TAILS = {"L": ("lauroyl", "12:0"), "M": ("myristoyl", "14:0"), "P": ("palmitoyl", "16:0"), "S": ("stearoyl", "18:0"),
@@ -64,6 +65,12 @@ def main():
                        "area_ff": number(fields[3]), "area_exp": number(fields[4]), "parameters": block})
     names = [lipid["name"] for lipid in lipids]
     assert len(names) == len(set(names)), "a lipid is listed twice"
+    # the atoms of each lipid, hydrogens included, counted in the template the tool packs (pdbs.tar.gz, next to the table)
+    with tarfile.open(path.with_name("pdbs.tar.gz")) as archive:
+        for lipid in lipids:
+            member = archive.extractfile(f"{lipid['name']}.pdb")
+            lipid["atoms"] = sum(1 for line in member.read().decode().splitlines() if line.startswith(("ATOM", "HETATM")))
+            assert lipid["atoms"] > 20, lipid["name"]
     out = {"source": f"{version}, memgen.parm",
            "note": "areas per lipid in square angstroms: area_ff from simulations with the AMBER lipid force field (DOPC:X 4:1, 300 K), "
                    "area_exp from experiments where the table has one; the table itself warns that they are initial guesses",

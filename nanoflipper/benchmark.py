@@ -59,6 +59,38 @@ def variants(num_cpus: int, num_gpus: int, current: str, current_threads: int | 
     return out
 
 
+# What each setting is for, for the person who chooses one by hand when a simulation is created.
+SETTING_HELP = {
+    "gpu_all": "Short-range, PME and bonded forces and the integration all run on the GPU; the CPU only drives it. Usually the "
+               "fastest on a recent card, and it needs few CPU threads. GROMACS stops with a message for the few systems it "
+               "cannot integrate on a GPU.",
+    "update_cpu": "The forces on the GPU, the integration and the constraints on the CPU: what GROMACS does when nothing is "
+                  "asked. It needs more CPU threads for each GPU.",
+    "bonded_cpu": "Bonded forces on the CPU, the rest on the GPU: can be faster when the CPU threads are many and the card is "
+                  "busy with a large system.",
+    "pme_cpu": "Only the short-range forces on the GPU, the long-range electrostatics (PME) on the CPU: for an old or a small "
+               "card with many CPU threads.",
+    "few_threads": "Everything on the GPU with a quarter of the CPU threads: when several simulations share the cores of a "
+                   "machine.",
+    "one_rank": "One process with all its threads: usually the fastest on the CPU of one machine for a system of this size.",
+    "two_ranks": "Two processes that share the threads: can help large systems on many cores.",
+    "four_ranks": "Four processes that share the threads: for very large systems on many cores.",
+}
+
+
+def settings(num_cpus: int, num_gpus: int, lane_flags: str) -> list[dict[str, Any]]:
+    """The settings of mdrun a person may choose for a simulation with these resources, each with what it is for. The
+    first, with no name, leaves the flags of the lane. Which one is fastest for a system is what a benchmark measures."""
+    out = [{"name": "", "title": "As the lane is set", "flags": lane_flags.strip(), "threads": max(1, int(num_cpus)),
+            "help": ("mdrun " + lane_flags.strip() if lane_flags.strip() else "No option: GROMACS decides what runs on the GPU and how "
+                     "the threads are shared.") + " The choice of the administrator for this lane."}]
+    for one in variants(num_cpus, num_gpus, lane_flags):
+        if one["name"] != "current" and one["copies"] == 1:
+            out.append({"name": one["name"], "title": one["title"], "flags": one["flags"], "threads": one["threads"],
+                        "help": SETTING_HELP[one["name"]]})
+    return out
+
+
 def stages(tried: list[dict[str, Any]]) -> list[dict[str, str]]:
     return [{"name": "prepare", "kind": "benchmark", "title": "Run file of the step, made endless"},
             *[{"name": one["name"], "kind": "benchmark", "title": one["title"]} for one in tried]]

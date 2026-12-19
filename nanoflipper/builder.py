@@ -112,12 +112,14 @@ MARTINI_REMEDY = ("the Martini tools (pip install insane vermouth) must be in th
 
 
 # -------------------------------------------------------------------- recipes
-# measured on one bilayer (POPC with ergosterol 4:1, 4.5 nm, 15,886 atoms, 4 CPU threads): see docs/GUIDE.md
+# measured on one bilayer (POPC with ergosterol 4:1, 4.5 nm, 15,886 atoms) on a shared 4-core machine: docs/GUIDE.md
 PACKING_HELP = ("How many rounds PACKMOL gets to give every molecule its room. It rarely reaches a perfect packing of a "
                 "bilayer: it stops at its limit, and the atoms left too close are taken apart by the minimization. More "
                 "rounds leave fewer of them and take longer: on a small test bilayer, fast (10 and 30 rounds) left 48 pairs "
-                "of atoms under 1 Å in 2.5 min, standard (20 and 100, the setting of PACKMOL-Memgen) 22 in 8 min. thorough "
-                "(50 and 200) is for crowded scenes whose minimization failed. The page of the build tells what was left.")
+                "of atoms under 1 Å in 2.5 min, standard (20 and 100, the setting of PACKMOL-Memgen) 22 in 8 min, thorough "
+                "(50 and 200) 3 in 17 min. The page of the build tells what was left. On a crowded bilayer (many kinds of "
+                "lipid, much cholesterol) fast can leave atoms on top of each other: the build then stops at its last check "
+                "and says so, and standard or thorough is the remedy.")
 
 
 THERMOSTAT_HELP = ("V-rescale (stochastic velocity rescaling) gives the right distribution of kinetic energy and settles fast: "
@@ -126,14 +128,14 @@ THERMOSTAT_HELP = ("V-rescale (stochastic velocity rescaling) gives the right di
 BAROSTAT_HELP = ("C-rescale (stochastic cell rescaling) gives the right fluctuations of the volume and never oscillates: the "
                  "usual choice. Parrinello-Rahman is the older reference for production; it rings when the box is far from its "
                  "equilibrium size, so the equilibration always uses C-rescale.")
-TRAJECTORY_HELP = ("In the production. 10 ps suits most analyses; 100 ps keeps the files of a long run small; 1 ps is for fast "
-                   "motions and makes files ten times larger.")
+TRAJECTORY_HELP = ("How often the production writes the positions: 10 ps suits most analyses. 100 ps keeps the files of a long "
+                   "run small; 1 ps is for fast motions and makes files ten times larger.")
 SEED_HELP = ("-1 draws new velocities at each run: what replicas need. A number gives the same starting velocities every "
              "time; the trajectories still part afterwards, since the thermostat draws its own random numbers and the "
              "arithmetic of a parallel run is not reproducible to the last digit.")
 LABELS = {
-    "thermostat": {"v-rescale": "V-rescale (stochastic)", "nose-hoover": "Nose-Hoover"},
-    "barostat": {"c-rescale": "C-rescale (stochastic)", "parrinello-rahman": "Parrinello-Rahman"},
+    "thermostat": {"v-rescale": "V-rescale", "nose-hoover": "Nose-Hoover"},
+    "barostat": {"c-rescale": "C-rescale", "parrinello-rahman": "Parrinello-Rahman"},
     "time_step": {"2": "2 fs", "4": "4 fs (heavy hydrogens)"},
 }
 
@@ -197,8 +199,18 @@ def _told_preset(builder: str, recipe: dict[str, Any], allowed: list[str]) -> st
     return "".join(f"  echo {shlex.quote(line)}\n" for line in membranes.told(entry)) if entry else ""
 
 
+def _same_number(text: str, number: float) -> bool:
+    try:
+        return float(text) == float(number)
+    except ValueError:
+        return False
+
+
 def _choice(recipe: dict[str, Any], key: str, choices: Any, default: str) -> str:
     value = str(recipe.get(key, default)).strip()
+    if value not in choices and isinstance(recipe.get(key), (int, float)) and not isinstance(recipe.get(key), bool):
+        # a number where the choices are numbers: 1 or 1.0 for "1.0", as a recipe read back from a build has it
+        value = next((choice for choice in choices if _same_number(choice, recipe[key])), value)
     if value not in choices:
         raise RecipeError(f"{key}: {value!r} is not one of {', '.join(choices)}")
     return value
@@ -353,6 +365,7 @@ class ProteinInWater(Builder):
              "help": "One of the force fields of the GROMACS of the lab, as pdb2gmx names them: it gives the protein its "
                      "hydrogens and its parameters. A protein only: for ligands or lipids, use the all-atom scene."},
             {"name": "water", "label": "Water model", "type": "choice", "choices": list(WATER_MODELS), "default": "tip3p",
+             "labels": {"tip3p": "TIP3P", "spce": "SPC/E", "spc": "SPC", "tip4p": "TIP4P", "opc": "OPC"},
              "group": "Model", "help": "The model the force field was made with is the safe choice (TIP3P for the AMBER and CHARMM "
                                        "families). It must be one the force field provides: pdb2gmx says so otherwise."},
             {"name": "box_type", "label": "Box", "type": "choice", "choices": list(BOX_TYPES), "default": "dodecahedron",
@@ -870,9 +883,9 @@ class AllAtomScene(Builder):
                      "outside cells, potassium inside."},
             {"name": "temperature", "label": "Temperature", "type": "number", "unit": "K", "default": 303.15, "min": 250.0,
              "max": 400.0, "group": "Protocol",
-             "help": "What the thermostat keeps. 303.15 K (30 °C) is where most lipids of Lipid21 were validated (303 K); "
-                     "310.15 K is body temperature. A saturated lipid below its melting temperature makes a gel: Lipid21 "
-                     "was validated at 323 K for DPPC and at 333 K for DSPC."},
+             "help": "What the thermostat keeps: 303.15 K (30 °C) is where most lipids of Lipid21 were validated, 310.15 K is "
+                     "body temperature. A saturated lipid below its melting temperature makes a gel: Lipid21 was validated at "
+                     "323 K for DPPC and at 333 K for DSPC."},
             {"name": "pressure", "label": "Pressure", "type": "number", "unit": "bar", "default": 1.0, "min": 0.1, "max": 1000.0,
              "group": "Protocol",
              "help": "What the barostat keeps: 1 bar is the atmosphere. With a bilayer the pressure is coupled apart in the "
@@ -1252,7 +1265,9 @@ class AllAtomScene(Builder):
                    + (["amber_lipid_ext.py"] if recipe["scene"].get("lipid_ext") else [])
                    + (["amber_charges.py"] if recipe["scene"].get("ligands") else [])
                    + (["amber_octahedron.py"] if recipe["scene"].get("box_shape") == "octahedron" else []))
-        return {**self._leap(recipe), **{name: (_HELPERS / name).read_text() for name in helpers}}
+        # the minimization of the protocol, asked for no step: what the check of the build runs to see the forces once
+        probe = re.sub(r"(?m)^nsteps\s*=.*$", "nsteps                   = 0", self.protocol(recipe)["step1_minimization.mdp"])
+        return {**self._leap(recipe), "probe.mdp": probe, **{name: (_HELPERS / name).read_text() for name in helpers}}
 
     def protocol(self, recipe: dict[str, Any]) -> dict[str, str]:
         t, p = f"{recipe['temperature']:g}", f"{recipe['pressure']:g}"
@@ -1399,6 +1414,13 @@ stage_convert() {{
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
   (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
+  # can a minimization start from this system? Its forces are computed once: an infinite one means atoms on top of each other
+  (cd ../system && nf_gmx grompp -f ../probe.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/probe.tpr -po ../work/probe.out.mdp)
+  nf_gmx mdrun -s probe.tpr -deffnm probe
+  grep "^Maximum force" probe.log || true
+  if grep -q "^Maximum force *= *[-+]*\\(inf\\|nan\\)" probe.log; then
+    nf_fail "Atoms are on top of each other in the system that was built: GROMACS finds an infinite force, and no minimization can start from it. {'The packing of the bilayer left them so: build again with the packing effort on standard or thorough' if recipe['membrane'] else 'Move the molecules apart in the scene and build again'}"
+  fi
 }}
 """)
         return "".join(stages)

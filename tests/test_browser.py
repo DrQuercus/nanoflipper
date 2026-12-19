@@ -235,8 +235,11 @@ def test_the_scene_of_the_editor_is_built_and_opened_again(page, server):
     page.set_input_files("input[type=file]", str(VILLIN))
     page.wait_for_selector(".scene-objects li.on")
     with_bilayer = page.text_content(".scene-status")
+    # a lipid is found by searching among those the builder places, each with what it is
     page.click('.scene-panel button:has-text("Add a lipid") >> nth=0')
-    page.select_option('.scene-panel select[aria-label="Lipid"] >> nth=1', "CHL1")
+    page.fill('.lipid-editor[data-field="lipids_upper"] input[type="search"]', "cholesterol")
+    assert page.text_content('.lipid-editor[data-field="lipids_upper"] .lipid-result[data-lipid="CHL1"]').startswith("CHL1cholesterol")
+    page.click('.lipid-editor[data-field="lipids_upper"] .lipid-result[data-lipid="CHL1"]')
     assert "CHL1" in page.text_content(".scene-legend >> nth=-1")
     page.uncheck("#s-membrane")
     page.wait_for_function("!document.querySelector('.scene-status').textContent.includes('bilayer')")
@@ -518,3 +521,110 @@ def test_nothing_is_said_when_the_programs_of_the_builder_are_there(page, server
     page.wait_for_selector(".scene-canvas canvas")
     page.wait_for_timeout(600)
     assert page.query_selector(".tools-notice:not([hidden])") is None
+
+
+@browser
+def test_a_known_membrane_fills_the_leaflets_and_says_where_it_comes_from(page, server):
+    import httpx
+
+    # the six steps of the panel, each with what it holds now next to its title
+    assert page.eval_on_selector_all(".scene-panel details.step .step-title", "els => els.map(e => e.textContent)") == [
+        "Molecules", "Membrane", "Box and water", "Force field, water and ions", "Simulation protocol", "Check and build"]
+    page.wait_for_function("document.querySelector('[data-step=model] .step-sum').textContent.includes('ff14SB')")
+    assert page.text_content("[data-step=model] .step-sum") == "ff14SB · TIP3P · 0.15 mol/L Na+ Cl-"
+    assert page.text_content("[data-step=membrane] .step-sum") == "POPC 1"
+    # a known membrane is read before it is taken: what was measured, the model, what it leaves out, the article
+    page.select_option("#s-known-membrane", "ecoli_inner")
+    card = page.text_content(".preset-card")
+    assert "PE 79, PG 18, cardiolipin 4 — mol% of phospholipids" in card and "Romantsov 2009, Table 1" in card
+    assert "PG, 18 mol%, and cardiolipin, 4 mol%, as two PG each (18 + 2 × 4)" in card and "Cardiolipin is in neither Lipid21" in card
+    assert page.get_attribute('.preset-card a[href^="https://doi.org/"]', "href") == "https://doi.org/10.1016/j.bbamem.2009.06.010"
+    assert "Staphylococcus aureus" in page.text_content(".preset-missing")
+    page.click('button:has-text("Use this membrane")')
+    page.wait_for_function("document.querySelector('[data-step=membrane] .step-sum').textContent.startsWith('Escherichia coli')")
+    rows = page.eval_on_selector_all('.lipid-editor[data-field="lipids_upper"] .lipid-row', "els => els.map(e => e.dataset.lipid + ' ' + e.querySelector('input').value)")
+    assert rows == ["POPE 79", "POPG 26"]
+    assert "16:0/18:1 PE · neutral" in page.text_content('.lipid-row[data-lipid="POPE"]') and "charge -1" in page.text_content('.lipid-row[data-lipid="POPG"]')
+    page.wait_for_function("document.querySelector('.lipid-row[data-lipid=POPG] .lipid-share').textContent.includes('molecules')")
+    assert page.text_content('.lipid-row[data-lipid="POPG"] .lipid-share').startswith("25 %, about ")
+    assert "The leaflets are those of: Escherichia coli" in page.text_content(".preset-follows")
+    assert any(line.startswith("Net charge of the bilayer: -") for line in page.eval_on_selector_all("ul.estimate li", "els => els.map(e => e.textContent)"))
+    # the server reads the recipe as the person goes: here it has a note, no warning
+    page.wait_for_selector('.build-check [data-advice="note"]')
+    assert "Escherichia coli, inner membrane" in page.text_content('.build-check [data-advice="note"]')
+    assert page.eval_on_selector_all(".build-stages li", "els => els.length") == [4] or page.locator(".build-stages li").count() == 4
+    page.fill("#s-title", "Inner membrane")
+    page.fill("#s-threads", "2")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    build = httpx.get(f"{server}/api/projects/P1/simulations/S1").json()
+    recipe = build["spec"]["recipe"]
+    assert recipe["membrane_preset"] == "ecoli_inner" and recipe["lipids_upper"] == [{"name": "POPE", "ratio": 79.0}, {"name": "POPG", "ratio": 26.0}]
+    assert build["resources"]["num_cpus"] == 2
+    assert page.errors == []
+
+
+@browser
+def test_what_science_advises_against_is_shown_before_the_build(page, server):
+    import httpx
+
+    # every setting says what it is for: a first sentence, the rest on demand
+    page.click('summary:has-text("Force field, water and ions")')
+    help_text = page.locator("#s-force_field").locator("xpath=..").locator(".help")
+    assert help_text.inner_text().startswith("ff14SB is the long-standing AMBER protein force field") and "ff19SB is its successor" not in help_text.inner_text()
+    help_text.locator("button.help-toggle").click()
+    assert "ff19SB is its successor" in help_text.inner_text() and help_text.locator("button.help-toggle").get_attribute("aria-expanded") == "true"
+    assert page.eval_on_selector_all("#s-water option", "els => els.map(e => e.textContent)") == ["TIP3P", "OPC (4 sites)", "OPC3"]
+    page.select_option("#s-force_field", "ff19SB")
+    # a leaflet changed by hand: the ergosterol of Lipid_ext, whose parameters are experimental
+    page.click('.scene-panel button:has-text("Add a lipid") >> nth=0')
+    page.click('.lipid-editor[data-field="lipids_upper"] .lipid-filters button:has-text("sterols")')
+    assert page.eval_on_selector_all('.lipid-editor[data-field="lipids_upper"] .lipid-result', "els => els.map(e => e.dataset.lipid)") == [
+        "CHL1", "CAM", "ERG", "SIT", "STI"]
+    assert "experimental parameters" in page.text_content('.lipid-result[data-lipid="ERG"]')
+    page.click('.lipid-editor[data-field="lipids_upper"] .lipid-result[data-lipid="ERG"]')
+    page.fill("#s-title", "A bilayer with ergosterol")
+    page.click('button:has-text("Build")')
+    # nothing is launched yet: the warnings are shown, and the button says what a second click does
+    page.wait_for_selector('.build-check [data-advice="warning"]')
+    warnings = page.eval_on_selector_all('.build-check [data-advice="warning"]', "els => els.map(e => e.textContent)")
+    assert any(text.startswith("ff19SB with TIP3P water") for text in warnings) and any(text.startswith("ERG: parameters from Lipid_ext") for text in warnings)
+    assert page.text_content(".scene-panel button.primary") == "Build anyway" and "/scene" in page.evaluate("location.hash")
+    assert httpx.get(f"{server}/api/projects/P1").json()["status_counts"] == {}
+    # a change of the recipe is read again
+    page.select_option("#s-force_field", "ff14SB")
+    page.wait_for_function("document.querySelector('.scene-panel button.primary').textContent === 'Build'")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("document.querySelector('.scene-panel button.primary').textContent === 'Build anyway'")
+    assert len(page.eval_on_selector_all('.build-check [data-advice="warning"]', "els => els.map(e => e.textContent)")) == 1
+    page.click('button:has-text("Build anyway")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    recipe = httpx.get(f"{server}/api/projects/P1/simulations/S1").json()["spec"]["recipe"]
+    assert recipe["force_field"] == "ff14SB" and recipe["scene"]["lipid_ext"] == ["ERG"] and recipe["membrane_preset"] == ""
+    assert page.errors == []
+
+
+@browser
+def test_the_wizard_describes_its_settings_and_checks_the_recipe(page, server):
+    page.goto(f"{server}/#/projects/P1/build")
+    page.wait_for_selector("#b-file")
+    # each setting says what it is for, and the choices have names a person reads
+    assert page.eval_on_selector_all("#b-thermostat option", "els => els.map(e => e.textContent)") == ["V-rescale", "Nose-Hoover"]
+    assert page.eval_on_selector_all("#b-box_type option", "els => els.map(e => e.textContent)")[0] == "Rhombic dodecahedron"
+    assert page.locator("#b-box_distance").locator("xpath=..").locator(".help").inner_text().startswith("Water between the protein and the edge of the box.")
+    page.set_input_files("#b-file", str(VILLIN))
+    # the server reads the recipe as the person goes
+    page.wait_for_selector('.build-check [data-advice="none"]')
+    assert page.locator(".build-stages li").count() == 6
+    page.select_option("#b-barostat", "parrinello-rahman")
+    page.wait_for_selector('.build-check [data-advice="none"]')
+    assert page.errors == []
+    # how mdrun uses the machine is chosen when a simulation is created, each setting described
+    page.goto(f"{server}/#/projects/P1")
+    page.click('button:has-text("New simulation")')
+    page.wait_for_function("document.querySelectorAll('#ns-mdrun option').length > 1")
+    # the lane of the tests has no GPU: the settings are those of a run on the CPU
+    assert page.eval_on_selector_all("#ns-mdrun option", "els => els.map(e => e.textContent)")[:2] == ["As the lane is set", "One rank, all the threads"]
+    page.eval_on_selector("#ns-mdrun", "el => { el.value = 'one_rank'; el.dispatchEvent(new Event('change')); }")
+    assert "One process with all its threads" in page.text_content("#ns-mdrun ~ .help") and "(mdrun -ntmpi 1 -ntomp " in page.text_content("#ns-mdrun ~ .help")
+    assert page.errors == []

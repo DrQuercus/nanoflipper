@@ -391,3 +391,51 @@ i.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; fl
 
 .tools-notice ul { margin: 6px 0; padding-left: 20px; }
 .tools-notice .small { margin-top: 3px; }
+
+/* ---- recipes: descriptions, lipids, known membranes, steps of the editor */
+.help .help-toggle { font-size: 11.5px; padding: 0; }
+.alert.good { border-color: var(--st-good); }
+.lipid-rows { display: flex; flex-direction: column; gap: 6px; }
+.lipid-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 78px auto; gap: 8px; align-items: center; }
+.lipid-row:not(:has(.key)) { grid-template-columns: minmax(0, 1fr) 78px auto; }
+.lipid-name { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.lipid-name .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lipid-share { font-variant-numeric: tabular-nums; }
+.lipid-picker { border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
+.lipid-picker[hidden] { display: none; }
+.lipid-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.lipid-filters .btn[aria-pressed="true"] { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); }
+.lipid-results { max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; }
+.lipid-result { display: flex; gap: 8px; align-items: baseline; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: none; padding: 5px 8px; cursor: pointer; color: inherit; font: inherit; }
+.lipid-result:last-child { border-bottom: 0; }
+.lipid-result:hover:not(:disabled), .lipid-result:focus-visible { background: var(--accent-wash); }
+.lipid-result:disabled { opacity: .55; cursor: default; }
+.lipid-result b { min-width: 46px; }
+.preset-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); font-size: 12.5px; margin-top: 4px; }
+.preset-card[hidden] { display: none; }
+.preset-summary { color: var(--ink-1); }
+.preset-head { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); font-weight: 600; margin: 10px 0 3px; }
+.preset-sub { font-size: 11.5px; color: var(--ink-2); font-weight: 600; margin-top: 4px; }
+.preset-list { margin: 0; padding-left: 16px; color: var(--ink-2); }
+.preset-list li { margin-bottom: 3px; }
+.preset-table { border-collapse: collapse; width: 100%; }
+.preset-table td { padding: 1px 8px 1px 0; vertical-align: top; }
+.preset-table td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.preset-missing { font-size: 12px; margin-top: 6px; }
+.preset-missing summary { cursor: pointer; color: var(--ink-2); }
+.preset-follows { font-size: 12px; color: var(--ink-2); margin: 0 0 8px; }
+.step > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+.step > summary::-webkit-details-marker { display: none; }
+.step > summary::after { content: "▸"; color: var(--ink-3); margin-left: auto; font-size: 11px; }
+.step[open] > summary::after { content: "▾"; }
+.step-n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-wash);
+  color: var(--accent-strong); font-size: 11.5px; font-weight: 700; flex-shrink: 0; align-self: center; }
+.step-title { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.step-sum { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.step[open] > summary { margin-bottom: 10px; }
+.step-intro { font-size: 12px; color: var(--ink-3); margin: -4px 0 10px; }
+.build-check { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.build-check .alert { margin: 0; }
+.build-stages ol { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2); }
+.preset-card > summary { cursor: pointer; color: var(--ink-2); font-weight: 600; }
+.preset-card[open] > summary { margin-bottom: 8px; }

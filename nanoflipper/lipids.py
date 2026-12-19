@@ -50,7 +50,7 @@ def amber() -> dict[str, dict[str, Any]]:
         out[entry["name"]] = {
             "name": entry["name"], "full_name": entry["full_name"], "class": entry["class"], "head": entry["head"],
             "head_name": HEAD_NAMES.get(entry["head"] or "", ""), "tails": entry["tails"], "chains": chains, "short": short,
-            "charge": entry["charge"], "area_nm2": round(entry["area_ff"] / 100, 3),
+            "charge": entry["charge"], "atoms": entry["atoms"], "area_nm2": round(entry["area_ff"] / 100, 3),
             "area_exp_nm2": round(entry["area_exp"] / 100, 3) if entry["area_exp"] else None,
             "experimental": experimental, "note": EXPERIMENTAL if experimental else ""}
     return out
@@ -96,7 +96,7 @@ def read_martini(text: str) -> dict[str, dict[str, Any]]:
         out[name] = {"name": name, "full_name": title, "short": title, "class": "glycerophospholipid" if head else "other", "head": head,
                      "head_name": HEAD_NAMES.get(head or "", ""), "tails": [], "chains": title.rsplit(" ", 1)[0] if head else "",
                      "description": " ".join(text_lines), "charge": int(float(charge.group(1))) if charge else MARTINI_HEADS.get(head or ""),
-                     "area_nm2": None, "area_exp_nm2": None, "experimental": False, "note": ""}
+                     "atoms": None, "area_nm2": None, "area_exp_nm2": None, "experimental": False, "note": ""}
     return out
 
 

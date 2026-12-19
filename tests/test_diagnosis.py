@@ -138,3 +138,35 @@ def test_the_check_command_lists_what_each_builder_misses(tmp_path, fakes, capsy
     assert "All-atom scene: available\n        on local: NOT FOUND: tleap-that-is-not-there\n            AmberTools must be in the PATH of the build jobs" in out
     assert "Protein in water: available\n        on local: its tools are there (gmx)" in out
     assert not (tmp_path / "projects").exists()                           # a check creates nothing
+
+
+def test_a_minimization_that_cannot_start_stops_the_simulation_with_the_reason(make_manager, inputs, monkeypatch):
+    """Seen with a real crowded bilayer packed in haste: an infinite force, a minimization that "converged" in 15
+    steps without moving, and the crash of the step after it."""
+    monkeypatch.setenv("FAKE_GMX_OVERLAP", "step1_em")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    manager.queue(sim["project_uid"], sim["uid"])
+    done = run_until(manager, sim["project_uid"], sim["uid"], ("completed", "failed"))
+    assert done["status"] == "failed"
+    assert done["error"].startswith("The job failed in step step1_em: The minimization step1_em could not start: GROMACS finds an infinite force")
+    assert [step["state"] for step in done["steps"]] == ["failed", "pending", "pending"]
+    assert "Maximum force     =            inf on atom 21461" in manager.log_tail(sim["project_uid"], sim["uid"])["text"]
+
+
+def test_a_build_whose_atoms_overlap_is_not_given_out(make_app, amber_calls, monkeypatch):
+    client = make_app(builder={"ambertools": True, "amber_python": "amber-python"})
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    recipe = {"objects": [], "box_x": 5, "box_y": 5}
+    # the forces of the system are computed once at the end of a build
+    assert client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True, "recipe": recipe}).status_code == 200
+    assert run_until(manager, "P1", "S1", ("completed", "failed"))["status"] == "completed"
+    assert "Maximum force     =  1.2178031e+16 on atom 4396" in manager.log_tail("P1", "S1", 40_000)["text"]
+    monkeypatch.setenv("FAKE_GMX_OVERLAP", "1")
+    assert client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True, "recipe": recipe}).status_code == 200
+    done = run_until(manager, "P1", "S2", ("completed", "failed"))
+    assert done["status"] == "failed" and done["error"].startswith(
+        "The job failed in step check: Atoms are on top of each other in the system that was built: GROMACS finds an infinite force")
+    assert "build again with the packing effort on standard or thorough" in done["error"]
+    assert client.get("/api/projects/P1/simulations/S2").json()["built"] is None

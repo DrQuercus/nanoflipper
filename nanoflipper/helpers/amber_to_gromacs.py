@@ -72,6 +72,46 @@ def restraints(top, ligands=()):
     return "".join(out), counts
 
 
+def exact_charges(top, tolerance=1e-3):
+    """The topology with the total charge of each molecule type brought to a whole number, and what was changed.
+
+    The charges of an AMBER topology come back from its file with rounding in their last digits: each lipid is a
+    whole charge to within a millionth of an electron, and a few hundred lipids add up to more than the 0.0001 e
+    beyond which grompp refuses a system as charged under PME. The remainder of each molecule type, as its charges
+    are written, is taken from its atom of largest charge: a change of about a millionth of an electron on one atom.
+    A molecule type whose total is farther than ``tolerance`` from a whole number is left as it is: that is not
+    rounding, and grompp says so."""
+    from decimal import Decimal
+
+    parts = re.split(r"(?m)^(?=\[ *moleculetype *\])", top)
+    changed = []
+    for index, block in enumerate(parts):
+        if index == 0:
+            continue
+        atoms = re.search(r"(?ms)^\[ *atoms *\]\n(.*?)(?=^\[|\Z)", block)
+        if not atoms:
+            continue
+        lines = atoms.group(1).split("\n")
+        rows = []       # (line number, the text before the charge, the charge, the text after it)
+        for number, line in enumerate(lines):
+            found = re.match(r"(\s*\d+\s+\S+\s+\d+\s+\S+\s+\S+\s+\d+\s+)([-+]?\d+\.\d+)(\s.*|$)", line)
+            if found:
+                rows.append((number, found.group(1), Decimal(found.group(2)), found.group(3)))
+        if not rows:
+            continue
+        total = sum(row[2] for row in rows)
+        remainder = total - total.to_integral_value()
+        if remainder == 0 or abs(remainder) > Decimal(str(tolerance)):
+            continue
+        number, before, charge, after = max(rows, key=lambda row: abs(row[2]))
+        digits = max(8, -charge.as_tuple().exponent)
+        lines[number] = f"{before}{charge - remainder:.{digits}f}{after}"
+        name = re.search(r"(?m)^\[ *moleculetype *\]\n(?:;.*\n)*\s*(\S+)", block)
+        changed.append((name.group(1) if name else "?", float(remainder)))
+        parts[index] = block[:atoms.start(1)] + "\n".join(lines) + block[atoms.end(1):]
+    return "".join(parts), changed
+
+
 def groups(residue_names, ligands=()):
     """Index groups from the residue name of each atom, in order: the whole system, then the groups that exist."""
     found = {"System": list(range(1, len(residue_names) + 1)), "Protein": [], "Membrane": [], "Solvent": []}
@@ -118,6 +158,7 @@ def main():
     system.save("topol.raw.top", overwrite=True)
     with open("topol.raw.top") as source:
         top, counts = restraints(source.read(), ligands)
+    top, rounded = exact_charges(top)
     with open("topol.top", "w") as target:
         target.write(top)
     found = groups([atom.residue.name for atom in system.atoms], ligands)
@@ -125,6 +166,9 @@ def main():
         target.write(index_text(found))
     box = ", ".join(f"{length / 10:.2f}" for length in system.box[:3]) if system.box is not None else "none"
     print(f"{len(system.atoms)} atoms, {len(system.residues)} residues, box {box} nm, net charge {charge:+.3f}")
+    if rounded:
+        print(f"charges: the total of {len(rounded)} molecule type(s) was off a whole number by the rounding of the AMBER file "
+              f"(at most {max(abs(off) for _, off in rounded):.1e} e each): the remainder was taken from one atom of each")
     print("groups: " + ", ".join(f"{name} {len(numbers)}" for name, numbers in found.items()))
     print(f"disulfide bridges: {bridges}; restraints under -DPOSRES: {counts['backbone']} backbone atoms, "
           f"{counts['side chains']} side-chain atoms, {counts['small molecules']} atoms of small molecules, {counts['lipids']} kind(s) of lipid")

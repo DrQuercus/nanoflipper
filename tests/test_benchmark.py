@@ -230,3 +230,35 @@ def test_gromacs_is_benchmarked_on_a_toy_bilayer(tmp_path):
         for running in manager.db.list_simulations(statuses=("launched", "running")):
             manager.lanes[running["lane"]].kill(running)
         manager.db.close()
+
+
+def test_a_simulation_is_created_with_a_setting_of_mdrun_chosen_by_hand(make_app, inputs):
+    client = make_app()
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Runs"})
+    # what a person may choose, for the resources asked: each setting says what it is for
+    offered = client.get("/api/mdrun-settings", params={"num_gpus": 1, "num_cpus": 8}).json()
+    assert [one["name"] for one in offered] == ["", "gpu_all", "update_cpu", "bonded_cpu", "pme_cpu", "few_threads"]
+    assert offered[0]["title"] == "As the lane is set" and all(one["help"] for one in offered)
+    assert offered[1]["flags"] == "-ntmpi 1 -nb gpu -pme gpu -bonded gpu -update gpu" and offered[5]["threads"] == 2
+    assert [one["name"] for one in client.get("/api/mdrun-settings", params={"num_gpus": 0, "num_cpus": 8}).json()] == [
+        "", "one_rank", "two_ranks", "four_ranks"]
+    body = {"title": "All on the GPU", "input_dir": str(inputs), "resources": {"num_gpus": 1, "num_cpus": 8}, "mdrun": "gpu_all"}
+    made = client.post("/api/projects/P1/simulations", json=body)
+    assert made.status_code == 200, made.text
+    assert made.json()["tuning"] == {"flags": "-ntmpi 1 -nb gpu -pme gpu -bonded gpu -update gpu", "threads": 8, "variant": "gpu_all",
+                                     "chosen": True}
+    script = jobscript.render(manager.simulation("P1", "S1"), manager.sim_dir(manager.project("P1"), "S1"),
+                              manager.config.lane(made.json()["lane"]), made.json()["resources"])
+    assert "NF_MDRUN_FLAGS=(-cpt 5 -ntmpi 1 -nb gpu -pme gpu -bonded gpu -update gpu)" in script and "NF_THREADS=8\n" in script
+    text, failed = call(client, "get_simulation", {"simulation": "P1/S1"})
+    assert not failed and "mdrun settings chosen by hand (gpu_all)" in text and "not measured" in text
+    # a setting that these resources do not have is refused, with the ones they have
+    refused = client.post("/api/projects/P1/simulations", json={**body, "resources": {"num_gpus": 0, "num_cpus": 8}})
+    assert refused.status_code == 400 and "'gpu_all' is not a setting for these resources" in refused.json()["detail"] and "one_rank" in refused.json()["detail"]
+    plain = client.post("/api/projects/P1/simulations", json={**body, "mdrun": ""}).json()
+    assert plain["tuning"] is None
+    text, failed = call(client, "create_simulation", {"project": "P1", "title": "By an agent", "input_dir": str(inputs), "num_gpus": 1,
+                                                      "num_cpus": 4, "mdrun": "pme_cpu"})
+    assert not failed, text
+    assert manager.simulation("P1", "S3")["spec"]["tuning"]["variant"] == "pme_cpu"

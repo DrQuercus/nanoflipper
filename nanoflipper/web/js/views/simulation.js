@@ -204,7 +204,8 @@ export async function mount(ctx, puid, suid) {
         ['Benchmarks', (sim.benchmarks || []).length ? h('span', {}, sim.benchmarks.flatMap((one, index) => [index ? ' · ' : '',
           h('a', { href: `#/projects/${puid}/${one.uid}` }, one.uid), ` ${one.step} on ${one.lane} (${one.status})`])) : ''],
         ['mdrun settings', sim.tuning ? h('span', {}, h('span', { class: 'mono' }, `${sim.tuning.flags} -ntomp ${sim.tuning.threads}`),
-          ` · ${fmtNumber(sim.tuning.ns_per_day)} ns/day in the benchmark `, h('a', { href: `#/projects/${puid}/${sim.tuning.benchmark}` }, sim.tuning.benchmark)) : ''],
+          sim.tuning.chosen ? ' · chosen by hand, not measured: Benchmark tells whether another is faster'
+            : [` · ${fmtNumber(sim.tuning.ns_per_day)} ns/day in the benchmark `, h('a', { href: `#/projects/${puid}/${sim.tuning.benchmark}` }, sim.tuning.benchmark)]) : ''],
         [sim.replica_of ? 'Replica of' : 'Replicas', (sim.replicas || []).length ? h('span', {}, sim.replicas.flatMap((one, index) => [index ? ' · ' : '',
           h('a', { href: `#/projects/${puid}/${one.uid}`, title: one.title }, one.uid),
           one.uid === sim.replica_of ? ' (the first run' : ' (', `${one.uid === sim.replica_of ? ', ' : ''}${STATUS_LABELS[one.status] || one.status})`])) : ''],

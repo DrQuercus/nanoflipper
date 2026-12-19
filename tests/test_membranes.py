@@ -179,14 +179,24 @@ def test_the_membranes_are_listed_for_people_and_for_agents(make_app, amber_call
     assert "POPG: PG, 18 mol%, and cardiolipin, 4 mol%, as two PG each (18 + 2 × 4)" in text
     assert "PMID 19539601, https://doi.org/10.1016/j.bbamem.2009.06.010" in text and "Staphylococcus aureus: Its phospholipids were measured" in text
     assert "membrane_preset" in call(client, "list_builders")[0]
-    # an agent builds from the name alone
+    # an agent reads the recipe before building: nothing is created, and the advice of the server is told
     client.post("/api/projects", json={"title": "Scenes"})
+    asked = {"project": "P1", "builder": "all_atom_scene", "title": "Inner membrane", "check_only": True,
+             "recipe": {"objects": [], "box_x": 6, "box_y": 6, "membrane_preset": "ecoli_inner", "force_field": "ff19SB"}}
+    text, failed = call(client, "create_build", asked)
+    assert not failed and text.startswith("Nothing was created. The build would run 4 stages:") and "WARNING: ff19SB with TIP3P water" in text
+    assert "The membrane is the model \"Escherichia coli, inner membrane (exponential growth)\"" in text and "    - Cardiolipin is in neither Lipid21" in text
+    assert client.get("/api/projects/P1").json()["status_counts"] == {}
+    text, failed = call(client, "create_build", {**asked, "check_only": False, "queue": False, "recipe": {"objects": [], "box_x": 6, "box_y": 6}})
+    assert not failed and "Created the build P1/S1" in text and "The server has no warning for this recipe." in text
+    # an agent builds from the name alone
     made = client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "Inner membrane", "queue": True,
                                                         "recipe": {"objects": [], "box_x": 6, "box_y": 6, "membrane_preset": "ecoli_inner"}})
     assert made.status_code == 200, made.text
-    done = run_until(client.app.state.manager, "P1", "S1", ("completed", "failed"))
+    uid = made.json()["uid"]
+    done = run_until(client.app.state.manager, "P1", uid, ("completed", "failed"))
     assert done["status"] == "completed", done["error"]
-    log = client.app.state.manager.log_tail("P1", "S1", 40_000)["text"]
+    log = client.app.state.manager.log_tail("P1", uid, 40_000)["text"]
     assert "Membrane: Escherichia coli, inner membrane (exponential growth)" in log and "model: Cardiolipin is in neither Lipid21" in log
     assert "source: Romantsov T, Guan Z, Wood JM (2009) Cardiolipin and the osmotic stress responses of bacteria." in log
     assert "POPE:POPG" in Path(made.json()["folder"], "job.sh").read_text()

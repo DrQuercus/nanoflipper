@@ -20,7 +20,8 @@
    "charge": -1,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "AHPC",
@@ -40,7 +41,8 @@
    "charge": 0,
    "area_ff": 80.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "AHPE",
@@ -60,7 +62,8 @@
    "charge": 0,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "AHPG",
@@ -80,7 +83,8 @@
    "charge": -1,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "AHPS",
@@ -100,7 +104,8 @@
    "charge": -1,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "ALPA",
@@ -120,7 +125,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 104
   },
   {
    "name": "ALPC",
@@ -140,7 +146,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "ALPE",
@@ -160,7 +167,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 113
   },
   {
    "name": "ALPG",
@@ -180,7 +188,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "ALPS",
@@ -200,7 +209,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "AMPA",
@@ -220,7 +230,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 110
   },
   {
    "name": "AMPC",
@@ -240,7 +251,8 @@
    "charge": 0,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 128
   },
   {
    "name": "AMPE",
@@ -260,7 +272,8 @@
    "charge": 0,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 119
   },
   {
    "name": "AMPG",
@@ -280,7 +293,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "AMPS",
@@ -300,7 +314,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "AOPA",
@@ -320,7 +335,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 120
   },
   {
    "name": "AOPC",
@@ -340,7 +356,8 @@
    "charge": 0,
    "area_ff": 78.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 138
   },
   {
    "name": "AOPE",
@@ -360,7 +377,8 @@
    "charge": 0,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "AOPG",
@@ -380,7 +398,8 @@
    "charge": -1,
    "area_ff": 73.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "AOPS",
@@ -400,7 +419,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "APPA",
@@ -420,7 +440,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 116
   },
   {
    "name": "APPC",
@@ -440,7 +461,8 @@
    "charge": 0,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 134
   },
   {
    "name": "APPE",
@@ -460,7 +482,8 @@
    "charge": 0,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 125
   },
   {
    "name": "APPG",
@@ -480,7 +503,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "APPS",
@@ -500,7 +524,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "ASPA",
@@ -520,7 +545,8 @@
    "charge": -1,
    "area_ff": 59.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "ASPC",
@@ -540,7 +566,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "ASPE",
@@ -560,7 +587,8 @@
    "charge": 0,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "ASPG",
@@ -580,7 +608,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "ASPS",
@@ -600,7 +629,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "DAPA",
@@ -620,7 +650,8 @@
    "charge": -1,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 120
   },
   {
    "name": "DAPC",
@@ -640,7 +671,8 @@
    "charge": 0,
    "area_ff": 81.0,
    "area_exp": 73.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 138
   },
   {
    "name": "DAPE",
@@ -660,7 +692,8 @@
    "charge": 0,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "DAPG",
@@ -680,7 +713,8 @@
    "charge": -1,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "DAPS",
@@ -700,7 +734,8 @@
    "charge": -1,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "DHPA",
@@ -720,7 +755,8 @@
    "charge": -1,
    "area_ff": 73.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "DHPC",
@@ -740,7 +776,8 @@
    "charge": 0,
    "area_ff": 81.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 142
   },
   {
    "name": "DHPE",
@@ -760,7 +797,8 @@
    "charge": 0,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "DHPG",
@@ -780,7 +818,8 @@
    "charge": -1,
    "area_ff": 78.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "DHPS",
@@ -800,7 +839,8 @@
    "charge": -1,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "DLPA",
@@ -820,7 +860,8 @@
    "charge": -1,
    "area_ff": 54.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 88
   },
   {
    "name": "DLPC",
@@ -840,7 +881,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": 63.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "DLPE",
@@ -860,7 +902,8 @@
    "charge": 0,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 97
   },
   {
    "name": "DLPG",
@@ -880,7 +923,8 @@
    "charge": -1,
    "area_ff": 62.0,
    "area_exp": 66.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 99
   },
   {
    "name": "DLPS",
@@ -900,7 +944,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 99
   },
   {
    "name": "DMPA",
@@ -920,7 +965,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 100
   },
   {
    "name": "DMPC",
@@ -940,7 +986,8 @@
    "charge": 0,
    "area_ff": 65.0,
    "area_exp": 60.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "DMPE",
@@ -960,7 +1007,8 @@
    "charge": 0,
    "area_ff": 54.0,
    "area_exp": 63.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 109
   },
   {
    "name": "DMPG",
@@ -980,7 +1028,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": 65.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "DMPS",
@@ -1000,7 +1049,8 @@
    "charge": -1,
    "area_ff": 59.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "DOPA",
@@ -1020,7 +1070,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 120
   },
   {
    "name": "DOPC",
@@ -1040,7 +1091,8 @@
    "charge": 0,
    "area_ff": 70.0,
    "area_exp": 67.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 138
   },
   {
    "name": "DOPE",
@@ -1060,7 +1112,8 @@
    "charge": 0,
    "area_ff": 63.0,
    "area_exp": 65.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "DOPG",
@@ -1080,7 +1133,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": 71.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "DOPS",
@@ -1100,7 +1154,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": 54.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "DPPA",
@@ -1120,7 +1175,8 @@
    "charge": -1,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "DPPC",
@@ -1140,7 +1196,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": 63.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 130
   },
   {
    "name": "DPPE",
@@ -1160,7 +1217,8 @@
    "charge": 0,
    "area_ff": 47.0,
    "area_exp": 61.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "DPPG",
@@ -1180,7 +1238,8 @@
    "charge": -1,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "DPPS",
@@ -1200,7 +1259,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "DSPA",
@@ -1220,7 +1280,8 @@
    "charge": -1,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "DSPC",
@@ -1240,7 +1301,8 @@
    "charge": 0,
    "area_ff": 63.0,
    "area_exp": 66.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 142
   },
   {
    "name": "DSPE",
@@ -1260,7 +1322,8 @@
    "charge": 0,
    "area_ff": 50.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "DSPG",
@@ -1280,7 +1343,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "DSPS",
@@ -1300,7 +1364,8 @@
    "charge": -1,
    "area_ff": 50.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "HAPA",
@@ -1320,7 +1385,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "HAPC",
@@ -1340,7 +1406,8 @@
    "charge": 0,
    "area_ff": 77.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "HAPE",
@@ -1360,7 +1427,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "HAPG",
@@ -1380,7 +1448,8 @@
    "charge": -1,
    "area_ff": 82.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "HAPS",
@@ -1400,7 +1469,8 @@
    "charge": -1,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "HLPA",
@@ -1420,7 +1490,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "HLPC",
@@ -1440,7 +1511,8 @@
    "charge": 0,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "HLPE",
@@ -1460,7 +1532,8 @@
    "charge": 0,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "HLPG",
@@ -1480,7 +1553,8 @@
    "charge": -1,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "HLPS",
@@ -1500,7 +1574,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "HMPA",
@@ -1520,7 +1595,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "HMPC",
@@ -1540,7 +1616,8 @@
    "charge": 0,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 130
   },
   {
    "name": "HMPE",
@@ -1560,7 +1637,8 @@
    "charge": 0,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "HMPG",
@@ -1580,7 +1658,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "HMPS",
@@ -1600,7 +1679,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "HOPA",
@@ -1620,7 +1700,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "HOPC",
@@ -1640,7 +1721,8 @@
    "charge": 0,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "HOPE",
@@ -1660,7 +1742,8 @@
    "charge": 0,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "HOPG",
@@ -1680,7 +1763,8 @@
    "charge": -1,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "HOPS",
@@ -1700,7 +1784,8 @@
    "charge": -1,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "HPPA",
@@ -1720,7 +1805,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "HPPC",
@@ -1740,7 +1826,8 @@
    "charge": 0,
    "area_ff": 73.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 136
   },
   {
    "name": "HPPE",
@@ -1760,7 +1847,8 @@
    "charge": 0,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "HPPG",
@@ -1780,7 +1868,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "HPPS",
@@ -1800,7 +1889,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "HSPA",
@@ -1820,7 +1910,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "HSPC",
@@ -1840,7 +1931,8 @@
    "charge": 0,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 142
   },
   {
    "name": "HSPE",
@@ -1860,7 +1952,8 @@
    "charge": 0,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "HSPG",
@@ -1880,7 +1973,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "HSPS",
@@ -1900,7 +1994,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "LAPA",
@@ -1920,7 +2015,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 104
   },
   {
    "name": "LAPC",
@@ -1940,7 +2036,8 @@
    "charge": 0,
    "area_ff": 78.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "LAPE",
@@ -1960,7 +2057,8 @@
    "charge": 0,
    "area_ff": 59.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 113
   },
   {
    "name": "LAPG",
@@ -1980,7 +2078,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LAPS",
@@ -2000,7 +2099,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LHPA",
@@ -2020,7 +2120,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "LHPC",
@@ -2040,7 +2141,8 @@
    "charge": 0,
    "area_ff": 77.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "LHPE",
@@ -2060,7 +2162,8 @@
    "charge": 0,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LHPG",
@@ -2080,7 +2183,8 @@
    "charge": -1,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "LHPS",
@@ -2100,7 +2204,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "LMPA",
@@ -2120,7 +2225,8 @@
    "charge": -1,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 94
   },
   {
    "name": "LMPC",
@@ -2140,7 +2246,8 @@
    "charge": 0,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "LMPE",
@@ -2160,7 +2267,8 @@
    "charge": 0,
    "area_ff": 52.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 103
   },
   {
    "name": "LMPG",
@@ -2180,7 +2288,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 105
   },
   {
    "name": "LMPS",
@@ -2200,7 +2309,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 105
   },
   {
    "name": "LOPA",
@@ -2220,7 +2330,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 104
   },
   {
    "name": "LOPC",
@@ -2240,7 +2351,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "LOPE",
@@ -2260,7 +2372,8 @@
    "charge": 0,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 113
   },
   {
    "name": "LOPG",
@@ -2280,7 +2393,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LOPS",
@@ -2300,7 +2414,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LPPA",
@@ -2320,7 +2435,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 100
   },
   {
    "name": "LPPC",
@@ -2340,7 +2456,8 @@
    "charge": 0,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "LPPE",
@@ -2360,7 +2477,8 @@
    "charge": 0,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 109
   },
   {
    "name": "LPPG",
@@ -2380,7 +2498,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "LPPS",
@@ -2400,7 +2519,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "LSPA",
@@ -2420,7 +2540,8 @@
    "charge": -1,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "LSPC",
@@ -2440,7 +2561,8 @@
    "charge": 0,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "LSPE",
@@ -2460,7 +2582,8 @@
    "charge": 0,
    "area_ff": 53.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "LSPG",
@@ -2480,7 +2603,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "LSPS",
@@ -2500,7 +2624,8 @@
    "charge": -1,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "MAPA",
@@ -2520,7 +2645,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 110
   },
   {
    "name": "MAPC",
@@ -2540,7 +2666,8 @@
    "charge": 0,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 128
   },
   {
    "name": "MAPE",
@@ -2560,7 +2687,8 @@
    "charge": 0,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 119
   },
   {
    "name": "MAPG",
@@ -2580,7 +2708,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MAPS",
@@ -2600,7 +2729,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MHPA",
@@ -2620,7 +2750,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "MHPC",
@@ -2640,7 +2771,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 130
   },
   {
    "name": "MHPE",
@@ -2660,7 +2792,8 @@
    "charge": 0,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MHPG",
@@ -2680,7 +2813,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "MHPS",
@@ -2700,7 +2834,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "MLPA",
@@ -2720,7 +2855,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 94
   },
   {
    "name": "MLPC",
@@ -2740,7 +2876,8 @@
    "charge": 0,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "MLPE",
@@ -2760,7 +2897,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 103
   },
   {
    "name": "MLPG",
@@ -2780,7 +2918,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 105
   },
   {
    "name": "MLPS",
@@ -2800,7 +2939,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 105
   },
   {
    "name": "MOPA",
@@ -2820,7 +2960,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 110
   },
   {
    "name": "MOPC",
@@ -2840,7 +2981,8 @@
    "charge": 0,
    "area_ff": 73.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 128
   },
   {
    "name": "MOPE",
@@ -2860,7 +3002,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 119
   },
   {
    "name": "MOPG",
@@ -2880,7 +3023,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MOPS",
@@ -2900,7 +3044,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MPPA",
@@ -2920,7 +3065,8 @@
    "charge": -1,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "MPPC",
@@ -2940,7 +3086,8 @@
    "charge": 0,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "MPPE",
@@ -2960,7 +3107,8 @@
    "charge": 0,
    "area_ff": 51.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "MPPG",
@@ -2980,7 +3128,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "MPPS",
@@ -3000,7 +3149,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "MSPA",
@@ -3020,7 +3170,8 @@
    "charge": -1,
    "area_ff": 50.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "MSPC",
@@ -3040,7 +3191,8 @@
    "charge": 0,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 130
   },
   {
    "name": "MSPE",
@@ -3060,7 +3212,8 @@
    "charge": 0,
    "area_ff": 49.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "MSPG",
@@ -3080,7 +3233,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "MSPS",
@@ -3100,7 +3254,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "OAPA",
@@ -3120,7 +3275,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 120
   },
   {
    "name": "OAPC",
@@ -3140,7 +3296,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 138
   },
   {
    "name": "OAPE",
@@ -3160,7 +3317,8 @@
    "charge": 0,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "OAPG",
@@ -3180,7 +3338,8 @@
    "charge": -1,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "OAPS",
@@ -3200,7 +3359,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "OHPA",
@@ -3220,7 +3380,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "OHPC",
@@ -3240,7 +3401,8 @@
    "charge": 0,
    "area_ff": 76.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "OHPE",
@@ -3260,7 +3422,8 @@
    "charge": 0,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "OHPG",
@@ -3280,7 +3443,8 @@
    "charge": -1,
    "area_ff": 71.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "OHPS",
@@ -3300,7 +3464,8 @@
    "charge": -1,
    "area_ff": 73.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "OLPA",
@@ -3320,7 +3485,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 104
   },
   {
    "name": "OLPC",
@@ -3340,7 +3506,8 @@
    "charge": 0,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "OLPE",
@@ -3360,7 +3527,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 113
   },
   {
    "name": "OLPG",
@@ -3380,7 +3548,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "OLPS",
@@ -3400,7 +3569,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "OMPA",
@@ -3420,7 +3590,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 110
   },
   {
    "name": "OMPC",
@@ -3440,7 +3611,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 128
   },
   {
    "name": "OMPE",
@@ -3460,7 +3632,8 @@
    "charge": 0,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 119
   },
   {
    "name": "OMPG",
@@ -3480,7 +3653,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "OMPS",
@@ -3500,7 +3674,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "OPPA",
@@ -3520,7 +3695,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 116
   },
   {
    "name": "OPPC",
@@ -3540,7 +3716,8 @@
    "charge": 0,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 134
   },
   {
    "name": "OPPE",
@@ -3560,7 +3737,8 @@
    "charge": 0,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 125
   },
   {
    "name": "OPPG",
@@ -3580,7 +3758,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "OPPS",
@@ -3600,7 +3779,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "OSPA",
@@ -3620,7 +3800,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "OSPC",
@@ -3640,7 +3821,8 @@
    "charge": 0,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "OSPE",
@@ -3660,7 +3842,8 @@
    "charge": 0,
    "area_ff": 47.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "OSPG",
@@ -3680,7 +3863,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "OSPS",
@@ -3700,7 +3884,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "PAPA",
@@ -3720,7 +3905,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 116
   },
   {
    "name": "PAPC",
@@ -3740,7 +3926,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 134
   },
   {
    "name": "PAPE",
@@ -3760,7 +3947,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 125
   },
   {
    "name": "PAPG",
@@ -3780,7 +3968,8 @@
    "charge": -1,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "PAPS",
@@ -3800,7 +3989,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "PHPA",
@@ -3820,7 +4010,8 @@
    "charge": -1,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "PHPC",
@@ -3840,7 +4031,8 @@
    "charge": 0,
    "area_ff": 72.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 136
   },
   {
    "name": "PHPE",
@@ -3860,7 +4052,8 @@
    "charge": 0,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "PHPG",
@@ -3880,7 +4073,8 @@
    "charge": -1,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "PHPS",
@@ -3900,7 +4094,8 @@
    "charge": -1,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "PLPA",
@@ -3920,7 +4115,8 @@
    "charge": -1,
    "area_ff": 59.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 100
   },
   {
    "name": "PLPC",
@@ -3940,7 +4136,8 @@
    "charge": 0,
    "area_ff": 67.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "PLPE",
@@ -3960,7 +4157,8 @@
    "charge": 0,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 109
   },
   {
    "name": "PLPG",
@@ -3980,7 +4178,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "PLPS",
@@ -4000,7 +4199,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 111
   },
   {
    "name": "PMPA",
@@ -4020,7 +4220,8 @@
    "charge": -1,
    "area_ff": 57.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "PMPC",
@@ -4040,7 +4241,8 @@
    "charge": 0,
    "area_ff": 69.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "PMPE",
@@ -4060,7 +4262,8 @@
    "charge": 0,
    "area_ff": 49.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "PMPG",
@@ -4080,7 +4283,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "PMPS",
@@ -4100,7 +4304,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "POPA",
@@ -4120,7 +4325,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 116
   },
   {
    "name": "POPC",
@@ -4140,7 +4346,8 @@
    "charge": 0,
    "area_ff": 67.0,
    "area_exp": 64.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 134
   },
   {
    "name": "POPE",
@@ -4160,7 +4367,8 @@
    "charge": 0,
    "area_ff": 55.0,
    "area_exp": 57.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 125
   },
   {
    "name": "POPG",
@@ -4180,7 +4388,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": 66.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "POPS",
@@ -4200,7 +4409,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "PSPA",
@@ -4220,7 +4430,8 @@
    "charge": -1,
    "area_ff": 53.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "PSPC",
@@ -4240,7 +4451,8 @@
    "charge": 0,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 136
   },
   {
    "name": "PSPE",
@@ -4260,7 +4472,8 @@
    "charge": 0,
    "area_ff": 49.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "PSPG",
@@ -4280,7 +4493,8 @@
    "charge": -1,
    "area_ff": 59.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "PSPS",
@@ -4300,7 +4514,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "SAPA",
@@ -4320,7 +4535,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "SAPC",
@@ -4340,7 +4556,8 @@
    "charge": 0,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "SAPE",
@@ -4360,7 +4577,8 @@
    "charge": 0,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "SAPG",
@@ -4380,7 +4598,8 @@
    "charge": -1,
    "area_ff": 74.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "SAPS",
@@ -4400,7 +4619,8 @@
    "charge": -1,
    "area_ff": 65.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "SHPA",
@@ -4420,7 +4640,8 @@
    "charge": -1,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "SHPC",
@@ -4440,7 +4661,8 @@
    "charge": 0,
    "area_ff": 75.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 142
   },
   {
    "name": "SHPE",
@@ -4460,7 +4682,8 @@
    "charge": 0,
    "area_ff": 64.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "SHPG",
@@ -4480,7 +4703,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "SHPS",
@@ -4500,7 +4724,8 @@
    "charge": -1,
    "area_ff": 68.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 135
   },
   {
    "name": "SLPA",
@@ -4520,7 +4745,8 @@
    "charge": -1,
    "area_ff": 56.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 106
   },
   {
    "name": "SLPC",
@@ -4540,7 +4766,8 @@
    "charge": 0,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 124
   },
   {
    "name": "SLPE",
@@ -4560,7 +4787,8 @@
    "charge": 0,
    "area_ff": 54.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "SLPG",
@@ -4580,7 +4808,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "SLPS",
@@ -4600,7 +4829,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 117
   },
   {
    "name": "SMPA",
@@ -4620,7 +4850,8 @@
    "charge": -1,
    "area_ff": 55.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 112
   },
   {
    "name": "SMPC",
@@ -4640,7 +4871,8 @@
    "charge": 0,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 130
   },
   {
    "name": "SMPE",
@@ -4660,7 +4892,8 @@
    "charge": 0,
    "area_ff": 51.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "SMPG",
@@ -4680,7 +4913,8 @@
    "charge": -1,
    "area_ff": 61.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "SMPS",
@@ -4700,7 +4934,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 123
   },
   {
    "name": "SOPA",
@@ -4720,7 +4955,8 @@
    "charge": -1,
    "area_ff": 62.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 122
   },
   {
    "name": "SOPC",
@@ -4740,7 +4976,8 @@
    "charge": 0,
    "area_ff": 70.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 140
   },
   {
    "name": "SOPE",
@@ -4760,7 +4997,8 @@
    "charge": 0,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "SOPG",
@@ -4780,7 +5018,8 @@
    "charge": -1,
    "area_ff": 66.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "SOPS",
@@ -4800,7 +5039,8 @@
    "charge": -1,
    "area_ff": 60.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "SPPA",
@@ -4820,7 +5060,8 @@
    "charge": -1,
    "area_ff": 54.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 118
   },
   {
    "name": "SPPC",
@@ -4840,7 +5081,8 @@
    "charge": 0,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 136
   },
   {
    "name": "SPPE",
@@ -4860,7 +5102,8 @@
    "charge": 0,
    "area_ff": 51.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "SPPG",
@@ -4880,7 +5123,8 @@
    "charge": -1,
    "area_ff": 63.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "SPPS",
@@ -4900,7 +5144,8 @@
    "charge": -1,
    "area_ff": 58.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 129
   },
   {
    "name": "ASM",
@@ -4920,7 +5165,8 @@
    "charge": 0,
    "area_ff": 49.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "HSM",
@@ -4940,7 +5186,8 @@
    "charge": 0,
    "area_ff": 48.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "LSM",
@@ -4960,7 +5207,8 @@
    "charge": 0,
    "area_ff": 42.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 115
   },
   {
    "name": "MSM",
@@ -4980,7 +5228,8 @@
    "charge": 0,
    "area_ff": 32.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 121
   },
   {
    "name": "OSM",
@@ -5000,7 +5249,8 @@
    "charge": 0,
    "area_ff": 43.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 131
   },
   {
    "name": "PSM",
@@ -5020,7 +5270,8 @@
    "charge": 0,
    "area_ff": 34.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 127
   },
   {
    "name": "SSM",
@@ -5040,7 +5291,8 @@
    "charge": 0,
    "area_ff": 37.0,
    "area_exp": null,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 133
   },
   {
    "name": "CHL1",
@@ -5051,7 +5303,8 @@
    "charge": 0,
    "area_ff": 19.0,
    "area_exp": 39.0,
-   "parameters": "lipid21"
+   "parameters": "lipid21",
+   "atoms": 74
   },
   {
    "name": "CAM",
@@ -5062,7 +5315,8 @@
    "charge": 0,
    "area_ff": 15.0,
    "area_exp": null,
-   "parameters": "lipid_ext"
+   "parameters": "lipid_ext",
+   "atoms": 77
   },
   {
    "name": "ERG",
@@ -5073,7 +5327,8 @@
    "charge": 0,
    "area_ff": 13.0,
    "area_exp": null,
-   "parameters": "lipid_ext"
+   "parameters": "lipid_ext",
+   "atoms": 73
   },
   {
    "name": "SIT",
@@ -5084,7 +5339,8 @@
    "charge": 0,
    "area_ff": 15.0,
    "area_exp": null,
-   "parameters": "lipid_ext"
+   "parameters": "lipid_ext",
+   "atoms": 80
   },
   {
    "name": "STI",
@@ -5095,7 +5351,8 @@
    "charge": 0,
    "area_ff": 17.0,
    "area_exp": null,
-   "parameters": "lipid_ext"
+   "parameters": "lipid_ext",
+   "atoms": 78
   }
  ]
 }

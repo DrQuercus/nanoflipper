@@ -64,8 +64,30 @@ export function newSimulationDialog(ctx, project, startPath = '') {
     lanes.length > 1 ? h('option', { value: 'auto' }, 'Automatic: where there is room') : null,
     lanes.map((l) => h('option', { value: l.name }, `${l.name}${l.machine ? ` (${l.machine})` : ''}`)));
   lane.value = lanes[0].name;
-  const gpus = h('input', { id: 'ns-gpus', type: 'number', min: '0', max: '16' });
-  const cpus = h('input', { id: 'ns-cpus', type: 'number', min: '1', max: '1024' });
+  const gpus = h('input', { id: 'ns-gpus', type: 'number', min: '0', max: '16', oninput: () => settingsSoon() });
+  const cpus = h('input', { id: 'ns-cpus', type: 'number', min: '1', max: '1024', oninput: () => settingsSoon() });
+  // how mdrun uses the machine: the settings the server offers for the lane and the resources asked, each described
+  const mdrun = h('select', { id: 'ns-mdrun', onchange: () => describeSetting() }, h('option', { value: '' }, 'As the lane is set'));
+  const mdrunHelp = h('div', { class: 'help' });
+  let offered = [];
+  let settingsTimer = 0;
+  function describeSetting() {
+    const chosen = offered.find((one) => one.name === mdrun.value);
+    mdrunHelp.textContent = chosen ? `${chosen.help}${chosen.name ? ` (mdrun ${chosen.flags} -ntomp ${chosen.threads})` : ''}`
+      : 'What runs on the GPU and how the CPU threads are shared. Benchmark, on the page of a simulation, measures which setting is fastest for it.';
+  }
+  async function loadSettings() {
+    const params = new URLSearchParams();
+    if (lane.value !== 'auto') params.set('lane', lane.value);
+    if (gpus.value !== '') params.set('num_gpus', gpus.value);
+    if (cpus.value.trim()) params.set('num_cpus', cpus.value.trim());
+    const kept = mdrun.value;
+    try { offered = await api(`/api/mdrun-settings?${params}`); } catch (failure) { offered = []; }
+    setChildren(mdrun, offered.length ? offered.map((one) => h('option', { value: one.name }, one.title)) : h('option', { value: '' }, 'As the lane is set'));
+    mdrun.value = offered.some((one) => one.name === kept) ? kept : '';
+    describeSetting();
+  }
+  const settingsSoon = () => { clearTimeout(settingsTimer); settingsTimer = setTimeout(loadSettings, 400); };
   const time = h('input', { id: 'ns-time', type: 'text', autocomplete: 'off', spellcheck: 'false' });
   const queueNow = h('input', { id: 'ns-queue', type: 'checkbox', checked: true,
     onchange: () => { submit.lastChild.textContent = queueNow.checked ? 'Create and queue' : 'Create'; } });
@@ -91,6 +113,7 @@ export function newSimulationDialog(ctx, project, startPath = '') {
     time.value = '';
     time.placeholder = auto ? 'of the lane' : chosen.time_limit;
     timeField.hidden = !slurm;
+    settingsSoon();
   }
 
   function fill(select, names, chosen) {
@@ -174,6 +197,7 @@ export function newSimulationDialog(ctx, project, startPath = '') {
       index: index.value.trim(), steps: [...stepList.querySelectorAll('input:checked')].map((input) => input.value),
       maxwarn: Number(maxwarn.value), lane: lane.value, resources, queue: queueNow.checked,
     };
+    if (mdrun.value) body.mdrun = mdrun.value;
     try {
       if (!body.steps.length) throw new Error('Keep at least one step');
       if (production && body.steps.includes(production.mdp)) {
@@ -207,7 +231,11 @@ export function newSimulationDialog(ctx, project, startPath = '') {
       lengthField),
     h('div', { class: 'section' }, h('h4', {}, 'Where it runs'),
       h('div', { class: 'fields' },
-        field('Lane', lane, 'ns-lane'), field('GPUs', gpus, 'ns-gpus'), field('CPU threads', cpus, 'ns-cpus'), timeField),
+        field('Lane', lane, 'ns-lane', 'The machine or the queue the simulation runs on.'),
+        field('GPUs', gpus, 'ns-gpus', 'One GPU is what a simulation uses best: a second one rarely speeds up a single run. 0: on the CPU alone.'),
+        field('CPU threads', cpus, 'ns-cpus', 'With a GPU a few threads usually suffice; without one, more threads run faster. Benchmark measures it.'),
+        timeField),
+      h('div', { class: 'field' }, h('label', { for: 'ns-mdrun' }, 'How mdrun uses the machine'), mdrun, mdrunHelp),
       h('div', { class: 'field check' }, queueNow, h('label', { for: 'ns-queue' }, 'Queue it now'))));
   modal.body.append(error, uploader, browser, form);
   modal.body.addEventListener('dragover', (event) => { event.preventDefault(); });

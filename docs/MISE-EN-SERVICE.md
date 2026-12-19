@@ -225,8 +225,16 @@ antechamber -h | head -3; parmchk2 -h | head -3; command -v sqm
 ```
 
 Renseigner `[builder]` dans `deploy/config.toml` (`ambertools = true`, `amber_registry`, et `amber_python` si le Python
-d'AmberTools ne s'appelle pas `python3` : `amber.python` pour une installation compilée), redémarrer. Puis, dans
-« Build a system », ouvrir l'éditeur :
+d'AmberTools ne s'appelle pas `python3` : `amber.python` pour une installation compilée), redémarrer.
+
+Deux réglages décident de ce que l'éditeur propose comme lipides. `amber_lipid_ext = true` (par défaut) ajoute les
+quatre stérols de Lipid_ext (ergostérol, sitostérol, stigmastérol, campestérol) : leurs paramètres sont une extension
+bêta livrée dans le paquet Python de PACKMOL-Memgen, d'où l'importance de `amber_python` ; ils sont marqués
+expérimentaux dans l'éditeur, et `false` les retire. `amber_lipids` restreint la liste (vide : les 257 lipides de la
+table de PACKMOL-Memgen). `packmol_memgen_options` est ajouté en dernier à la commande : ce qu'on y met l'emporte sur
+l'effort d'empaquetage demandé dans une recette.
+
+Puis, dans « Build a system », ouvrir l'éditeur :
 
 1. une **bicouche POPC seule** de 6 × 6 nm : attendu, quatre étapes, une dizaine de minutes ;
 2. une **protéine membranaire d'OPM** (code `1py6`, par exemple) avec la bicouche par défaut : elle arrive dans la

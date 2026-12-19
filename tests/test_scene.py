@@ -195,7 +195,7 @@ def test_a_scene_recipe_is_completed_and_checked():
     assert second["name"] == "below" and second["rotation"] == [1, 0, 0, 0]
     assert clean["membrane"] is True and clean["lipids_upper"] == clean["lipids_lower"] == [{"name": "POPC", "ratio": 1.0}]
     assert clean["force_field"] == "ff14SB" and clean["water"] == "tip3p" and clean["temperature"] == 303.15
-    assert set(files) == {"input/villin.pdb", "solute.pdb", "leap.in", "leap_molecules.in", "amber_to_gromacs.py", "amber_salt.py", "packing_contacts.py"}
+    assert set(files) == {"input/villin.pdb", "solute.pdb", "leap.in", "leap_molecules.in", "amber_to_gromacs.py", "amber_salt.py", "packing_contacts.py", "probe.mdp"}
     assert files["solute.pdb"].count("TER") == 2 and report["atoms"] == 590 and report["charge"] == 4
     assert json.loads(json.dumps(clean)) == clean                                       # it is stored as JSON
     same = scene({"objects": [{"structure": "villin"}, {"structure": "villin", "position": [0, 0, 1.0]}]})[0]["objects"]
@@ -906,3 +906,56 @@ def test_caps_and_states_are_asked_with_the_structure(make_app, inputs):
                                                 "structures": {"v": {"path": str(inputs / "villin.pdb"), "ph": 1.5, "caps": True}},
                                                 "recipe": {"membrane": False, "objects": [{"structure": "v"}]}})
     assert not error and "residues named in a state that is not the usual one: " in made, made
+
+
+def test_the_rounding_of_the_charges_of_a_topology_is_taken_out():
+    """Seen with a real bilayer rich in sphingomyelin: each lipid 0.000003 e off a whole charge, 42 of them, and
+    grompp refusing the system as charged."""
+    spec = importlib.util.spec_from_file_location("amber_to_gromacs", HELPERS / "amber_to_gromacs.py")
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    top = """[ defaults ]
+1 2 yes 0.5 0.8333
+
+[ moleculetype ]
+; Name            nrexcl
+system7          3
+
+[ atoms ]
+;   nr       type  resnr residue  atom   cgnr    charge       mass
+    1         cA      1    SPM     C1      1 -0.24773600  12.010000   ; qtot -0.247736
+    2         nA      1    SPM      N      2 -0.60000100  14.010000   ; qtot -0.847737
+    3         hA      1    SPM     H1      3  0.84774000   1.008000   ; qtot 0.000003
+
+[ bonds ]
+    1 2 1
+
+[ moleculetype ]
+WAT          3
+
+[ atoms ]
+     1 OW 1 WAT O 1 -0.83400000 16.0
+     2 HW 1 WAT H1 2 0.41700000 1.008
+     3 HW 1 WAT H2 3 0.41700000 1.008
+
+[ moleculetype ]
+LIG          3
+
+[ atoms ]
+     1 c3 1 LIG C1 1 -0.50000000 12.01
+     2 hc 1 LIG H1 2 0.52000000 1.008
+
+[ system ]
+test
+
+[ molecules ]
+system7 42
+WAT 100
+LIG 1
+"""
+    fixed, changed = helper.exact_charges(top)
+    assert changed == [("system7", pytest.approx(3e-6))]                    # water is exact; 0.02 e is not rounding
+    assert "    3         hA      1    SPM     H1      3  0.84773700   1.008000   ; qtot 0.000003" in fixed
+    assert fixed.replace("0.84773700", "0.84774000") == top                  # nothing else moved
+    charges = [float(line.split()[6]) for line in fixed.split("[ bonds ]")[0].splitlines() if line.strip()[:1].isdigit() and len(line.split()) > 7]
+    assert abs(sum(charges)) < 1e-12 and helper.exact_charges(fixed) == (fixed, [])

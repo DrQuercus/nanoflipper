@@ -4,7 +4,7 @@ step. Like the real one, mdrun stopped by SIGTERM writes a checkpoint but no fin
 at a third SIGTERM it aborts without a checkpoint.
 
 Environment: FAKE_GMX_SLEEP (seconds a mdrun takes, default 0.05), FAKE_GMX_FAIL (step whose mdrun fails),
-FAKE_GMX_GROMPP_FAIL (step whose grompp fails), FAKE_GMX_STOP (step whose first mdrun stops early, as at a time
+FAKE_GMX_GROMPP_FAIL (step whose grompp fails), FAKE_GMX_OVERLAP (a minimization finds an infinite force), FAKE_GMX_STOP (step whose first mdrun stops early, as at a time
 limit), FAKE_GMX_CALLS (file that records every call), FAKE_GMX_BENCH_FAIL (an option with its value, as
 "-update gpu": the timed runs of a benchmark that carry it fail, as on a machine that cannot do it).
 """
@@ -79,6 +79,15 @@ def main():
         for suffix in ("xtc", "edr"):
             Path(f"{name}.{suffix}").write_text("written during the timed run\n")
         return 0
+    if args[0] == "mdrun" and option(args, "-deffnm") == "probe":
+        # the forces of a system computed once, by the check of a build: infinite when FAKE_GMX_OVERLAP says atoms overlap
+        if not Path(option(args, "-s")).is_file():
+            fatal(f"File {option(args, '-s')} not found", file=sys.stderr)
+            return 1
+        force = "           inf" if os.environ.get("FAKE_GMX_OVERLAP") else " 1.2178031e+16"
+        Path("probe.log").write_text("Steepest Descents did not converge to Fmax < 1000 in 1 steps.\n"
+                                     f"Potential Energy  =  2.2373454e+13\nMaximum force     = {force} on atom 4396\n")
+        return 0
     if args[0] == "mdrun":
         name = option(args, "-deffnm")
         if not Path(f"{name}.tpr").is_file():
@@ -137,6 +146,11 @@ def main():
                     timed_out = True
                     break
                 time.sleep(0.02 if duration < 1 else 0.1)
+        if os.environ.get("FAKE_GMX_OVERLAP") == name:
+            # a minimization that could not move: what the real one writes when two atoms are on top of each other
+            with open(f"{name}.log", "a") as log:
+                log.write("Steepest Descents converged to machine precision in 15 steps,\nbut did not reach the requested Fmax < 1000.\n"
+                          "Potential Energy  =  3.5613566e+18\nMaximum force     =            inf on atom 21461\n")
         if stopped["now"]:
             time.sleep(0.2)   # the real one takes a moment to stop: signals that follow the first still reach it
         tpr["cpt_nsteps"] = nsteps

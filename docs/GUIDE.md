@@ -36,7 +36,11 @@ Une simulation part d'un dossier d'entrées GROMACS : une structure, une topolog
 4. Régler la **durée de la dernière étape** (la production), en nanosecondes.
 5. Choisir où elle tourne : une lane (une machine), ou « Automatic » pour celle qui a de la place ; le nombre de GPU
    et de threads ; la limite de temps de chaque job.
-6. « Create and queue ».
+6. **« How mdrun uses the machine »** (facultatif) : ce qui tourne sur le GPU et comment les threads sont partagés.
+   « As the lane is set » garde le réglage de l'administrateur ; les autres choix (tout sur le GPU, intégration sur le
+   CPU, PME sur le CPU…) sont décrits un par un, avec les options de `mdrun` qu'ils donnent. Un réglage choisi à la
+   main n'est pas mesuré : « Benchmark », sur la page de la simulation, dit lequel est le plus rapide pour elle.
+7. « Create and queue ».
 
 Chaque étape part de la structure écrite par la précédente. Le dossier d'entrées est **copié** dans la simulation :
 l'original n'est pas modifié.
@@ -155,24 +159,105 @@ ouvrir une lane qui partage les cartes (voir la mise en service) : les réplicas
 
 On compose le système comme on le voit : ce qui est dessiné est ce qui sera construit, atome pour atome.
 
-1. **Ajouter des molécules** : « Add files » (ou déposer des fichiers sur la scène), ou un code à quatre
-   caractères — **OPM** pour une protéine membranaire déjà orientée, **PDB** sinon. D'un fichier PDB de protéine, seule
-   la protéine est gardée : eau, ligands, ions et sucres sont écartés, et listés sous la molécule. Les hydrogènes sont
-   reconstruits, les ponts disulfure trouvés ; là où des résidus manquent, la chaîne est coupée (c'est dit aussi).
-2. **Placer** : cliquer une molécule, puis tirer une flèche pour la **déplacer**, ou passer sur « Turn » et tirer un
-   anneau pour la **tourner**. Les nombres (position en nm, rotation en degrés) se règlent aussi à la main. Au
-   clavier, dans la scène : flèches et Page ↑/↓ pour déplacer, G et R pour changer d'outil, D pour dupliquer, Suppr
-   pour enlever, F pour recadrer.
-3. **La membrane** est le plan z = 0. Une protéine venue d'OPM s'y trouve déjà. Pour une autre, **« Insert in the
-   bilayer »** cherche sa ceinture hydrophobe et la met en place (à quelques degrés près : vérifier, ajuster ; la
-   couleur « hydrophobic and charged » aide). Une protéine soluble est posée dans l'eau, au-dessus. Chaque feuillet a
-   sa composition : lipides et proportions, cholestérol compris.
-4. **La boîte suit les molécules** : carrée dans le plan de la membrane, cubique dans l'eau seule (ou en octaèdre
-   tronqué, plus économe), avec la marge et l'épaisseur d'eau demandées. On peut aussi fixer sa taille en x et y. Une bicouche seule se construit en donnant
-   sa taille.
-5. **Ions, modèle, protocole** : sel et cation ; ff14SB ou ff19SB, eau TIP3P ou OPC ; température, durées, et le pas
-   de temps de la production (2 ou 4 fs, voir « Aller plus vite »).
-6. **« Build »**. L'estimation (lipides, eau, atomes) est donnée avant ; le build donne les nombres réels.
+Le panneau de droite suit six étapes, chacune avec ce qu'elle contient affiché à côté de son titre (on lit les choix
+sans l'ouvrir). Chaque réglage porte sa description : la première phrase, et « more » pour le reste.
+
+1. **Molecules.** « Add files » (ou déposer des fichiers sur la scène), ou un code à quatre caractères — **OPM** pour
+   une protéine membranaire déjà orientée, **PDB** sinon. D'un fichier PDB de protéine, seule la protéine est gardée :
+   eau, ligands, ions et sucres sont écartés, et listés sous la molécule. Les hydrogènes sont reconstruits, les ponts
+   disulfure trouvés ; là où des résidus manquent, la chaîne est coupée (c'est dit aussi). Pour **placer** : cliquer
+   une molécule, puis tirer une flèche pour la déplacer, ou passer sur « Turn » et tirer un anneau pour la tourner.
+   Les nombres (position en nm, rotation en degrés) se règlent aussi à la main. Au clavier, dans la scène : flèches et
+   Page ↑/↓ pour déplacer, G et R pour changer d'outil, D pour dupliquer, Suppr pour enlever, F pour recadrer.
+2. **Membrane.** La bicouche est le plan z = 0. Une protéine venue d'OPM s'y trouve déjà. Pour une autre, **« Insert
+   in the bilayer »** cherche sa ceinture hydrophobe et la met en place (à quelques degrés près : vérifier, ajuster ;
+   la couleur « hydrophobic and charged » aide). Une protéine soluble est posée dans l'eau, au-dessus. La composition
+   se choisit de deux façons : partir d'une **membrane connue** (voir plus bas), ou composer chaque feuillet à la
+   main — « Add a lipid » ouvre une recherche parmi les lipides disponibles.
+3. **Box and water.** La boîte suit les molécules : carrée dans le plan de la membrane, cubique dans l'eau seule (ou
+   en octaèdre tronqué, plus économe), avec la marge et l'épaisseur d'eau demandées. On peut aussi fixer sa taille en
+   x et y. Une bicouche seule se construit en donnant sa taille.
+4. **Force field, water and ions.** ff14SB ou ff19SB ; eau TIP3P, OPC ou OPC3 ; rayon de coupure ; sel et cation.
+5. **Simulation protocol.** Température, pression, durées, pas de temps de la production (2 ou 4 fs, voir « Aller
+   plus vite »), thermostat et barostat de la production, pas d'écriture de la trajectoire, graine des vitesses.
+6. **Check and build.** L'estimation (lipides par feuillet, charge de la bicouche, eau, ions, atomes), ce que le
+   serveur dit de la recette, les étapes du build, puis le titre, la lane et le nombre de threads.
+
+#### Membranes connues
+
+« Start from a known membrane » remplit les deux feuillets. Avant de la prendre, la fiche dit **ce qui a été mesuré**
+et dans quel article, **le modèle construit** (chaque lipide avec ce qu'il représente), et **ce que le modèle remplace
+ou laisse de côté** : les champs de force ne contiennent pas tous les lipides d'une cellule (pas de cardiolipine, de
+lysyl-PG, de phosphatidylinositol, de glycolipides, de chaînes ramifiées ou cyclopropane, de plasmalogènes dans
+Lipid21 ni dans Martini 3.0.0). Une membrane connue est donc un **modèle**, et la distance entre les deux est écrite.
+Les feuillets restent modifiables ; dès qu'on les change, la recette ne porte plus le nom de la membrane.
+
+D'après les articles lus en texte intégral dans PubMed Central :
+
+| Membrane | Mesure | Modèle | Source |
+|---|---|---|---|
+| *E. coli*, membrane interne (croissance exponentielle) | PE 79, PG 18, cardiolipine 4 mol % des phospholipides (cellules entières) ; PE 61 ± 3 % dans la membrane interne seule | POPE 79 : POPG 26 (chaque cardiolipine comptée comme deux PG) | Romantsov et al. 2009, tableau 1, [doi:10.1016/j.bbamem.2009.06.010](https://doi.org/10.1016/j.bbamem.2009.06.010) ; Bogdanov et al. 2020, [doi:10.1126/sciadv.aaz6333](https://doi.org/10.1126/sciadv.aaz6333) |
+| *B. subtilis*, phospholipides (approximatif) | PG environ deux tiers, PE 21-31 %, cardiolipine 3-6 %, lysyl-PG 1,1-2,5 % (LB, 28 °C, 24 h) ; environ 30 % des lipides sont des glucolipides ; 90 % des acides gras sont ramifiés | POPG 76 : POPE 26 | Bernat et al. 2016, [doi:10.1007/s11274-016-2126-0](https://doi.org/10.1007/s11274-016-2126-0) ; Willdigg et Helmann 2021, [doi:10.3389/fmolb.2021.634438](https://doi.org/10.3389/fmolb.2021.634438) ; Kingston et al. 2011, [doi:10.1111/j.1365-2958.2011.07679.x](https://doi.org/10.1111/j.1365-2958.2011.07679.x) |
+| Érythrocyte humain, membrane plasmique (asymétrique) | les espèces représentatives de chaque feuillet, en mol % ; cholestérol environ 40 mol % | neuf lipides dehors (PC, sphingomyélines, PS), huit dedans (PS, PE, PC), cholestérol à 40 mol % de chaque feuillet | Lorent et al. 2020, tableau 1, [doi:10.1038/s41589-020-0529-6](https://doi.org/10.1038/s41589-020-0529-6) |
+| POPC ; POPC + 30 mol % de cholestérol | membranes modèles : des compositions par définition, pas des mesures | | |
+
+Trois précisions honnêtes. Pour *B. subtilis*, le modèle ne porte que les phospholipides et des chaînes
+palmitoyl-oléoyl à la place des chaînes ramifiées : c'est une approximation grossière, et la composition varie
+beaucoup avec la souche, le milieu et l'âge de la culture. Pour l'érythrocyte, un correctif des auteurs a été publié
+([doi:10.1038/s41589-020-0564-3](https://doi.org/10.1038/s41589-020-0564-3)) dont le contenu n'a pas pu être lu :
+vérifier l'article publié avant de s'appuyer sur une valeur isolée. Enfin, ne sont **pas proposées** les membranes dont
+les lipides qui les définissent ne peuvent pas être construits ou dont la composition n'a pas été trouvée dans un
+article lisible en entier : *S. aureus* (lysyl-PG 11-22 % et chaînes ramifiées, Mishra et al. 2014,
+[doi:10.1371/journal.pone.0107426](https://doi.org/10.1371/journal.pone.0107426) : le modèle serait du POPG seul),
+*P. aeruginosa*, la membrane plasmique de la levure, la membrane interne des mitochondries, le réticulum. La liste et
+les raisons sont dans l'éditeur (« Membranes that are not offered, and why »).
+
+#### Lipides et stérols
+
+La recherche de « Add a lipid » porte sur le nom, les chaînes (« 18:1 », « oleoyl »), la tête (« PE ») ou la
+classe ; chaque lipide est donné avec ses chaînes, sa charge, et le nombre de molécules que la boîte en contiendra.
+En tout-atome, ce sont les **257 lipides** que PACKMOL-Memgen sait placer : avec Lipid21, les têtes PA, PC, PE, PG et
+PS sur deux chaînes parmi sept (12:0, 14:0, 16:0, 18:0, 18:1, 20:4, 22:6), sept sphingomyélines et le cholestérol ;
+plus **quatre stérols** (ergostérol, sitostérol, stigmastérol, campestérol) dont les paramètres viennent de Lipid_ext,
+une extension bêta livrée avec PACKMOL-Memgen : ils sont marqués **expérimentaux** partout, et l'éditeur prévient
+avant le build. En Martini, ce sont les lipides du fichier installé par le labo, avec la description de leurs auteurs.
+
+Un lipide trop rare pour la boîte n'aura aucune molécule (l'outil arrondit : sous une demi-molécule, zéro) :
+l'éditeur compte, et prévient.
+
+#### Avant de construire
+
+À l'étape 6, le serveur relit la recette et dit ce qu'il faut en savoir, sans rien créer :
+
+- un **avertissement** (orange) pour un choix que la science déconseille ou qui peut gâcher le build : ff19SB avec
+  l'eau TIP3P (ses auteurs recommandent OPC, Tian et al. 2020,
+  [doi:10.1021/acs.jctc.9b00591](https://doi.org/10.1021/acs.jctc.9b00591)) ; une bicouche dans une autre eau que
+  TIP3P ou avec un autre rayon de coupure que 1,0 nm, les conditions dans lesquelles Lipid21 a été validé (Dickson et
+  al. 2022, [doi:10.1021/acs.jctc.1c01217](https://doi.org/10.1021/acs.jctc.1c01217)) ; un stérol expérimental ; un
+  lipide sans molécule ; une boîte trop petite pour le rayon de coupure ;
+- une **note** (bleue) pour une conséquence à garder en tête : membrane connue et ses approximations, 4 fs avec une
+  bicouche, graine fixée, octaèdre.
+
+Avec un avertissement, le premier clic sur « Build » le montre et le bouton devient « Build anyway » : rien n'est
+lancé sans qu'il ait été vu.
+
+Pendant le build, PACKMOL atteint presque toujours sa limite de tours avant un empaquetage parfait d'une bicouche ;
+la page du build dit alors **combien de paires d'atomes commencent à moins de 1 Å**. La minimisation et les
+équilibrations sous contraintes les écartent. Le réglage « Effort of the packing » échange du temps contre de la
+propreté ; sur une petite bicouche d'essai (POPC et ergostérol 4:1, 4,5 nm, 15 886 atomes, machine partagée de 4
+cœurs) :
+
+| Effort | Tours | Durée | Paires d'atomes à moins de 1 Å |
+|---|---|---|---|
+| fast | 10 et 30 | 2,5 min | 48 |
+| standard (celui de PACKMOL-Memgen) | 20 et 100 | 8 min | 22 |
+| thorough | 50 et 200 | 17 min | 3 |
+
+Le build se termine par deux vérifications : `grompp` relit le système contre sa topologie, puis GROMACS **calcule
+les forces une fois**. Une force infinie veut dire que des atomes sont l'un sur l'autre : aucune minimisation ne peut
+partir de là, et le build s'arrête en le disant plutôt que de rendre un système inutilisable. C'est arrivé sur un
+essai réel — la membrane d'érythrocyte (quatorze espèces de lipides, 40 % de cholestérol) empaquetée en « fast »
+gardait des atomes à 0,09 Å : prendre « standard » ou « thorough » pour une bicouche aussi chargée.
 
 Le build enchaîne tleap (hydrogènes), packmol-memgen (bicouche et eau : **de quelques minutes à plus d'une heure**
 pour une grande membrane), tleap (ions, topologie), la conversion vers GROMACS et une vérification par `grompp`. Les
@@ -222,6 +307,14 @@ pas reconstruits.
 
 L'assistant montre la molécule en 3D, ce qui sera gardé et écarté du fichier (l'eau, les ligands), puis une esquisse
 et une **estimation** du système qui suivent chaque réglage. Le nombre réel de particules est donné par le build.
+Chaque réglage est décrit, et le serveur relit la recette au fil de l'eau comme dans l'éditeur de scène.
+
+- **Protein in water** : champ de force et eau de GROMACS, forme de la boîte, ions, puis le protocole — température,
+  pression, durées, pas de temps, thermostat et barostat de la production, pas d'écriture de la trajectoire, graine.
+- **Martini 3 membrane** : membrane connue ou feuillets composés à la main, aire par lipide de la grille de départ
+  (`insane -a`), taille de la boîte, sel ; pour la protéine, le **réseau élastique** (activé, constante de force,
+  distances minimale et maximale — sans lui, Martini ne tient pas le repliement), les extrémités neutres ; pour le
+  protocole, le pas de temps de la production (20 fs, ou 10 fs en repli), le pas d'écriture et la graine.
 
 « Build » lance un job court, sans GPU. Sa page montre ses étapes ; une fois terminé, l'onglet 3D montre le système et
 **« New simulation from this system »** ouvre la création d'une simulation sur les entrées qu'il a écrites, protocole

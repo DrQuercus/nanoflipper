@@ -309,6 +309,11 @@ nf_step() {
   NF_HELPER=
   rm -f "$name.preview.tmp.gro"
   if [ "$code" -ne 0 ]; then exit "$code"; fi
+  # a minimization that ends on an infinite force has not moved: two atoms are on top of each other
+  if grep -q "^Maximum force *= *[-+]*\(inf\|nan\)" "$name.log" 2> /dev/null; then
+    grep "^Maximum force" "$name.log"
+    nf_fail "The minimization $name could not start: GROMACS finds an infinite force, which means atoms on top of each other in the starting structure. A system from the scene builder is built again with more packing effort (standard or thorough)"
+  fi
   if [ -f "$name.gro" ]; then
     rm -f "$name.preview.gro"
     nf_event step completed "$name"

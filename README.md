@@ -3,7 +3,7 @@
 Dynamique moléculaire dans le navigateur, sur les machines Slurm du labo : construire un système, lancer et suivre
 des simulations GROMACS, voir les machines et leurs GPU, et piloter le tout depuis une IA par MCP.
 
-Version **1.0.0rc4** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
+Version **1.0.0rc5** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
 serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 - [Guide d'utilisation](docs/GUIDE.md)
@@ -14,7 +14,7 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 | | |
 |---|---|
-| **Construire** | Un **éditeur de scène 3D** tout-atome : on ajoute des protéines (fichier PDB, code PDB ou OPM) et des petites molécules (SDF, MOL2, PDB), on les déplace et on les tourne à la souris, la bicouche et la boîte d'eau suivent ; AmberTools construit la scène telle qu'elle est dessinée (ff14SB ou ff19SB, Lipid21, GAFF2 avec charges AM1-BCC pour les ligands), convertie pour GROMACS avec son protocole d'équilibration. États de protonation par pKa (PROPKA), coiffes ACE/NME aux coupures de chaîne. Et deux assistants : protéine soluble (GROMACS seul), membrane Martini 3 (insane, martinize2). |
+| **Construire** | Un **éditeur de scène 3D** tout-atome : on ajoute des protéines (fichier PDB, code PDB ou OPM) et des petites molécules (SDF, MOL2, PDB), on les déplace et on les tourne à la souris, la bicouche et la boîte d'eau suivent ; AmberTools construit la scène telle qu'elle est dessinée (ff14SB ou ff19SB, Lipid21, GAFF2 avec charges AM1-BCC pour les ligands), convertie pour GROMACS avec son protocole d'équilibration. États de protonation par pKa (PROPKA), coiffes ACE/NME aux coupures de chaîne. Et deux assistants : protéine soluble (GROMACS seul), membrane Martini 3 (insane, martinize2). L'éditeur guide en **six étapes**, chaque réglage porte sa description, et le serveur relit la recette avant le build (ce que la science déconseille est montré avant de lancer). **257 lipides** tout-atome avec recherche (Lipid21, plus quatre stérols expérimentaux dont l'ergostérol), et des **membranes connues** prêtes à poser — *E. coli*, *B. subtilis*, érythrocyte humain — chacune avec la composition mesurée, sa référence et ce que le modèle laisse de côté. |
 | **Importer** | Une archive CHARMM-GUI déposée dans le navigateur, ou un dossier du serveur : structure, topologie, index et étapes sont reconnus. |
 | **Lancer** | Une lane par machine, par `ssh` puis `sbatch`, avec les logiciels du registre du labo. Placement automatique sur la machine qui a de la place, quota par personne. |
 | **Durer** | Les longues simulations se découpent en jobs sous la limite de temps et s'enchaînent seules. Arrêt propre, reprise au point de contrôle, prolongation. |
@@ -26,7 +26,7 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 | **Prévenir** | Un webhook (Mattermost, Slack, Rocket.Chat…) reçoit un message quand un job se termine, échoue ou est arrêté par sa machine. |
 | **Machines** | Les cartes graphiques de chaque machine (charge, mémoire, qui s'en sert) et sa file Slurm. |
 | **Comptes** | Ceux de CryoPlug : rien à créer, pas de mot de passe propre. Projets partagés entre membres. |
-| **IA** | Un serveur MCP de 28 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, compare, mesure la vitesse, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
+| **IA** | Un serveur MCP de 29 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, compare, mesure la vitesse, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
 
 Rien n'est installé sur les machines de calcul : un job est un script bash, écrit dans le dossier de la simulation
 sur le stockage partagé, qui rend compte par des fichiers. Rien n'est jamais supprimé du disque.

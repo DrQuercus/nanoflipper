@@ -74,6 +74,24 @@ of its inputs and the number of particles: pass that folder to `create_simulatio
   double bonds of the lipid tails) and, in water alone, `box_shape: "octahedron"` (the same distance between
   periodic images as the cube with a quarter less water; the whole scene is turned to fit the box).
 - Two objects must not overlap: the build is refused with the names of the two.
+- **Lipids.** `lipids_upper` and `lipids_lower` are lists of {name, ratio}; the lower leaflet left out is the upper
+  one. `list_builders` names the lipids. For the membrane of an organism, do not make a composition up: call
+  `list_membranes`, which gives for each known membrane what was measured and in which article (PMID, DOI), the lipids
+  of the model, and what the model replaces or leaves out (no cardiolipin, lysyl-PG, branched chains… in these force
+  fields). Give its name as `membrane_preset` and leave the leaflets out. **Tell the person the approximations** and
+  cite the article: a preset is a model, not the membrane. A membrane that is listed as not offered cannot be built
+  honestly: say why, do not improvise one.
+- **Before building**, `create_build` with `check_only: true` reads the recipe without creating anything: the stages
+  the build would run and what the server advises (a WARNING is a choice science advises against, such as ff19SB with
+  TIP3P or a bilayer outside the conditions Lipid21 was validated in; a NOTE is a consequence to keep in mind). The
+  same advice ends the answer of a real `create_build`. Tell the person every warning before queueing a long build.
+- Settings a person may ask for: `water` (tip3p, opc, opc3), `cutoff`, `thermostat` and `barostat` of the production,
+  `trajectory_ps`, `seed`, `packing` (fast, standard, thorough). Keep the defaults unless asked: they are the
+  conditions the force fields were validated in (ff14SB and Lipid21 with TIP3P, cut-off 1.0 nm).
+
+A build that completed may carry **warnings** (`get_simulation`): PACKMOL usually stops before a perfect packing of a
+bilayer and the build tells how many pairs of atoms start under 1 Å. Report them; the minimization takes them apart,
+and `packing: "thorough"` is the remedy when it fails.
 
 Packing a bilayer takes from minutes to more than an hour. The box the answer announces is the one after
 equilibration; the system comes out of the build a little larger. The protocol written with the system lets
@@ -92,6 +110,9 @@ in the bilayer is counted with them: say so when you report it. Curves and the f
 interface, on the page of the analysis.
 
 ## Making a simulation faster
+
+`create_simulation` takes `mdrun` to choose by hand how mdrun uses the machine (gpu_all, update_cpu, bonded_cpu,
+pme_cpu…): leave it out unless the person asks, since only a benchmark says which is fastest.
 
 `benchmark_simulation` measures, on the lane of a simulation whose dynamics has begun, how fast mdrun runs under
 several settings: which forces go to the GPU, how many CPU threads, and two or four simulations side by side in the

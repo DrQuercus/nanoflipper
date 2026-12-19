@@ -2,21 +2,21 @@
 // follow. What is drawn is what the recipe says: the server builds the same scene, atom for atom.
 import { api, fileUrl, simPath } from '../api.js';
 import { h, setChildren, button, icon, toast } from '../dom.js';
-import { fieldControl, recipeOf } from '../recipe-form.js';
+import { fieldControl, lipidControl, presetPicker, recipeOf } from '../recipe-form.js';
+import { buildCheck } from '../build-check.js';
 import { toolsNotice } from '../tools-check.js';
 import { createStage, parseMolecule, findMembraneOrientation, OBJECT_COLORS, LIPID_COLORS, LEAFLET_NM } from '../scene3d.js';
 
 const WATERS_PER_NM3 = 33.4;
 const PROTEIN_NM3_PER_ATOM = 0.017;
 const OCTAHEDRON = 0.7698;         // the volume of a truncated octahedron, for a cube whose side is the distance between its images
-const AREA_PER_LIPID = { PC: 0.65, PE: 0.58, PG: 0.66, PS: 0.6, PA: 0.55, SM: 0.52, CHL1: 0.4 };
+const AREA_PER_LIPID = { PC: 0.65, PE: 0.58, PG: 0.66, PS: 0.6, PA: 0.55, SM: 0.52, CHL1: 0.4 };   // when the server gave no table
+const WATER_SITES = { tip3p: 3, opc: 4, opc3: 3 };
 const BEAD_AREA = 0.82 * 0.82;
 const drafts = new Map();     // the scene being edited in each project, kept while the page of the application lives
 
 const round = (value) => (value >= 1000 ? Math.round(value / 100) * 100 : Math.round(value / 10) * 10).toLocaleString('en-GB');
 const fixed = (value, digits = 2) => String(Number(value.toFixed(digits)) + 0);
-const lipidArea = (name) => AREA_PER_LIPID[name] || AREA_PER_LIPID[name.slice(-2)] || 0.65;
-const lipidAtoms = (name) => (name === 'CHL1' ? 74 : 130);
 
 function keyFor(label, taken) {
   const base = (label.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '') || 'molecule').slice(0, 32);
@@ -50,9 +50,18 @@ function clashes(first, second) {
 }
 
 export async function mount(ctx, puid, fromUid) {
-  const [project, builders] = await Promise.all([api(`/api/projects/${puid}`), api('/api/builders')]);
+  const [project, builders, lipidTable, known] = await Promise.all([api(`/api/projects/${puid}`), api('/api/builders'),
+    api('/api/builders/all_atom_scene/lipids').catch(() => null), api('/api/builders/all_atom_scene/membranes').catch(() => null)]);
   const builder = builders.find((b) => b.name === 'all_atom_scene');
   if (!builder) throw new Error('This server has no builder of all-atom scenes');
+  // the lipids as the tool that packs them describes them: what the estimates count with
+  const catalog = lipidTable ? lipidTable.lipids : null;
+  const lipidInfo = new Map((catalog || []).map((lipid) => [lipid.name, lipid]));
+  const lipidArea = (name) => (lipidInfo.get(name) && lipidInfo.get(name).area_nm2) || AREA_PER_LIPID[name] || AREA_PER_LIPID[name.slice(-2)] || 0.65;
+  const lipidAtoms = (name) => (lipidInfo.get(name) && lipidInfo.get(name).atoms) || (name === 'CHL1' ? 74 : 130);
+  const lipidCharge = (name) => (lipidInfo.has(name) ? (lipidInfo.get(name).charge || 0) : (/P[GSA]$/.test(name) ? -1 : 0));
+  const leafletCounts = { lipids_upper: {}, lipids_lower: {} };     // molecules of each lipid the box holds, as estimated
+  const lipidEditors = [];
   ctx.setCrumbs([{ label: 'Projects', href: '#/projects' }, { label: `${project.uid} ${project.title}`, href: `#/projects/${puid}` },
     { label: 'Build a system', href: `#/projects/${puid}/build` }, { label: 'All-atom scene' }]);
   const fields = builder.fields.filter((field) => field.type !== 'objects');
@@ -89,6 +98,18 @@ export async function mount(ctx, puid, fromUid) {
   const legend = h('div', { class: 'scene-legend' });
   const boxFields = h('div', {});
   const membraneFields = h('div', {});
+  const modelFields = h('div', {});
+  const protocolFields = h('div', {});
+  const follows = h('div', { class: 'preset-follows', hidden: true });
+  const summaries = {};       // what each step of the panel holds now, in a line next to its title
+  const steps = {};
+  const step = (number, key, label, intro, open, ...content) => {
+    summaries[key] = h('span', { class: 'step-sum' });
+    steps[key] = h('details', { class: 'box step', open, 'data-step': key },
+      h('summary', {}, h('span', { class: 'step-n' }, String(number)), h('span', { class: 'step-title' }, label), summaries[key]),
+      intro ? h('div', { class: 'step-intro' }, intro) : null, content);
+    return steps[key];
+  };
   const title = h('input', { id: 's-title', type: 'text', autocomplete: 'off', value: draft.title });
   title.addEventListener('input', () => { draft.title = title.value; });
   const lane = h('select', { id: 's-lane' }, lanes.length > 1 ? h('option', { value: 'auto' }, 'Automatic: where there is room') : null,
@@ -96,6 +117,9 @@ export async function mount(ctx, puid, fromUid) {
   lane.value = lanes[0].name;
   const submit = button('Build', { kind: 'primary', iconName: 'play' });
   submit.disabled = !builder.available;
+  const threads = h('input', { id: 's-threads', type: 'number', min: '1', max: '256', placeholder: 'of the lane' });
+  let checkTimer = 0;
+  let acknowledged = '';      // the recipe whose warnings the person has been shown
   const picker = h('input', { type: 'file', accept: '.pdb,.ent,.sdf,.mol,.mol2', multiple: true, hidden: true });
   const code = h('input', { type: 'text', placeholder: '1abc', maxlength: '4', size: '6', 'aria-label': 'PDB code', autocomplete: 'off', spellcheck: 'false' });
   const source = h('select', { 'aria-label': 'Database' },
@@ -209,7 +233,7 @@ export async function mount(ctx, puid, fromUid) {
     const charge = objects.reduce((sum, object) => sum + (isSmall(object) ? chargeOf(object.structure) : structures.get(object.structure).report.charge), 0);
     let atoms = heavy * 2 + smallAtoms;
     let waterVolume = (octahedron ? OCTAHEDRON : 1) * x * y * z - heavy * PROTEIN_NM3_PER_ATOM;
-    let lipidCharge = 0;
+    let bilayerCharge = 0;
     if (recipe.membrane) {
       const leaflets = [recipe.lipids_upper, recipe.lipids_lower.length ? recipe.lipids_lower : recipe.lipids_upper];
       const perLeaflet = leaflets.map((lipids, index) => {
@@ -217,26 +241,34 @@ export async function mount(ctx, puid, fromUid) {
         const area = lipids.reduce((sum, lipid) => sum + lipid.ratio * lipidArea(lipid.name), 0) / total;
         const free = beadCounts ? beadCounts[index] * BEAD_AREA : x * y;
         const n = free / area;
-        atoms += lipids.reduce((sum, lipid) => sum + (n * lipid.ratio / total) * lipidAtoms(lipid.name), 0);
-        lipidCharge += lipids.reduce((sum, lipid) => sum + (/P[GSA]$/.test(lipid.name) ? -1 : 0) * (n * lipid.ratio / total), 0);
+        // each kind rounded as the packing rounds it: under half a molecule, a lipid is left out
+        const counts = Object.fromEntries(lipids.map((lipid) => [lipid.name, Math.round(n * lipid.ratio / total)]));
+        leafletCounts[index ? 'lipids_lower' : 'lipids_upper'] = counts;
+        atoms += lipids.reduce((sum, lipid) => sum + counts[lipid.name] * lipidAtoms(lipid.name), 0);
+        bilayerCharge += lipids.reduce((sum, lipid) => sum + lipidCharge(lipid.name) * counts[lipid.name], 0);
         return Math.round(n);
       });
+      if (!recipe.lipids_lower.length) leafletCounts.lipids_lower = {};
       lines.push(`About ${perLeaflet[0]} lipids in the upper leaflet, ${perLeaflet[1]} in the lower one`);
+      if (bilayerCharge) lines.push(`Net charge of the bilayer: ${bilayerCharge > 0 ? '+' : ''}${bilayerCharge}`);
       waterVolume = x * y * (z - 2 * LEAFLET_NM) - (low ? heavy * PROTEIN_NM3_PER_ATOM * 0.5 : 0);
     }
     const waters = Math.max(0, waterVolume * WATERS_PER_NM3);
-    const ions = recipe.salt * 0.6022 * Math.max(0, waterVolume) * 2 + Math.abs(charge + lipidCharge);
-    atoms += waters * (recipe.water === 'opc' ? 4 : 3) + ions;
+    const ions = recipe.salt * 0.6022 * Math.max(0, waterVolume) * 2 + Math.abs(charge + bilayerCharge);
+    const sites = WATER_SITES[recipe.water] || 3;
+    atoms += waters * sites + ions;
     lines.push(`About ${round(waters)} water molecules, ${Math.round(ions)} ions`);
     lines.push(`About ${round(atoms)} atoms in all`);
     if (octahedron) {
-      const cube = x * y * z * WATERS_PER_NM3 * (recipe.water === 'opc' ? 4 : 3);
+      const cube = x * y * z * WATERS_PER_NM3 * sites;
       lines.push(`A cube with the same distance between images would hold about ${round(cube * (1 - OCTAHEDRON))} atoms more`);
     }
     if (objects.length) lines.push(`Net charge of the molecules: ${charge > 0 ? '+' : ''}${charge} (neutralized with ${charge > 0 ? 'Cl-' : recipe.cation})`);
     if (recipe.membrane && low && (high[2] < -LEAFLET_NM || low[2] > LEAFLET_NM)) lines.push('No molecule touches the bilayer.');
     setChildren(numbers, lines.map((line) => h('li', {}, line)));
     setChildren(legend, recipe.membrane ? lipidNames().map((name) => h('span', {}, h('i', { class: 'key', style: `background: ${lipidColor(name)}` }), name)) : null);
+    for (const editor of lipidEditors) editor.repaint();
+    refreshSummaries(recipe, box, atoms);
     status.textContent = `${count ? `${objects.length} molecule${objects.length === 1 ? '' : 's'}` : 'No molecule'}`
       + `${recipe.membrane ? ', bilayer' : ''} · ${octahedron ? `octahedron of ${fixed(x, 1)} nm` : `box ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm`}`
       + ` · about ${round(atoms)} atoms`;
@@ -246,6 +278,7 @@ export async function mount(ctx, puid, fromUid) {
   function refreshLayout(now = true) {
     clearTimeout(history.timer);
     history.timer = setTimeout(remember, 350);      // a change is remembered once it has settled
+    recipeChanged();
     measured = measure();
     hint.hidden = objects.length > 0 || !stage;
     if (!stage) { refreshNumbers(null); return; }
@@ -604,35 +637,90 @@ export async function mount(ctx, puid, fromUid) {
             : 'The box follows the molecules as they move: a cube, wide enough for them to turn every way.'))));
   }
 
+  /** The known membrane the leaflets come from, as long as they are still its own. */
+  function renderFollows() {
+    const preset = known && known.membranes.find((one) => one.name === values.membrane_preset);
+    follows.hidden = !preset;
+    follows.textContent = preset ? `The leaflets are those of: ${preset.title}.` : '';
+  }
+
+  function applyPreset(preset) {
+    values.membrane_preset = preset.name;
+    values.lipids_upper = preset.lipids_upper.map(({ name, ratio }) => ({ name, ratio }));
+    values.lipids_lower = preset.lipids_lower.map(({ name, ratio }) => ({ name, ratio }));
+    renderMembraneFields();
+    renderBoxFields();
+    refreshLayout();
+    toast(`${preset.title}: the leaflets are filled.${preset.approximations.length ? ' Read what the model replaces or leaves out.' : ''}`, 'ok');
+  }
+
   function renderMembraneFields() {
     const on = recipeNow().membrane;
     const changed = (name) => {
       if (name === 'membrane') { ensureBox(); renderMembraneFields(); renderEditor(); }
+      // a leaflet changed by hand is no longer the known membrane
+      if (name.startsWith('lipids_') && values.membrane_preset) { values.membrane_preset = ''; renderFollows(); }
       renderBoxFields();
-      if (name !== 'membrane') renderMembraneLegend();
       refreshLayout();
     };
+    lipidEditors.length = 0;
+    const leaflets = on ? ['lipids_upper', 'lipids_lower'].map((name) => {
+      const editor = lipidControl(fieldOf(name), values, changed, { colors: lipidColor, catalog, counts: (field) => leafletCounts[field] });
+      lipidEditors.push(editor);
+      return editor.node;
+    }) : null;
     setChildren(membraneFields, fieldControl(fieldOf('membrane'), values, changed, { prefix: 's' }),
-      on ? ['lipids_upper', 'lipids_lower'].map((name) => fieldControl(fieldOf(name), values, changed, { prefix: 's', colors: lipidColor })) : null);
+      on && known ? presetPicker({ presets: known.membranes, notOffered: known.not_offered, current: values.membrane_preset || '', prefix: 's', onApply: applyPreset }) : null,
+      on ? follows : null, leaflets,
+      on && fieldOf('packing') ? fieldControl(fieldOf('packing'), values, () => refreshLayout(), { prefix: 's' }) : null);
+    renderFollows();
   }
 
-  // the colour keys of the lipid rows follow the list of lipids, which a change in one leaflet can reorder
-  function renderMembraneLegend() {
-    for (const row of membraneFields.querySelectorAll('.row')) {
-      const key = row.querySelector('.key');
-      const chosen = row.querySelector('select');
-      if (key && chosen) key.style.background = lipidColor(chosen.value);
-    }
-  }
-
-  const otherGroups = ['Ions', 'Model', 'Protocol'].map((group) => h('details', { class: 'box scene-more' }, h('summary', {}, group),
-    h('div', { class: 'fields', style: 'margin-top: 10px', 'data-group': group })));
   function renderOthers() {
-    for (const details of otherGroups) {
-      const holder = details.querySelector('[data-group]');
-      setChildren(holder, fields.filter((field) => field.group === holder.dataset.group)
-        .map((field) => fieldControl(field, values, () => refreshLayout(), { prefix: 's' })));
-    }
+    const control = (field) => fieldControl(field, values, () => refreshLayout(), { prefix: 's' });
+    const group = (name) => h('div', { class: 'fields' }, fields.filter((field) => field.group === name).map(control));
+    setChildren(modelFields, group('Model'), group('Ions'));
+    setChildren(protocolFields, group('Protocol'));
+  }
+
+  /** What each step holds now, next to its title: the choices are read without opening it. */
+  function refreshSummaries(recipe, box, atoms) {
+    const proteins = objects.filter((object) => !isSmall(object)).length;
+    const small = objects.length - proteins;
+    summaries.molecules.textContent = objects.length ? [proteins ? `${proteins} protein${proteins === 1 ? '' : 's'}` : '',
+      small ? `${small} small molecule${small === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ') : 'none yet';
+    const preset = known && known.membranes.find((one) => one.name === values.membrane_preset);
+    summaries.membrane.textContent = !recipe.membrane ? 'none: water alone'
+      : (preset ? preset.title : recipe.lipids_upper.map((lipid) => `${lipid.name} ${lipid.ratio}`).join(' : ') + (recipe.lipids_lower.length ? ', two different leaflets' : ''));
+    const [x, y, z] = box.size;
+    summaries.box.textContent = box.shape === 'octahedron' ? `octahedron, ${fixed(x, 1)} nm` : `${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm`;
+    summaries.model.textContent = `${recipe.force_field} · ${String(recipe.water).toUpperCase()} · ${recipe.salt} mol/L ${recipe.cation} Cl-`;
+    summaries.protocol.textContent = `${recipe.temperature} K · ${recipe.production_ns} ns at ${recipe.time_step} fs`;
+    summaries.build.textContent = `about ${round(atoms)} atoms`;
+  }
+
+  // ---- before the build: the server reads the recipe and says what to know of it
+  /** What a build is asked with: the recipe as the scene stands, and the structures it places. */
+  function payload() {
+    const placed = new Set(objects.map((object) => object.structure));
+    const recipe = { ...recipeNow(), objects: objects.map((object) => (object.attachedTo
+      ? { structure: object.structure, name: object.name, attached_to: find(object.attachedTo).name }
+      : { structure: object.structure, name: object.name, position: object.position.map((value) => Number(value.toFixed(4))), rotation: object.rotation })) };
+    recipe.ligand_charges = Object.fromEntries([...structures.values()].filter((structure) => structure.kind === 'ligand' && placed.has(structure.key))
+      .map((structure) => [structure.key, chargeOf(structure.key)]));
+    if (!recipe.membrane) { delete recipe.lipids_upper; delete recipe.lipids_lower; delete recipe.membrane_preset; }
+    const given = Object.fromEntries([...structures.values()].filter((structure) => placed.has(structure.key)).map((structure) => [structure.key, structure.text]));
+    return { recipe, structures: given };
+  }
+  const check = buildCheck(builder.name, payload);
+  function recipeChanged() {
+    acknowledged = '';
+    submit.lastChild.textContent = 'Build';
+    check.stale();
+    clearTimeout(checkTimer);
+    // checked as the person goes, while the step is open and the structures are light enough to send at each change
+    const weight = [...structures.values()].reduce((sum, structure) => sum + structure.text.length, 0);
+    if (builder.available && steps.build && steps.build.open && weight < 600000) checkTimer = setTimeout(() => check.run(), 1200);
   }
 
   function renderForm() {
@@ -690,16 +778,24 @@ export async function mount(ctx, puid, fromUid) {
     error.hidden = true;
     submit.disabled = true;
     try {
-      const placed = new Set(objects.map((object) => object.structure));
-      const recipe = { ...recipeNow(), objects: objects.map((object) => (object.attachedTo
-        ? { structure: object.structure, name: object.name, attached_to: find(object.attachedTo).name }
-        : { structure: object.structure, name: object.name, position: object.position.map((value) => Number(value.toFixed(4))), rotation: object.rotation })) };
-      recipe.ligand_charges = Object.fromEntries([...structures.values()].filter((structure) => structure.kind === 'ligand' && placed.has(structure.key))
-        .map((structure) => [structure.key, chargeOf(structure.key)]));
-      if (!recipe.membrane) { delete recipe.lipids_upper; delete recipe.lipids_lower; }
-      const given = Object.fromEntries([...structures.values()].filter((structure) => placed.has(structure.key)).map((structure) => [structure.key, structure.text]));
-      const sim = await api(`/api/projects/${puid}/builds`, { method: 'POST',
-        body: { builder: builder.name, title: title.value.trim(), recipe, structures: given, lane: lane.value, queue: true } });
+      const { recipe, structures: given } = payload();
+      const asked = JSON.stringify(recipe);
+      if (acknowledged !== asked) {
+        // the server reads the recipe first: what it warns of is shown before anything is launched
+        clearTimeout(checkTimer);
+        const result = await check.run();
+        acknowledged = asked;
+        if (result && (!result.ok || result.warnings)) {
+          steps.build.open = true;
+          check.node.scrollIntoView({ block: 'nearest' });
+          if (result.ok) submit.lastChild.textContent = 'Build anyway';
+          submit.disabled = false;
+          return;
+        }
+      }
+      const body = { builder: builder.name, title: title.value.trim(), recipe, structures: given, lane: lane.value, queue: true };
+      if (threads.value.trim()) body.resources = { num_cpus: Number(threads.value) };
+      const sim = await api(`/api/projects/${puid}/builds`, { method: 'POST', body });
       drafts.delete(puid);
       toast(`${sim.uid}: the build is queued`, 'ok');
       location.hash = `#/projects/${puid}/${sim.uid}`;
@@ -729,21 +825,27 @@ export async function mount(ctx, puid, fromUid) {
         h('div', { class: 'help' }, 'Click a molecule, then drag an arrow to move it or a ring to turn it. Drag the background to look around, '
           + 'right-drag to slide the view, wheel to zoom. z is up: the bilayer lies in the plane z = 0.')),
       h('div', { class: 'scene-panel' },
-        h('div', { class: 'box' }, h('h4', {}, 'Molecules'),
+        step(1, 'molecules', 'Molecules', 'What is simulated: proteins and small molecules, placed in the scene.', true,
           h('div', { class: 'row wrap' }, button('Add files', { iconName: 'plus', title: 'Proteins as PDB files, small molecules as SDF or MOL2 files', onclick: () => picker.click() }), picker,
             h('span', { class: 'row', style: 'gap: 4px' }, code, source, button('Add', { onclick: addFromDatabase }))),
           h('div', { class: 'help', style: 'margin: 6px 0 8px' }, 'Proteins as PDB files: their water, ligands and ions are left out, their hydrogens rebuilt. '
             + 'Small molecules as SDF or MOL2 files with all their hydrogens: a ligand given in the coordinates of its protein follows it. '
             + 'Files can also be dropped on the scene.'),
           list, editor, warnings),
-        h('div', { class: 'box' }, h('h4', {}, 'Membrane'), membraneFields),
-        h('div', { class: 'box' }, h('h4', {}, 'Box and water'), boxFields),
-        otherGroups,
-        h('div', { class: 'box' }, h('h4', {}, 'What will be built (estimate)'), legend, numbers,
+        step(2, 'membrane', 'Membrane', 'A bilayer or not, and its lipids: a known membrane, or leaflets composed by hand.', true, membraneFields),
+        step(3, 'box', 'Box and water', 'How much room and water around the molecules.', true, boxFields),
+        step(4, 'model', 'Force field, water and ions', 'The physical model: the parameters of the molecules, of the water and of the salt.', false, modelFields),
+        step(5, 'protocol', 'Simulation protocol', 'Temperature, pressure, and how long the equilibration and the production last.', false, protocolFields),
+        step(6, 'build', 'Check and build', 'What will be built, what to know before launching it, and where it runs.', true,
+          legend, numbers, check.node,
           h('div', { class: 'fields', style: 'margin-top: 12px' },
             h('div', { class: 'field' }, h('label', { for: 's-title' }, 'Title'), title),
-            h('div', { class: 'field' }, h('label', { for: 's-lane' }, 'Lane'), lane)),
+            h('div', { class: 'field' }, h('label', { for: 's-lane' }, 'Lane'), lane,
+              h('div', { class: 'help' }, 'The machine or the queue the build runs on. A build uses CPU threads only, no GPU.')),
+            h('div', { class: 'field' }, h('label', { for: 's-threads' }, 'CPU threads of the build'), threads,
+              h('div', { class: 'help' }, 'Left empty: what the lane gives by default. More threads shorten the conversion and the checks; the packing of a bilayer runs on one.'))),
           h('div', { class: 'row' }, submit, h('span', { class: 'muted small' }, 'Packing a bilayer takes from minutes to more than an hour, on CPU.')))))));
+  steps.build.addEventListener('toggle', () => { if (steps.build.open && !check.shown()) recipeChanged(); });
 
   renderForm();
   try {

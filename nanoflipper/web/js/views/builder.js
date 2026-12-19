@@ -4,7 +4,8 @@
 import { api } from '../api.js';
 import { h, setChildren, button, icon, toast } from '../dom.js';
 import { createViewer } from '../molstar.js';
-import { fieldControl, recipeOf } from '../recipe-form.js';
+import { fieldControl, lipidControl, presetPicker, recipeOf } from '../recipe-form.js';
+import { buildCheck } from '../build-check.js';
 import { toolsNotice } from '../tools-check.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -137,12 +138,39 @@ export async function mount(ctx, puid) {
     lanes.map((l) => h('option', { value: l.name }, `${l.name}${l.machine ? ` (${l.machine})` : ''}`)));
   lane.value = lanes[0].name;
   const submit = button('Build', { kind: 'primary', iconName: 'play' });
+  const threads = h('input', { id: 'b-threads', type: 'number', min: '1', max: '256', placeholder: 'of the lane' });
   const picker = h('input', { type: 'file', id: 'b-file', accept: '.pdb,.ent' });
+  // what the server knows of the lipids of a builder and of the known membranes it can place, asked once for each
+  const knowledge = new Map();
+  async function learn(name) {
+    if (!knowledge.has(name)) {
+      // only the builders that place lipids have a table of them
+      const places = builders.find((b) => b.name === name).fields.some((field) => field.type === 'lipids');
+      const [lipids, membranes] = places ? await Promise.all([api(`/api/builders/${name}/lipids`).catch(() => null),
+        api(`/api/builders/${name}/membranes`).catch(() => null)]) : [null, null];
+      knowledge.set(name, { catalog: lipids && lipids.lipids.length ? lipids.lipids : null, known: membranes });
+    }
+    return knowledge.get(name);
+  }
+  let checkTimer = 0;
+  let acknowledged = '';      // the recipe whose warnings the person has been shown
   let viewer = null;
   let titleTouched = false;
   title.addEventListener('input', () => { titleTouched = true; });
 
   const recipe = () => recipeOf(state.builder.fields, state.values);
+  const payload = () => (state.structure ? { recipe: recipe(), structure: state.structure } : { recipe: recipe() });
+  const check = buildCheck(() => state.builder.name, payload);
+  /** After any change: the estimate follows, and the server reads the recipe again a moment later. */
+  function changed() {
+    refreshEstimate();
+    acknowledged = '';
+    submit.lastChild.textContent = 'Build';
+    check.stale();
+    clearTimeout(checkTimer);
+    const ready = state.builder.available && (state.builder.structure !== 'required' || state.structure);
+    if (ready && state.structure.length < 600000) checkTimer = setTimeout(() => check.run(), 1000);
+  }
   // the programs of the builder chosen, looked for on the machine of the lane chosen
   const toolsBox = h('div', {});
   const showTools = () => setChildren(toolsBox, state.builder && state.builder.available ? toolsNotice(state.builder.name, lane) : null);
@@ -172,9 +200,30 @@ export async function mount(ctx, puid) {
       if (!group) groups.push(group = { name: field.group, fields: [] });
       group.fields.push(field);
     }
+    const { catalog, known } = knowledge.get(state.builder.name) || {};
+    const leaflet = (name) => {
+      // a leaflet changed by hand is no longer the known membrane
+      if (name.startsWith('lipids_') && state.values.membrane_preset) { state.values.membrane_preset = ''; renderFields(); }
+      changed();
+    };
+    const control = (field) => {
+      if (field.name === 'membrane_preset') {
+        return known ? presetPicker({ presets: known.membranes, notOffered: known.not_offered, current: state.values.membrane_preset || '', onApply: (preset) => {
+          state.values.membrane_preset = preset.name;
+          state.values.lipids_upper = preset.lipids_upper.map(({ name, ratio }) => ({ name, ratio }));
+          state.values.lipids_lower = preset.lipids_lower.map(({ name, ratio }) => ({ name, ratio }));
+          renderFields();
+          changed();
+          toast(`${preset.title}: the leaflets are filled.${preset.approximations.length ? ' Read what the model replaces or leaves out.' : ''}`, 'ok');
+        } }) : null;
+      }
+      if (field.type === 'lipids') return lipidControl(field, state.values, leaflet, { catalog }).node;
+      return fieldControl(field, state.values, changed);
+    };
+    const wide = (field) => field.type === 'lipids' || field.name === 'membrane_preset';
     setChildren(fieldsBox, groups.map((group) => h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, group.name),
-      h('div', { class: group.fields.some((f) => f.type === 'lipids') ? '' : 'fields' },
-        group.fields.map((field) => fieldControl(field, state.values, refreshEstimate))))));
+      group.fields.filter(wide).map(control),
+      h('div', { class: 'fields' }, group.fields.filter((field) => !wide(field)).map(control)))));
   }
 
   function renderMolecule() {
@@ -190,7 +239,7 @@ export async function mount(ctx, puid) {
         + `${found.size_nm.map((v) => v.toFixed(1)).join(' × ')} nm.`
         + (Object.keys(found.removed).length ? `\nLeft out: ${Object.entries(found.removed).map(([name, n]) => `${n} ${name}`).join(', ')}.` : ''),
       state.builder.structure === 'optional' ? h('div', {}, h('button', { class: 'link-btn', type: 'button', onclick: () => {
-        state.molecule = null; state.structure = ''; state.fileName = ''; picker.value = ''; renderAll();
+        state.molecule = null; state.structure = ''; state.fileName = ''; picker.value = ''; renderAll(); changed();
         if (viewer) viewer.plugin.clear();
         document.getElementById('builder-msg').hidden = false;
       } }, 'Build without this protein')) : null) : null);
@@ -205,7 +254,7 @@ export async function mount(ctx, puid) {
             h('span', { class: 'muted small' }, builder.available ? builder.description : builder.unavailable_reason)));
       }
       const radio = h('input', { type: 'radio', name: 'builder', id, checked: builder === state.builder, disabled: !builder.available,
-        onchange: () => { state.builder = builder; state.values = {}; renderAll(); showTools(); } });
+        onchange: async () => { state.builder = builder; state.values = {}; await learn(builder.name); renderAll(); showTools(); changed(); } });
       return h('label', { class: `builder-choice${builder === state.builder ? ' on' : ''}${builder.available ? '' : ' off'}`, for: id }, radio,
         h('span', {}, h('b', {}, builder.title), h('span', { class: 'muted small' }, builder.available ? builder.description : builder.unavailable_reason)));
     }));
@@ -229,6 +278,7 @@ export async function mount(ctx, puid) {
       state.structure = text;
       state.fileName = file.name;
       renderAll();
+      changed();
       document.getElementById('builder-msg').hidden = true;
       if (!viewer) viewer = await createViewer(ctx.info.molstar, 'builder-canvas');
       await viewer.plugin.clear();
@@ -244,8 +294,22 @@ export async function mount(ctx, puid) {
     error.hidden = true;
     submit.disabled = true;
     try {
+      const asked = JSON.stringify(recipe());
+      if (acknowledged !== asked) {
+        // the server reads the recipe first: what it warns of is shown before anything is launched
+        clearTimeout(checkTimer);
+        const result = await check.run();
+        acknowledged = asked;
+        if (result && (!result.ok || result.warnings)) {
+          check.node.scrollIntoView({ block: 'nearest' });
+          if (result.ok) submit.lastChild.textContent = 'Build anyway';
+          submit.disabled = false;
+          return;
+        }
+      }
       const body = { builder: state.builder.name, title: title.value.trim(), recipe: recipe(), lane: lane.value, queue: true };
       if (state.structure) body.structure = state.structure;
+      if (threads.value.trim()) body.resources = { num_cpus: Number(threads.value) };
       const sim = await api(`/api/projects/${puid}/builds`, { method: 'POST', body });
       toast(`${sim.uid}: the build is queued`, 'ok');
       location.hash = `#/projects/${puid}/${sim.uid}`;
@@ -263,15 +327,20 @@ export async function mount(ctx, puid) {
     error, toolsBox,
     h('div', { class: 'builder' },
       h('div', { class: 'builder-form' }, choices, moleculeBox, fieldsBox,
-        h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, 'Build'),
+        h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, 'Check and build'), check.node,
           h('div', { class: 'fields' },
             h('div', { class: 'field' }, h('label', { for: 'b-title' }, 'Title'), title),
-            h('div', { class: 'field' }, h('label', { for: 'b-lane' }, 'Lane'), lane)),
+            h('div', { class: 'field' }, h('label', { for: 'b-lane' }, 'Lane'), lane,
+              h('div', { class: 'help' }, 'The machine or the queue the build runs on. A build uses CPU threads only, no GPU.')),
+            h('div', { class: 'field' }, h('label', { for: 'b-threads' }, 'CPU threads of the build'), threads,
+              h('div', { class: 'help' }, 'Left empty: what the lane gives by default.'))),
           h('div', { class: 'row' }, submit, h('span', { class: 'muted small' }, 'A build takes a few CPU threads for some minutes, no GPU.')))),
       h('div', { class: 'builder-preview' },
         h('div', { class: 'box' }, h('h4', {}, 'Molecule'), stage),
         h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, 'What will be built (estimate)'), sketch, numbers)))));
+  if (state.builder) await learn(state.builder.name);
   renderAll();
   showTools();
-  return { destroy: () => { if (viewer) viewer.dispose(); } };
+  changed();
+  return { destroy: () => { clearTimeout(checkTimer); if (viewer) viewer.dispose(); } };
 }

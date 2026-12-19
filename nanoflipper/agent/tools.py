@@ -373,13 +373,16 @@ def browse_inputs(client: Any, args: Args) -> str:
        "production_ns": _number("Simulated time of the last molecular dynamics step, in nanoseconds"),
        "num_gpus": _integer("GPUs asked for"), "num_cpus": _integer("CPU threads"),
        "time": _string("Time limit of each job, as Slurm writes it (24:00:00, 2-00:00:00)"),
+       "mdrun": _string("How mdrun uses the machine, in place of the flags of the lane: gpu_all (everything on the GPU), "
+                        "update_cpu, bonded_cpu, pme_cpu, few_threads; without a GPU one_rank, two_ranks, four_ranks. "
+                        "Leave it out unless the person asks: benchmark_simulation measures which is fastest"),
        "queue": _boolean("Queue it right away (default false)")},
       ["project", "title", "input_dir"], read_only=False)
 def create_simulation(client: Any, args: Args) -> str:
     project = project_uid(args.need("project"))
     input_dir = args.need("input_dir")
     body: dict[str, Any] = {"title": args.need("title"), "input_dir": input_dir, "queue": args.bool("queue")}
-    for key in ("lane", "structure", "topology"):
+    for key in ("lane", "structure", "topology", "mdrun"):
         if args.given(key):
             body[key] = args.str(key)
     if "index" in args.raw and args.raw["index"] is not None:
@@ -557,14 +560,18 @@ def inspect_structure(client: Any, args: Args) -> str:
       create_simulation takes that folder as input_dir. An all-atom scene (builder all_atom_scene) takes its
       structures by name and places them with the objects of its recipe, for example structures {"gpcr": {"source":
       "opm", "id": "6cm4"}} and recipe {"objects": [{"structure": "gpcr"}], "lipids_upper": [{"name": "POPC",
-      "ratio": 1}]}; packing a bilayer takes from minutes to more than an hour.""",
+      "ratio": 1}]}; packing a bilayer takes from minutes to more than an hour. The answer ends with what the server
+      advises about the recipe (a choice science advises against, a consequence to keep in mind): tell the person.
+      With check_only, nothing is created: the recipe is read and the same advice is given, to decide before
+      building.""",
       {"project": PROJECT, "builder": _string("Name of the builder (list_builders)"), "title": _string("Title of the build"),
        "recipe": {"type": "object", "description": "Values of the builder's fields, by name; the ones left out keep their defaults"},
        "structure_path": _string("For the builders of one protein: its PDB file on the server (in a folder browse_inputs allows)"),
        "structures": {"type": "object", "description": "For a scene: its structures by name, each {\"path\": a .pdb file of the server} "
                                                        "or {\"source\": \"rcsb\" or \"opm\", \"id\": a PDB code}"},
        "lane": _string("Where the build runs; \"auto\" for the lane with room, the default lane when left out"),
-       "num_cpus": _integer("CPU threads"), "queue": _boolean("Queue it right away (default true)")},
+       "num_cpus": _integer("CPU threads"), "queue": _boolean("Queue it right away (default true)"),
+       "check_only": _boolean("Only read the recipe: what the build would be and what to know before it; nothing is created")},
       ["project", "builder", "title"], read_only=False)
 def create_build(client: Any, args: Args) -> str:
     project = project_uid(args.need("project"))
@@ -589,6 +596,19 @@ def create_build(client: Any, args: Args) -> str:
         if not isinstance(given, dict):
             raise ToolError("'structures' must be an object, e.g. {\"protein\": {\"path\": \"/data/protein.pdb\"}}")
         body["structures"] = {str(name): _structure(value, f"structures.{name}") for name, value in given.items()}
+    # the server reads the recipe first: what it advises is part of the answer, whether the build is created or not
+    read = client.request("POST", f"/api/builders/{body['builder']}/check",
+                          body={key: body[key] for key in ("recipe", "structure_path", "structures") if key in body})
+    advice = [f"  {item['level'].upper()}: {item['text']}" for item in read["advice"]]
+    if read.get("preset"):
+        advice += [f"  The membrane is the model \"{read['preset']['title']}\" (list_membranes gives its sources). It replaces or leaves out:"]
+        advice += [f"    - {text}" for text in read["preset"]["approximations"]]
+    advice = ["What to know of this recipe:", *advice] if advice else ["The server has no warning for this recipe."]
+    if args.bool("check_only"):
+        args.int("num_cpus", lo=1, hi=1024)
+        args.str("lane")
+        return "\n".join([f"Nothing was created. The build would run {len(read['stages'])} stages:",
+                          *[f"  {stage['name']}: {stage['title']}" for stage in read["stages"]], *advice])
     if args.given("lane"):
         body["lane"] = args.str("lane")
     if args.given("num_cpus"):
@@ -608,6 +628,7 @@ def create_build(client: Any, args: Args) -> str:
     elif molecule:
         left = ", ".join(f"{n} {name}" for name, n in molecule["removed"].items())
         lines.append(f"Molecule: {molecule['residues']} residues, {molecule['atoms']} atoms" + (f"; left out: {left}" if left else ""))
+    lines += advice
     lines.append(f"Follow it with wait_for_simulations [\"{project}/{sim['uid']}\"], then get_simulation for the folder of its inputs.")
     return "\n".join(lines)
 
@@ -646,13 +667,17 @@ def get_simulation(client: Any, args: Args) -> str:
         lines.append(f"Analysis of {sim['project_uid']}/{sim.get('parent')}, step {sim['spec'].get('step')}: get_analysis reads its results.")
     if sim.get("analyses"):
         lines.append("Analyses: " + ", ".join(f"{one['uid']} ({one['step']}, {one['status']})" for one in sim["analyses"]))
+    for warning in sim.get("warnings") or []:
+        lines.append(f"Warning of the job: {warning}")
     if sim.get("kind") == "benchmark":
         lines.append(f"Benchmark of {sim['project_uid']}/{sim.get('parent')}, step {sim['spec'].get('step')}: get_benchmark reads its results.")
     if sim.get("benchmarks"):
         lines.append("Benchmarks: " + ", ".join(f"{one['uid']} ({one['step']} on {one['lane']}, {one['status']})" for one in sim["benchmarks"]))
     if sim.get("tuning"):
         tuning = sim["tuning"]
-        lines.append(f"mdrun settings kept from the benchmark {tuning['benchmark']}: {tuning['flags']} -ntomp {tuning['threads']} "
+        lines.append(f"mdrun settings chosen by hand ({tuning.get('variant')}): {tuning['flags']} -ntomp {tuning['threads']} (not measured: "
+                     "benchmark_simulation tells whether another is faster)" if tuning.get("chosen") else
+                     f"mdrun settings kept from the benchmark {tuning['benchmark']}: {tuning['flags']} -ntomp {tuning['threads']} "
                      f"({tuning['ns_per_day']:g} ns/day measured)")
     if sim.get("replicas"):
         lines.append(("Replica of " + sim["replica_of"] + "; the others: " if sim.get("replica_of") else "Replicas: ")

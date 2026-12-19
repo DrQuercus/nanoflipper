@@ -6,7 +6,7 @@
 > externe (Elsa en premier).
 >
 > Statut : plan d'origine (version 2 du 18/12/2026), conservé pour ses choix de conception. **Les phases 0 à 5
-> sont réalisées dans la version 1.0.0rc4, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
+> sont réalisées dans la version 1.0.0rc5, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
 > les serveurs dans la [mise en service](MISE-EN-SERVICE.md).
 ---
 
@@ -356,7 +356,7 @@ quoi corriger) et ses conventions de noms.
 
 ## 11. Feuille de route
 
-### État à la version 1.0.0rc4
+### État à la version 1.0.0rc5
 
 | Phase | Contenu | État |
 |---|---|---|
@@ -368,6 +368,24 @@ quoi corriger) et ses conventions de noms.
 | 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
 | 6 | Builder natif tout-atome | fait : éditeur de scène 3D (protéines et petites molécules placées librement, bicouche, eau, ions) construit par AmberTools (packmol-memgen, tleap) et converti pour GROMACS ; vérifié avec les vrais outils. Champs de force AMBER seulement (CHARMM36 par CHARMM-GUI) ; petites molécules en GAFF2 (antechamber, charges AM1-BCC), états de protonation par pKa (PROPKA), coiffes ACE/NME |
 | 7 | Analyses à la demande, figures, export complet d'un projet | fait : analyses (RMSD, RMSF, rayon de giration, densité, épaisseur, aire par lipide, film de la trajectoire), réplicas et leur comparaison (moyenne ± erreur standard), notifications, figures exportables en SVG, export complet d'un projet en zip avec sa description |
+
+**Refonte des builders (19/12/2026, version 1.0.0rc5).** À la demande : un éditeur plus intuitif et plus de
+réglages, « avec toute la précision qu'un outil scientifique demande ». Fait : un build qui ne peut pas tourner dit
+pourquoi, avant et après le lancement (outils manquants cherchés sur la machine, messages de GROMACS et de tleap
+relus) ; panneau en six étapes, description de chaque réglage ; bibliothèque de 257 lipides tout-atome et quatre
+stérols expérimentaux, lue dans la table de PACKMOL-Memgen ; membranes connues (*E. coli*, *B. subtilis*,
+érythrocyte) dont chaque nombre a été relu dans l'article par deux lectures indépendantes, avec ce que le modèle
+laisse de côté ; eau OPC3, rayon de coupure, thermostat, barostat, pas d'écriture, graine, effort d'empaquetage ;
+réseau élastique et pas de temps pour Martini ; choix à la main du réglage GPU/CPU de `mdrun` ; relecture de la
+recette par le serveur avant le build. Vérifié avec les vrais outils (AmberTools 26, GROMACS 2026.3) : protéine dans
+OPC3 avec Nose-Hoover et Parrinello-Rahman, membrane d'*E. coli* (tout-atome et Martini), bicouche à l'ergostérol,
+bicouche dans OPC : construits puis simulés jusqu'à la production. La membrane d'érythrocyte, la plus chargée en
+espèces, a révélé deux vrais défauts, corrigés : l'arrondi des charges des sphingomyélines faisait refuser le système
+par grompp (la conversion ramène désormais chaque molécule à une charge entière) ; et un empaquetage « fast » y
+laissait des atomes superposés (0,09 Å), d'où une force infinie et une minimisation qui ne bougeait pas — le build
+calcule maintenant les forces une fois avant de rendre le système et s'arrête avec la raison, et une simulation
+dont la minimisation ne démarre pas le dit au lieu d'échouer à l'étape suivante. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
+champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 
 **Plan vitesse (19/12/2026).** Écrire un moteur plus rapide que GROMACS a été écarté : à algorithme égal le gain
 n'existe pas. Quatre leviers ont été ajoutés à la place : un job de benchmark qui mesure les réglages de `mdrun` sur
