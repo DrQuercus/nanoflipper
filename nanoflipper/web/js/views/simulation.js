@@ -22,7 +22,7 @@ const CURVES_EVERY = 4;   // refreshes of the page between two readings of the e
 const COMPARED = { rmsd: 'RMSD', rmsd_ligands: 'RMSD of ligands', gyration: 'Rg', thickness: 'Thickness', area: 'Area per lipid' };
 
 function describeStep(step) {
-  if (step.kind === 'build' || step.kind === 'analysis') return step.title || 'Stage';
+  if (['build', 'analysis', 'benchmark'].includes(step.kind)) return step.title || 'Stage';
   if (step.kind === 'minimization') return `Energy minimization (${step.integrator}), up to ${step.nsteps.toLocaleString('en-GB')} steps`;
   const length = step.time_ps ? `${fmtSimTime(step.time_ps)} ` : '';
   return `${length}molecular dynamics (${step.nsteps.toLocaleString('en-GB')} steps of ${Number((step.dt_ps * 1000).toPrecision(3))} fs)`;
@@ -148,6 +148,8 @@ export async function mount(ctx, puid, suid) {
           title: 'Create a simulation from the inputs this build made', onclick: () => newSimulationDialog(ctx, project, sim.built.folder) }) : null,
         sim.kind === 'simulation' && sim.steps.some((step) => step.kind === 'md' && step.state !== 'pending') ? button('Analyse', { iconName: 'pulse',
           title: 'Run the analyses of the trajectory as a job: RMSD, fluctuations, density across the bilayer, area per lipid, and a film', onclick: analyse }) : null,
+        sim.kind === 'simulation' && sim.steps.some((step) => step.kind === 'md' && step.state !== 'pending') ? button('Benchmark', { iconName: 'pulse',
+          title: 'Measure how fast this simulation can run on its lane: a few minutes of short runs under several settings of mdrun', onclick: benchmark }) : null,
         sim.kind === 'simulation' ? button('Replicas', { iconName: 'plus',
           title: 'Repeat this simulation: new simulations from the same inputs, each drawing its own starting velocities', onclick: replicate }) : null,
         sim.kind === 'build' && sim.spec.builder === 'all_atom_scene' ? h('a', { class: 'btn', href: `#/projects/${puid}/scene/${sim.uid}`,
@@ -172,7 +174,8 @@ export async function mount(ctx, puid, suid) {
     const r = sim.resources || {};
     const isBuild = sim.kind === 'build';
     tabButtons.curves.hidden = sim.kind !== 'simulation';
-    tabButtons.results.hidden = sim.kind !== 'analysis';
+    tabButtons.results.hidden = !['analysis', 'benchmark'].includes(sim.kind);
+    tabButtons.view.hidden = sim.kind === 'benchmark';
     tabButtons.family.hidden = !(sim.kind === 'simulation' && (sim.replicas || []).length);
     const rows = [
       ['Lane', sim.lane],
@@ -182,6 +185,8 @@ export async function mount(ctx, puid, suid) {
         (sim.gpus || []).length ? `GPU ${sim.gpus.join(', ')}` : ''].filter(Boolean).join(' · ')],
       ...(sim.kind === 'analysis' ? [
         ['Analysis of', h('span', {}, h('a', { href: `#/projects/${puid}/${sim.parent}` }, sim.parent), `, step ${sim.spec.step}`)],
+      ] : sim.kind === 'benchmark' ? [
+        ['Benchmark of', h('span', {}, h('a', { href: `#/projects/${puid}/${sim.parent}` }, sim.parent), `, step ${sim.spec.step}, ${sim.spec.seconds} s for each setting`)],
       ] : isBuild ? [
         ['Builder', sim.spec.builder.replace(/_/g, ' ')],
         ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in a box of ${sim.built.box_nm.join(' × ')} nm` : ''],
@@ -192,6 +197,10 @@ export async function mount(ctx, puid, suid) {
         ['Imported from', sim.spec.imported_from],
         ['Analyses', (sim.analyses || []).length ? h('span', {}, sim.analyses.flatMap((one, index) => [index ? ' · ' : '',
           h('a', { href: `#/projects/${puid}/${one.uid}` }, one.uid), ` ${one.step} (${one.status})`])) : ''],
+        ['Benchmarks', (sim.benchmarks || []).length ? h('span', {}, sim.benchmarks.flatMap((one, index) => [index ? ' · ' : '',
+          h('a', { href: `#/projects/${puid}/${one.uid}` }, one.uid), ` ${one.step} on ${one.lane} (${one.status})`])) : ''],
+        ['mdrun settings', sim.tuning ? h('span', {}, h('span', { class: 'mono' }, `${sim.tuning.flags} -ntomp ${sim.tuning.threads}`),
+          ` · ${fmtNumber(sim.tuning.ns_per_day)} ns/day in the benchmark `, h('a', { href: `#/projects/${puid}/${sim.tuning.benchmark}` }, sim.tuning.benchmark)) : ''],
         [sim.replica_of ? 'Replica of' : 'Replicas', (sim.replicas || []).length ? h('span', {}, sim.replicas.flatMap((one, index) => [index ? ' · ' : '',
           h('a', { href: `#/projects/${puid}/${one.uid}`, title: one.title }, one.uid),
           one.uid === sim.replica_of ? ' (the first run' : ' (', `${one.uid === sim.replica_of ? ', ' : ''}${STATUS_LABELS[one.status] || one.status})`])) : ''],
@@ -281,8 +290,74 @@ export async function mount(ctx, puid, suid) {
         : `No energy written yet for ${step}: the curves appear when GROMACS writes its first values.`));
   }
 
+  /** What a benchmark measured: each setting with its speed, the best one, and the way to keep it. */
+  async function refreshBenchmark() {
+    const data = await api(`${path}/benchmark`);
+    const key = JSON.stringify(data);
+    if (key === shownResults) return;
+    shownResults = key;
+    const top = Math.max(1, ...data.variants.map((one) => one.ns_per_day || 0));
+    const round = (value) => fmtNumber(Number(value.toPrecision(3)));      // a timed run tells no more than three digits
+    const named = (name) => data.variants.find((one) => one.name === name);
+    const use = (one) => formDialog(`Use “${one.title}” for ${data.parent}`, {
+      submitLabel: 'Use this setting',
+      fields: [{ name: 'family', label: `Also for the replicas of ${data.parent} on ${data.lane}`, type: 'checkbox', value: true,
+        help: `${data.parent} will run mdrun with ${one.flags} -ntomp ${one.threads} from its next job on. A job that is running keeps the setting it started with.` }],
+      onSubmit: async (values) => {
+        const done = await api(`${path}/apply`, { method: 'POST', body: { variant: one.name, family: values.family } });
+        toast(`${done.applied_to.join(', ')}: ${one.name === 'current' ? 'the settings of the lane again' : 'setting kept'}`);
+        shownResults = '';
+        await refreshBenchmark();
+      },
+    });
+    const speed = (one) => {
+      if (one.ns_per_day) {
+        return [h('b', {}, round(one.ns_per_day)), one.copies > 1 ? h('span', { class: 'muted' }, ` in total (${one.each.map((v) => round(v)).join(' + ')})`) : null];
+      }
+      if (one.state === 'failed') return h('span', { class: 'muted', title: one.reason }, 'did not run');
+      return h('span', { class: 'muted' }, one.state === 'running' ? 'running…' : one.state === 'completed' ? '' : 'waiting');
+    };
+    const action = (one) => {
+      if (one.copies > 1 || (!one.ns_per_day && one.name !== 'current')) return null;
+      if (data.applied === one.name || (!data.applied && one.name === 'current')) return h('span', { class: 'chip completed' }, 'in use');
+      return button(one.name === 'current' ? 'Back to this' : 'Use', { small: true, onclick: () => use(one),
+        title: `Run ${data.parent} with this setting from its next job on` });
+    };
+    const table = h('div', { class: 'box table-scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', { class: 'num' }, 'ns/day'), h('th', { class: 'num' }, 'Against now'), h('th', {}, ''), h('th', {}, ''))),
+      h('tbody', {}, data.variants.map((one) => h('tr', {},
+        h('td', {}, h('div', {}, one.name === data.best ? h('b', {}, one.title) : one.title, one.copies > 1 ? '' : ''),
+          h('div', { class: 'muted small mono' }, `mdrun ${one.flags} -ntomp ${one.threads}${one.copies > 1 ? `  × ${one.copies}` : ''}`),
+          one.state === 'failed' && one.reason ? h('div', { class: 'small', style: 'color: var(--st-failed); max-width: 560px' }, one.reason) : null),
+        h('td', { class: 'num' }, speed(one)),
+        h('td', { class: 'num' }, one.relative && one.name !== 'current' ? `× ${round(one.relative)}` : ''),
+        h('td', { style: 'width: 28%' }, one.ns_per_day ? h('div', { class: 'progress speed', role: 'img',
+          'aria-label': `${round(one.ns_per_day)} ns/day` }, h('i', { style: `width: ${(100 * one.ns_per_day) / top}%` })) : null),
+        h('td', { class: 'actions' }, action(one)))))));
+    const facts = [];
+    const best = data.best ? named(data.best) : null;
+    if (best) {
+      facts.push(`Fastest for one simulation: ${best.title.toLowerCase()}, ${round(best.ns_per_day)} ns/day`
+        + (best.relative && best.name !== 'current' ? ` (× ${round(best.relative)} of what it runs with now)` : best.name === 'current' ? ', which is what it runs with now' : ''));
+    }
+    const together = data.best_together && data.best_together !== data.best ? named(data.best_together) : null;
+    if (together) {
+      facts.push(`Most in total: ${together.title.toLowerCase()}, ${round(together.ns_per_day)} ns/day together`
+        + `${together.relative ? ` (× ${round(together.relative)})` : ''}. Simulations run side by side, as replicas, would yield more than one after the other: `
+        + 'sharing is a setting of the lane, for its administrator');
+    }
+    const r = data.resources || {};
+    setChildren(resultsBox,
+      h('div', { class: 'muted small', style: 'margin-bottom: 10px' },
+        `Each setting ran ${data.step} of ${data.parent} for ${data.seconds} s on ${data.lane}, with ${r.num_cpus} CPU threads and ${r.num_gpus} GPU${r.num_gpus === 1 ? '' : 's'}. `
+        + 'The speed is the one GROMACS reports for the second half of the run.'),
+      facts.length ? h('div', { class: 'alert info' }, facts.join('. ') + '.') : null,
+      table);
+  }
+
   /** The curves an analysis wrote: one chart per quantity, with the numbers that sum each up. */
   async function refreshResults() {
+    if (sim.kind === 'benchmark') return refreshBenchmark();
     const data = await api(`${path}/results`);
     const key = JSON.stringify(data);
     if (key === shownResults) return;
@@ -383,6 +458,21 @@ export async function mount(ctx, puid, suid) {
         : h('div', { class: 'empty', style: 'margin-top: 14px' }, 'No replica has a completed analysis of this step yet: « Analyse them all » runs one for each that has begun it.'));
   }
 
+  function benchmark() {
+    formDialog(`Benchmark of ${sim.uid}`, {
+      submitLabel: 'Run the benchmark',
+      fields: [{ name: 'seconds', label: 'Seconds for each setting', type: 'number', required: true, value: '60', max: '600',
+        help: `About eight settings of mdrun are tried on ${sim.lane}, one after the other, with the CPU threads and the GPU of ${sim.uid}: `
+          + 'what goes to the GPU, how many threads, and several simulations side by side. It takes a GPU for ten minutes or so.' }],
+      onSubmit: async (values) => {
+        const seconds = Number(values.seconds);
+        if (!Number.isInteger(seconds) || seconds < 10 || seconds > 600) throw new Error('Give a number of seconds from 10 to 600');
+        const made = await api(`${path}/benchmarks`, { method: 'POST', body: { seconds } });
+        location.hash = `#/projects/${puid}/${made.uid}`;
+      },
+    });
+  }
+
   function replicate() {
     const lanes = ctx.info.lanes || [];
     formDialog(`Replicas of ${sim.uid}`, {
@@ -457,9 +547,10 @@ export async function mount(ctx, puid, suid) {
       h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
       Object.values(tabs))));
   await refresh();
-  stepsTitle.textContent = sim.kind === 'build' ? 'Stages of the build' : sim.kind === 'analysis' ? 'Stages of the analysis' : 'Steps';
+  stepsTitle.textContent = sim.kind === 'build' ? 'Stages of the build' : sim.kind === 'analysis' ? 'Stages of the analysis'
+    : sim.kind === 'benchmark' ? 'Settings tried' : 'Steps';
   tabButtons.view.textContent = sim.kind === 'analysis' ? 'Film' : '3D view';
-  showTab(sim.kind === 'build' ? (sim.built ? 'view' : 'log') : sim.kind === 'analysis' ? 'results'
+  showTab(sim.kind === 'build' ? (sim.built ? 'view' : 'log') : ['analysis', 'benchmark'].includes(sim.kind) ? 'results'
     : sim.status === 'building' || sim.status === 'queued' ? 'files' : 'curves');
   return { refresh };
 }

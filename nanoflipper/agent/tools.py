@@ -229,8 +229,8 @@ def num(value: Any) -> str:
 
 
 def step_text(step: dict[str, Any]) -> str:
-    if step.get("kind") == "build":
-        return step.get("title") or "stage of the build"
+    if step.get("kind") in ("build", "analysis", "benchmark"):
+        return step.get("title") or "stage"
     if step.get("kind") == "minimization":
         return f"minimization ({step.get('integrator')}), up to {step.get('nsteps')} steps"
     length = sim_time(step["time_ps"]) if step.get("time_ps") else f"{step.get('nsteps')} steps"
@@ -614,6 +614,14 @@ def get_simulation(client: Any, args: Args) -> str:
         lines.append(f"Analysis of {sim['project_uid']}/{sim.get('parent')}, step {sim['spec'].get('step')}: get_analysis reads its results.")
     if sim.get("analyses"):
         lines.append("Analyses: " + ", ".join(f"{one['uid']} ({one['step']}, {one['status']})" for one in sim["analyses"]))
+    if sim.get("kind") == "benchmark":
+        lines.append(f"Benchmark of {sim['project_uid']}/{sim.get('parent')}, step {sim['spec'].get('step')}: get_benchmark reads its results.")
+    if sim.get("benchmarks"):
+        lines.append("Benchmarks: " + ", ".join(f"{one['uid']} ({one['step']} on {one['lane']}, {one['status']})" for one in sim["benchmarks"]))
+    if sim.get("tuning"):
+        tuning = sim["tuning"]
+        lines.append(f"mdrun settings kept from the benchmark {tuning['benchmark']}: {tuning['flags']} -ntomp {tuning['threads']} "
+                     f"({tuning['ns_per_day']:g} ns/day measured)")
     if sim.get("replicas"):
         lines.append(("Replica of " + sim["replica_of"] + "; the others: " if sim.get("replica_of") else "Replicas: ")
                      + ", ".join(f"{one['uid']} ({one['status']})" for one in sim["replicas"]))
@@ -685,6 +693,88 @@ def replicate_simulation(client: Any, args: Args) -> str:
     lines.append(f"Follow them with wait_for_simulations [{refs}]." if body["queue"]
                  else "They are not queued: queue_simulation starts each of them.")
     return "\n".join(lines)
+
+
+@tool("benchmark_simulation", "Benchmark a simulation",
+      """Measure how fast a simulation can run on its lane: a job of a few minutes that runs one of its dynamics steps
+      under several settings of mdrun (which forces go to the GPU, how many CPU threads, several simulations side by
+      side on one GPU) with the CPU threads and the GPU the simulation has. The step must have begun (its run file
+      exists). Follow it with wait_for_simulations, then get_benchmark; apply_benchmark keeps a setting.""",
+      {"project": PROJECT, "simulation": SIMULATION,
+       "step": _string("Dynamics step to run (default: the last one that has begun, usually the production)"),
+       "seconds": _integer("How long each setting runs (10 to 600, default 60)"),
+       "lane": _string("The lane to measure (default: the lane of the simulation)")},
+      ["simulation"], read_only=False)
+def benchmark_simulation(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    body: dict[str, Any] = {"queue": True}
+    for key in ("step", "lane"):
+        if args.given(key):
+            body[key] = args.str(key)
+    if args.given("seconds"):
+        body["seconds"] = args.int("seconds", lo=10, hi=600)
+    made = client.request("POST", sim_path(project, uid) + "/benchmarks", body=body)
+    tried = made["spec"]["variants"]
+    return (f"Created the benchmark {project}/{made['uid']} of {project}/{uid}, step {made['spec']['step']}, on lane {made['lane']}: "
+            f"{len(tried)} settings of {made['spec']['seconds']} s each, {made['status']}.\n"
+            f"Follow it with wait_for_simulations [\"{project}/{made['uid']}\"], then get_benchmark {project}/{made['uid']}.")
+
+
+@tool("get_benchmark", "Read the results of a benchmark",
+      """The speed each setting of a benchmark reached, in ns/day, against the setting the simulation runs with now;
+      the fastest for one simulation, and what several simulations side by side yield in total. Give the id of the
+      benchmark (get_simulation lists the benchmarks of a simulation).""",
+      {"project": PROJECT, "simulation": _string("Id of the benchmark, e.g. S7 (or P1/S7)")}, ["simulation"])
+def get_benchmark(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    data = client.request("GET", sim_path(project, uid) + "/benchmark")
+    r = data["resources"]
+    lines = [f"Benchmark {project}/{uid} of {project}/{data['parent']}, step {data['step']}, on lane {data['lane']} "
+             f"({r.get('num_cpus')} CPU threads, {r.get('num_gpus')} GPU): {data['status']}."]
+    for one in data["variants"]:
+        what = f"mdrun {one['flags']} -ntomp {one['threads']}".replace("  ", " ") + (f", {one['copies']} at once" if one["copies"] > 1 else "")
+        if one["ns_per_day"]:
+            against = f", x{one['relative']:g} of now" if one["relative"] and one["name"] != "current" else ""
+            each = f" in total ({', '.join(f'{v:g}' for v in one['each'])} each)" if one["copies"] > 1 else ""
+            lines.append(f"  {one['name']:<14} {one['ns_per_day']:g} ns/day{each}{against}   [{what}]")
+        elif one["state"] == "failed":
+            lines.append(f"  {one['name']:<14} did not run: {one['reason'] or 'see its log'}   [{what}]")
+        else:
+            lines.append(f"  {one['name']:<14} {one['state']}   [{what}]")
+    if data["best"]:
+        best = next(one for one in data["variants"] if one["name"] == data["best"])
+        lines.append(f"Fastest for one simulation: {best['name']} ({best['ns_per_day']:g} ns/day). "
+                     + ("It is what the simulation runs with now." if best["name"] == "current" or data["applied"] == best["name"]
+                        else f"apply_benchmark {project}/{uid} with variant \"{best['name']}\" keeps it for {project}/{data['parent']}."))
+    if data["best_together"] and data["best_together"] != data["best"]:
+        together = next(one for one in data["variants"] if one["name"] == data["best_together"])
+        lines.append(f"Most in total: {together['name']} ({together['ns_per_day']:g} ns/day over {together['copies']} simulations): "
+                     "simulations run side by side, as replicas, would yield more than one after the other. Sharing is a setting "
+                     "of the lane, for its administrator.")
+    if data["applied"]:
+        lines.append(f"{project}/{data['parent']} runs with the setting {data['applied']} of this benchmark.")
+    return "\n".join(lines)
+
+
+@tool("apply_benchmark", "Keep a setting of a benchmark for its simulation",
+      """Make a simulation run mdrun with a setting its benchmark measured, from its next job on (a running job keeps
+      the setting it started with). With family, its replicas on the same lane get it too. The variant "current"
+      gives the simulation back the settings of its lane.""",
+      {"project": PROJECT, "simulation": _string("Id of the benchmark, e.g. S7 (or P1/S7)"),
+       "variant": _string("Name of the setting, as get_benchmark lists it (gpu_all, update_cpu…)"),
+       "family": _boolean("Also for the replicas of the simulation that run on the same lane (default false)")},
+      ["simulation", "variant"], read_only=False)
+def apply_benchmark(client: Any, args: Args) -> str:
+    project, uid = simulation_ref(args)
+    done = client.request("POST", sim_path(project, uid) + "/apply", body={"variant": args.need("variant"), "family": args.bool("family")})
+    who = ", ".join(f"{project}/{one}" for one in done["applied_to"])
+    if not done["tuning"]:
+        return f"{who} will run with the settings of the lane again."
+    tuning = done["tuning"]
+    text = f"{who} will run mdrun with {tuning['flags']} -ntomp {tuning['threads']} ({tuning['ns_per_day']:g} ns/day in the benchmark)."
+    if done["running"]:
+        text += f" Running now with the earlier settings: {', '.join(done['running'])}; the new ones hold from their next job."
+    return text
 
 
 @tool("compare_replicas", "Compare a simulation with its replicas",

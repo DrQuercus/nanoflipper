@@ -107,6 +107,15 @@ def check_spec(spec: dict[str, Any]) -> None:
         if name == structure_stem:
             raise SpecError(f"Step {name} would overwrite the starting structure {spec['structure']}: rename its .mdp")
         seen.add(name)
+    tuning = spec.get("tuning")
+    if tuning:
+        # settings of mdrun kept from a benchmark: they are written into the script
+        from nanoflipper.benchmark import FLAGS_RE
+
+        threads = tuning.get("threads") if isinstance(tuning, dict) else None
+        if not isinstance(tuning, dict) or not FLAGS_RE.fullmatch(str(tuning.get("flags") or "")) \
+                or isinstance(threads, bool) or not isinstance(threads, int) or not 1 <= threads <= 1024:
+            raise SpecError("tuning: the mdrun settings kept for this simulation are not ones a benchmark gives")
 
 
 # ---------------------------------------------------------------- the script
@@ -316,9 +325,11 @@ printf '== %(done)s in %%s/%(output)s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$NF_RUN_
 
 
 def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], functions: str,
-                 registry_lines: str = "", setup: str = "", output: str = "system", done: str = "system built") -> str:
-    """The bash script of a job made of stages (a build, an analysis): the stages of ``sim`` in order, each a
-    function of ``functions``, run in the folder work/; ``output`` is the folder of what the job is for."""
+                 registry_lines: str = "", setup: str = "", output: str = "system", done: str = "system built",
+                 gpus: bool = False) -> str:
+    """The bash script of a job made of stages (a build, an analysis, a benchmark): the stages of ``sim`` in order,
+    each a function of ``functions``, run in the folder work/; ``output`` is the folder of what the job is for.
+    Such a job asks for no GPU, unless ``gpus`` (a benchmark measures the GPU its simulation will have)."""
     spec = sim["spec"]
     if not SAFE_PATH_RE.fullmatch(str(run_dir)):
         raise SpecError(f"The run folder {run_dir} holds characters that a job script cannot carry safely")
@@ -330,7 +341,8 @@ def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources
     lines = ["#!/bin/bash"]
     if lane.type == "slurm":
         name = job_name(sim)
-        lines += slurm_header(lane, name, run_dir, {**resources, "num_gpus": 0}, f"nanoflipper:{tag}:{name.split('-', 2)[1]}")
+        lines += slurm_header(lane, name, run_dir, resources if gpus else {**resources, "num_gpus": 0},
+                              f"nanoflipper:{tag}:{name.split('-', 2)[1]}")
     lines.append(f"# nanoflipper {tag} ({spec.get('kind') or 'build'}): written by the server at each launch, do not edit")
     values = {"run_dir": shlex.quote(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
               "gmx": lane.gmx, "threads": int(resources["num_cpus"])}
@@ -358,8 +370,12 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
     environment = "\n".join(part for part in (registry_lines.strip("\n"), lane.setup) if part.strip()) or ":"
     limit, margin = time_limit(lane, resources)
+    # the settings of mdrun: the ones of the lane, or the ones a benchmark found best for this simulation
+    tuning = spec.get("tuning") or {}
+    flags = str(tuning["flags"]) if tuning else lane.mdrun_flags
+    threads = min(int(tuning.get("threads") or resources["num_cpus"]), int(resources["num_cpus"])) if tuning else int(resources["num_cpus"])
     # a checkpoint every few minutes: less is lost when a job dies, and the 3D preview follows the run
-    mdrun_flags = lane.mdrun_flags if "-cpt" in lane.mdrun_flags.split() else f"-cpt {CHECKPOINT_MINUTES} {lane.mdrun_flags}".strip()
+    mdrun_flags = flags if "-cpt" in flags.split() else f"-cpt {CHECKPOINT_MINUTES} {flags}".strip()
     lines = ["#!/bin/bash"]
     if lane.type == "slurm":
         name = job_name(sim)
@@ -367,7 +383,7 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     lines.append(f"# nanoflipper {tag}: written by the server at each launch, do not edit")
     body = BODY % {
         "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
-        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "threads": int(resources["num_cpus"]),
+        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "threads": threads,
         "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),

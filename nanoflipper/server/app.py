@@ -369,6 +369,41 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
             scheduler.wake()
         return {"simulations": [manager.describe(sim, detail=False) for sim in sims], "notes": made["notes"]}
 
+    @app.post("/api/projects/{puid}/simulations/{suid}/benchmarks")
+    def create_benchmark(request: Request, puid: str, suid: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Measure how fast a step of a simulation runs under several settings of mdrun, on the lane it runs on:
+        a job of a few minutes with the CPU threads and the GPU of the simulation."""
+        project_for(request, puid)
+        user = current_user(request)
+        unknown = set(body) - {"step", "seconds", "lane", "resources", "queue"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        sim = manager.create_benchmark(puid, suid, step=body.get("step"), seconds=body.get("seconds"), lane=body.get("lane"),
+                                       resources=body.get("resources"), created_by=user.get("username") or "")
+        audit(request, "create_benchmark", f"{puid}/{sim['uid']}", sim["title"])
+        if body.get("queue", True):
+            sim = manager.queue(puid, sim["uid"])
+            audit(request, "queue_simulation", f"{puid}/{sim['uid']}", sim["lane"])
+            scheduler.wake()
+        return manager.describe(sim)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/benchmark")
+    def benchmark_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        """What a benchmark measured: nanoseconds per day of each setting, the best one, what its simulation uses."""
+        project_for(request, puid)
+        return manager.benchmark_results(puid, suid)
+
+    @app.post("/api/projects/{puid}/simulations/{suid}/apply")
+    def apply_benchmark(request: Request, puid: str, suid: str, body: dict = Body(...)) -> dict[str, Any]:
+        """Keep a setting of a benchmark for its simulation (and its replicas on the same lane, with ``family``)."""
+        project_for(request, puid)
+        unknown = set(body) - {"variant", "family"}
+        if unknown:
+            raise HTTPException(400, f"Unknown field(s): {', '.join(sorted(unknown))}")
+        done = manager.apply_benchmark(puid, suid, body.get("variant"), body.get("family", False))
+        audit(request, "apply_benchmark", f"{puid}/{suid}", f"{body.get('variant')} to {', '.join(done['applied_to'])}")
+        return done
+
     @app.get("/api/projects/{puid}/simulations/{suid}/family")
     def family_results(request: Request, puid: str, suid: str) -> dict[str, Any]:
         """A simulation and its replicas compared: state of each, curves of their analyses on one axis, and the mean

@@ -5,7 +5,8 @@ at a third SIGTERM it aborts without a checkpoint.
 
 Environment: FAKE_GMX_SLEEP (seconds a mdrun takes, default 0.05), FAKE_GMX_FAIL (step whose mdrun fails),
 FAKE_GMX_GROMPP_FAIL (step whose grompp fails), FAKE_GMX_STOP (step whose first mdrun stops early, as at a time
-limit), FAKE_GMX_CALLS (file that records every call).
+limit), FAKE_GMX_CALLS (file that records every call), FAKE_GMX_BENCH_FAIL (an option with its value, as
+"-update gpu": the timed runs of a benchmark that carry it fail, as on a machine that cannot do it).
 """
 import json
 import os
@@ -42,6 +43,30 @@ def main():
             return 1
         tpr.write_text(json.dumps({"mdp": option(args, "-f"), "conf": option(args, "-c"), "checkpoint": option(args, "-t")}))
         print(f"gmx grompp (fake): wrote {tpr}", file=sys.stderr)
+        return 0
+    if args[0] == "mdrun" and "-noconfout" in args and option(args, "-s"):
+        # a timed run of a benchmark: no final structure, and a speed that follows the settings it was given
+        name, source = option(args, "-deffnm"), Path(option(args, "-s"))
+        if not source.is_file():
+            print(f"Fatal error:\nFile {source} not found", file=sys.stderr)
+            return 1
+        refused = os.environ.get("FAKE_GMX_BENCH_FAIL", "")
+        if refused and refused in " ".join(args):
+            print("Program:     gmx mdrun, version 2099.1-fake\n\nInconsistency in user input:\nUpdate task on the GPU was required, "
+                  "but the following condition(s) were not satisfied:\n\nVirtual sites are not supported.\n\n"
+                  "For more information and tips for troubleshooting, please check the GROMACS website", file=sys.stderr)
+            return 1
+        speed = 100.0
+        text = " ".join(args)
+        for flags, factor in (("-update gpu", 1.3), ("-pme cpu", 0.6), ("-bonded cpu", 0.95), ("-pin off", 0.7), ("-ntmpi 2", 1.1), ("-ntmpi 4", 0.9)):
+            if flags in text:
+                speed *= factor
+        speed *= 0.8 + 0.2 * min(int(option(args, "-ntomp", "1")), 8) / 8
+        time.sleep(min(float(os.environ.get("FAKE_GMX_SLEEP", "0.05")), 2.0))
+        Path(f"{name}.log").write_text(f"fake mdrun, timed run of {source.name}\n\n                 (ns/day)    (hour/ns)\n"
+                                       f"Performance:   {speed:10.3f} {24 / speed:12.3f}\n")
+        for suffix in ("xtc", "edr"):
+            Path(f"{name}.{suffix}").write_text("written during the timed run\n")
         return 0
     if args[0] == "mdrun":
         name = option(args, "-deffnm")
@@ -186,6 +211,9 @@ def main():
         source, target = Path(option(args, "-s")), Path(option(args, "-o"))
         if source.is_file() and option(args, "-n") and option(args, "-until") is None:   # the part of a system a group holds
             target.write_text(json.dumps({**json.loads(source.read_text()), "group": sys.stdin.read().strip()}))
+            return 0
+        if source.is_file() and option(args, "-nsteps") is not None:                     # a run without end, for a benchmark
+            target.write_text(json.dumps({**json.loads(source.read_text()), "nsteps": int(option(args, "-nsteps"))}))
             return 0
         if not source.is_file() or option(args, "-until") is None:
             print("Fatal error: convert-tpr needs -s and -until", file=sys.stderr)

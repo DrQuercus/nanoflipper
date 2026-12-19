@@ -18,7 +18,7 @@ from nanoflipper import __version__
 
 log = logging.getLogger("nanoflipper.notify")
 EVENTS = ("completed", "failed", "stopped")
-KINDS = {"simulation": "Simulation", "build": "Build", "analysis": "Analysis"}
+KINDS = {"simulation": "Simulation", "build": "Build", "analysis": "Analysis", "benchmark": "Benchmark"}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

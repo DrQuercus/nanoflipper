@@ -15,6 +15,7 @@ from typing import Any
 import json
 
 from nanoflipper import analysis as analysismod
+from nanoflipper import benchmark as benchmod
 from nanoflipper import builder as buildermod
 from nanoflipper import ligands, structures
 from nanoflipper import gmxfiles, jobscript
@@ -38,6 +39,7 @@ PROGRESS_SECONDS = 15.0     # the log of a running step is read again at most th
 RATE_WINDOW = 900.0         # the speed is measured over the last quarter of an hour
 RATE_MIN_SECONDS = 5.0      # and not before the step has been watched this long
 TEXT_LIMIT = 200
+NOT_A_SIMULATION = {"build": "a build", "analysis": "an analysis", "benchmark": "a benchmark"}
 INPUTS = ".inputs"          # the files a simulation was created from, one relative path a line: what a replica copies
 MAX_REPLICAS = 20
 # What a job writes for a step, beside its .mdp: none of it is an input of a replica.
@@ -451,7 +453,7 @@ class Manager:
         spec = parent["spec"]
         kind = spec.get("kind") or "simulation"
         if kind != "simulation":
-            raise ManagerError(f"{uid} is {'a build' if kind == 'build' else 'an analysis'}: a simulation is what is repeated")
+            raise ManagerError(f"{uid} is {NOT_A_SIMULATION.get(kind, 'not a simulation')}: a simulation is what is repeated")
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_REPLICAS:
             raise ManagerError(f"count is the number of replicas to create, from 1 to {MAX_REPLICAS}")
         parent_dir = self.sim_dir(project, uid)
@@ -498,6 +500,8 @@ class Manager:
         new_spec = {"structure": spec["structure"], "topology": spec["topology"], "index": spec.get("index") or "",
                     "maxwarn": spec.get("maxwarn", 0), "steps": described, "imported_from": spec.get("imported_from") or "",
                     "replica_of": root}
+        if spec.get("tuning") and lane_name == parent["lane"]:
+            new_spec["tuning"] = spec["tuning"]         # measured on this lane: it holds for the copies that run there
         try:
             jobscript.check_spec(new_spec)
         except SpecError as exc:
@@ -666,7 +670,7 @@ class Manager:
         parent = self.simulation(project_uid, uid)
         kind = (parent["spec"].get("kind") or "simulation")
         if kind != "simulation":
-            raise ManagerError(f"{uid} is {'a build' if kind == 'build' else 'an analysis'}: a simulation is what is analysed")
+            raise ManagerError(f"{uid} is {NOT_A_SIMULATION.get(kind, 'not a simulation')}: a simulation is what is analysed")
         parent_dir = self.sim_dir(project, uid)
         moving = [s for s in parent["steps"] if s.get("kind") == "md"]
 
@@ -745,6 +749,118 @@ class Manager:
             except (ManagerError, KeyError, TypeError):
                 pass
         return {"uid": uid, "parent": spec["parent"], "step": spec["step"], "status": sim["status"], "results": out}
+
+    # ---------------------------------------------------------- benchmarks
+    def create_benchmark(self, project_uid: str, uid: str, *, step: Any = None, seconds: Any = None, lane: Any = None,
+                         resources: Any = None, created_by: str = "") -> dict[str, Any]:
+        """A benchmark of a step of a simulation: a job that runs its run file for a short time under several
+        settings of mdrun, with the CPU threads and the GPU the simulation has, and tells how fast each is."""
+        project = self.project(project_uid)
+        parent = self.simulation(project_uid, uid)
+        kind = parent["spec"].get("kind") or "simulation"
+        if kind != "simulation":
+            raise ManagerError(f"{uid} is {NOT_A_SIMULATION.get(kind, 'not a simulation')}: a simulation is what is benchmarked")
+        parent_dir = self.sim_dir(project, uid)
+        moving = [s for s in parent["steps"] if s.get("kind") == "md"]
+        if step:
+            chosen = next((s for s in moving if s["name"] == str(step)), None)
+            if chosen is None:
+                raise ManagerError(f"{uid} has no dynamics step named {step!r} (steps: {', '.join(s['name'] for s in moving) or 'none'})", 404)
+            if not (parent_dir / f"{chosen['name']}.tpr").is_file():
+                raise ManagerError(f"The step {chosen['name']} has not begun: its run file ({chosen['name']}.tpr) is written when it starts")
+        else:
+            chosen = next((s for s in reversed(moving) if (parent_dir / f"{s['name']}.tpr").is_file()), None)
+            if chosen is None:
+                raise ManagerError("No dynamics step of this simulation has begun yet: a benchmark runs the run file (.tpr) of a step, "
+                                   "written when the step starts. Queue the simulation, then benchmark it once its dynamics is under way")
+        seconds = benchmod.DEFAULT_SECONDS if seconds is None else seconds
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or not benchmod.MIN_SECONDS <= seconds <= benchmod.MAX_SECONDS:
+            raise ManagerError(f"seconds is how long each setting runs, from {benchmod.MIN_SECONDS} to {benchmod.MAX_SECONDS}")
+        wanted_lane = str(lane or parent["lane"])
+        if wanted_lane.strip().lower() == AUTO:
+            raise ManagerError("Name the lane: a benchmark measures one machine" + (
+                "" if lane else f" ({uid} has not been given one yet)"))
+        if isinstance(resources, dict):
+            given = dict(resources)
+        else:   # what the simulation has, on its lane; the defaults of another lane
+            given = {key: value for key, value in (parent.get("resources") or {}).items() if key in ("num_gpus", "num_cpus", "mem", "partition")} \
+                if wanted_lane == parent["lane"] else {}
+        lane_name, checked = self.check_resources(wanted_lane, given)
+        if checked["num_gpus"] > 1:
+            raise ManagerError("A benchmark measures one GPU: ask for one")
+        cfg = self.config.lane(lane_name)
+        tuning = parent["spec"].get("tuning") or {}
+        tried = benchmod.variants(checked["num_cpus"], checked["num_gpus"], str(tuning.get("flags") or cfg.mdrun_flags) if tuning else cfg.mdrun_flags,
+                                  tuning.get("threads"))
+        if "time" not in checked:
+            # no longer than it needs: a short job finds its place between the long ones
+            need = benchmod.seconds_needed(tried, seconds)
+            checked["time"] = f"{need // 3600:02d}:{need % 3600 // 60 + 1:02d}:00"
+        steps = benchmod.stages(tried)
+        spec = {"kind": "benchmark", "parent": uid, "parent_dir": str(parent_dir), "step": chosen["name"], "seconds": seconds,
+                "variants": tried, "steps": steps, "structure": "", "topology": "", "index": "", "maxwarn": 0, "imported_from": ""}
+        with self.lock:
+            sim = self.db.create_simulation(project_uid, title=f"Benchmark of {uid}, {chosen['name']}, on {lane_name}", lane=lane_name,
+                                            spec=spec, resources=checked, steps=[{**s, "state": "pending"} for s in steps],
+                                            created_by=created_by, message="Ready to queue")
+            try:
+                (self.sim_dir(project, sim["uid"]) / "results").mkdir(parents=True, exist_ok=False)
+            except OSError as exc:
+                self.db.delete_simulation(project_uid, sim["uid"])
+                raise ManagerError(f"Could not write the benchmark: {exc}", 500) from exc
+        return sim
+
+    def benchmark_results(self, project_uid: str, uid: str) -> dict[str, Any]:
+        """What a benchmark measured: the speed of each setting, and which is best."""
+        project = self.project(project_uid)
+        sim = self.simulation(project_uid, uid)
+        spec = sim["spec"]
+        if spec.get("kind") != "benchmark":
+            raise ManagerError(f"{uid} is not a benchmark", 404)
+        states = {step["name"]: step.get("state") or "pending" for step in sim.get("steps") or []}
+        out = benchmod.results(self.sim_dir(project, uid), spec, states)
+        parent = self.db.get_simulation(project_uid, spec["parent"])
+        applied = ((parent or {}).get("spec") or {}).get("tuning") or {}
+        return {"uid": uid, "parent": spec["parent"], "step": spec["step"], "lane": sim["lane"], "seconds": spec["seconds"],
+                "status": sim["status"], "resources": sim["resources"],
+                "applied": applied.get("variant") if applied.get("benchmark") == uid else None, **out}
+
+    def apply_benchmark(self, project_uid: str, uid: str, variant: Any, family: Any = False) -> dict[str, Any]:
+        """Keep a setting a benchmark measured for its simulation (and, with ``family``, for its replicas on the same
+        lane): their next jobs run mdrun with it. The setting "current" gives the simulation back to its lane's."""
+        with self.lock:
+            data = self.benchmark_results(project_uid, uid)
+            if not isinstance(family, bool):
+                raise ManagerError("family is true or false")
+            chosen = next((one for one in data["variants"] if one["name"] == str(variant)), None)
+            if chosen is None:
+                raise ManagerError(f"This benchmark has no setting named {variant!r} ({', '.join(one['name'] for one in data['variants'])})", 404)
+            if chosen["copies"] != 1:
+                raise ManagerError(f"{chosen['name']} is several simulations at once: it tells what sharing a GPU yields, and is not a "
+                                   "setting of one simulation. Sharing is a matter of the lane (see the guide)")
+            if chosen["name"] != "current" and not chosen["ns_per_day"]:
+                raise ManagerError(f"{chosen['name']} gave no speed in this benchmark" + (f": {chosen['reason']}" if chosen["reason"] else ""), 409)
+            parent = self.simulation(project_uid, data["parent"])
+            targets = [parent]
+            if family:
+                first = parent["spec"].get("replica_of") or parent["uid"]
+                targets += [one for one in self.db.list_simulations(project_uid)
+                            if one["uid"] != parent["uid"] and (one["spec"].get("kind") or "simulation") == "simulation"
+                            and (one["uid"] == first or one["spec"].get("replica_of") == first) and one["lane"] == data["lane"]]
+            tuning = None if chosen["name"] == "current" else {
+                "flags": chosen["flags"], "threads": chosen["threads"], "benchmark": uid, "variant": chosen["name"],
+                "title": chosen["title"], "ns_per_day": chosen["ns_per_day"], "lane": data["lane"]}
+            for target in targets:
+                spec = {key: value for key, value in target["spec"].items() if key != "tuning"}
+                if tuning:
+                    spec["tuning"] = tuning
+                    try:
+                        jobscript.check_spec(spec)
+                    except SpecError as exc:
+                        raise ManagerError(str(exc)) from exc
+                self.db.update_simulation(project_uid, target["uid"], spec=spec)
+            return {"applied_to": [target["uid"] for target in targets], "tuning": tuning,
+                    "running": [target["uid"] for target in targets if target["status"] in ACTIVE]}
 
     def family_results(self, project_uid: str, uid: str) -> dict[str, Any]:
         """A simulation and its replicas side by side: where each one is, what the latest completed analysis of each
@@ -1013,7 +1129,7 @@ class Manager:
             out["spec"] = sim.get("spec")
             project = self.db.get_project(sim["project_uid"])
             out["folder"] = str(self.sim_dir(project, sim["uid"])) if project else ""
-            if out["kind"] == "analysis":
+            if out["kind"] in ("analysis", "benchmark"):
                 out["parent"] = sim["spec"].get("parent")
             elif out["kind"] == "simulation":
                 others = sorted((other for other in self.db.list_simulations(sim["project_uid"]) if other["uid"] != sim["uid"]),
@@ -1021,6 +1137,10 @@ class Manager:
                 out["analyses"] = [{"uid": other["uid"], "title": other["title"], "status": other["status"], "step": other["spec"].get("step")}
                                    for other in others
                                    if (other.get("spec") or {}).get("kind") == "analysis" and other["spec"].get("parent") == sim["uid"]]
+                out["benchmarks"] = [{"uid": other["uid"], "status": other["status"], "step": other["spec"].get("step"), "lane": other["lane"]}
+                                     for other in others
+                                     if (other.get("spec") or {}).get("kind") == "benchmark" and other["spec"].get("parent") == sim["uid"]]
+                out["tuning"] = sim["spec"].get("tuning") or None
                 # the simulation it repeats, and the other replicas of that one
                 first = sim["spec"].get("replica_of") or sim["uid"]
                 out["replica_of"] = sim["spec"].get("replica_of") or None
@@ -1155,10 +1275,14 @@ class Manager:
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], analysismod.script(sim["spec"]), lines,
                                               output="results", done="analysis written")
+            elif sim["spec"].get("kind") == "benchmark":
+                lines = self.registry.lines(cfg.registry_machine, cfg.registry)
+                text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], benchmod.script(sim["spec"], cfg.gmx), lines,
+                                              output="results", done="benchmark written", gpus=True)
             else:
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)
-        except (SpecError, buildermod.RecipeError) as exc:
+        except (SpecError, buildermod.RecipeError, ValueError) as exc:
             raise LaneError(str(exc)) from exc
         script = run_dir / SCRIPT
         script.write_text(text)

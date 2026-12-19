@@ -385,3 +385,6 @@ i.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; fl
 .scene-objects li.attached .scene-object::before { content: "↳"; color: var(--ink-3); }
 
 .modal-body ul.notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+
+.progress.speed { height: 8px; border-radius: 3px; min-width: 120px; }
+.progress.speed > i { background: var(--series-1); border-radius: 3px; }

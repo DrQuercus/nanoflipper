@@ -416,3 +416,41 @@ def test_replicas_are_compared_and_a_chart_is_saved_as_a_figure(page, server, in
     assert download.value.suggested_filename == "RMSD_of_the_backbone.svg" and saved.startswith('<?xml version="1.0" encoding="UTF-8"?>')
     assert 'xmlns="http://www.w3.org/2000/svg"' in saved and "RMSD of the backbone (nm)" in saved and ">S1<" in saved and ">S2<" in saved
     assert saved.count("<path") == 2 and 'stroke="rgb(' in saved and "var(--" not in saved       # the colours are written, not named
+
+
+@browser
+def test_a_simulation_is_benchmarked_and_a_setting_is_kept(page, server, inputs):
+    import httpx
+
+    httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True,
+                                                              "resources": {"num_cpus": 8, "num_gpus": 0}})
+    for _ in range(300):
+        if httpx.get(f"{server}/api/projects/P1/simulations/S1").json()["status"] == "completed":
+            break
+        time.sleep(0.1)
+    page.goto(f"{server}/#/projects/P1/S1")
+    page.click('.actions button:has-text("Benchmark")')
+    page.fill("#f-seconds", "10")
+    page.click('button:has-text("Run the benchmark")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S2$/.test(location.hash)")
+    page.wait_for_selector(".chip.completed", timeout=60000)
+    page.wait_for_function("document.querySelectorAll('#content table.data tbody tr td.num b').length === 6")
+    rows = page.eval_on_selector_all("#content table.data tbody tr", "rows => rows.map(r => [...r.children].map(c => c.textContent.trim()))")
+    assert [row[0].split("mdrun")[0] for row in rows] == ["As it runs now", "One rank, all the threads", "2 ranks of 4 threads", "4 ranks of 2 threads",
+                                                          "2 simulations side by side", "4 simulations side by side"]
+    assert rows[0][1] == "100" and rows[0][4] == "in use" and rows[2][1] == "99" and rows[2][2] == "× 0.99" and rows[2][4] == "Use"
+    assert rows[5][1] == "238 in total (59.5 + 59.5 + 59.5 + 59.5)" and rows[5][4] == ""         # not a setting of one simulation
+    told = page.text_content("#content .alert.info")
+    assert "Fastest for one simulation: as it runs now, 100 ns/day, which is what it runs with now" in told
+    assert "Most in total: 4 simulations side by side, 238 ns/day together (× 2.38). Simulations run side by side" in told
+    assert "Each setting ran step10_npt of S1 for 10 s on local, with 8 CPU threads and 0 GPUs." in page.text_content("#content")
+    # a setting is kept for the simulation
+    page.click('#content table.data tbody tr:nth-child(3) button:has-text("Use")')
+    assert page.is_checked("#f-family")
+    page.click('button:has-text("Use this setting")')
+    page.wait_for_function("document.querySelector('#content table.data tbody tr:nth-child(3) td.actions').textContent.trim() === 'in use'")
+    assert page.text_content("#content table.data tbody tr:nth-child(1) td.actions").strip() == "Back to this"
+    page.goto(f"{server}/#/projects/P1/S1")
+    page.wait_for_function("document.querySelector('.page dl.kv') && document.querySelector('.page dl.kv').textContent.includes('mdrun settings')")
+    facts = page.text_content(".page dl.kv")
+    assert "-ntmpi 2 -ntomp 4 · 99 ns/day in the benchmark S2" in facts and "S2 step10_npt on local (completed)" in facts
