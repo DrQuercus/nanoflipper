@@ -464,6 +464,7 @@ name = "local"
 type = "local"
 max_jobs = 1
 gpus = []                           # GPU numbers handed to the jobs ([] = not managed)
+# gpu_share = 1                     # jobs that may run on one GPU at once (replicas of small systems: 2 to 4)
 gmx = "gmx"
 
 # [builder]                         # the builder of systems (protein in water needs GROMACS only)

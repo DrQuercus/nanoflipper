@@ -68,6 +68,11 @@ of its inputs and the number of particles: pass that folder to `create_simulatio
   ("Insert in the bilayer"): do not guess an orientation. A soluble protein above the bilayer needs its lowest atoms
   above z = 2.5 nm: `position` z of at least 2.5 plus what `inspect_structure` gives as the distance its atoms reach.
 - `membrane: false` builds the scene in water alone. A bilayer alone needs `box_x` and `box_y`.
+- Two options make the simulation faster, both to be offered, neither applied unasked: `time_step: 4` (the production
+  at 4 fs with hydrogen mass repartitioning: nearly twice the simulated time per day; equilibrium properties are
+  kept, motions are slightly slowed, and with a bilayer the production accepts one warning of GROMACS about the
+  double bonds of the lipid tails) and, in water alone, `box_shape: "octahedron"` (the same distance between
+  periodic images as the cube with a quarter less water; the whole scene is turned to fit the box).
 - Two objects must not overlap: the build is refused with the names of the two.
 
 Packing a bilayer takes from minutes to more than an hour. The box the answer announces is the one after
@@ -85,6 +90,16 @@ area per phospholipid. Each comes over the whole run and over its second half: a
 system has not settled. The area is the box divided by the phospholipids of a leaflet, so a protein or cholesterol
 in the bilayer is counted with them: say so when you report it. Curves and the film of the trajectory are in the web
 interface, on the page of the analysis.
+
+## Making a simulation faster
+
+`benchmark_simulation` measures, on the lane of a simulation whose dynamics has begun, how fast mdrun runs under
+several settings: which forces go to the GPU, how many CPU threads, and two or four simulations side by side in the
+same allocation. It takes a GPU for about ten minutes: ask first. `get_benchmark` gives the ns/day of each setting
+against the one in use; a difference under 3 % is noise. `apply_benchmark` keeps a setting for the simulation
+(`family: true` for its replicas on the same lane too); it holds from its next job. The settings with several
+simulations at once cannot be applied to one simulation: they tell whether replicas sharing a GPU would yield more
+in total, which is for the administrator of the lane to set up. Report the measured numbers, never an expected gain.
 
 ## Replicas
 

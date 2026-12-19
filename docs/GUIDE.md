@@ -106,6 +106,41 @@ Chaque nombre est donné sur l'ensemble et sur la seconde moitié de la trajecto
 trajectoire dans le navigateur, sans l'eau, molécules entières et centrées (250 images au plus). Les fichiers
 (`results/*.xvg`, `film.xtc`) se téléchargent depuis l'onglet Files.
 
+## Aller plus vite
+
+Quatre leviers, du moins coûteux au plus engageant. Ils se cumulent.
+
+**1. Mesurer les réglages de GROMACS : « Benchmark ».** Sur la page d'une simulation dont la dynamique a commencé, le
+bouton lance un job de quelques minutes qui fait tourner la même étape sous plusieurs réglages de `mdrun`, avec les
+threads et le GPU de la simulation : tout sur le GPU, l'intégration ou les liaisons sur le CPU, moins de threads,
+et deux ou quatre simulations **côte à côte** sur la même carte. La page donne les ns/jour de chacun et le rapport à
+ce qui tourne aujourd'hui. « Use » garde un réglage pour la simulation (et, si l'on veut, ses réplicas sur la même
+machine) : il s'applique à son prochain job. Un écart de moins de 3 % n'est pas présenté comme un gain : deux mesures
+du même réglage diffèrent d'autant. Un réglage que la machine refuse échoue seul, avec le message de GROMACS.
+
+**2. Un pas de temps de 4 fs.** Dans les builders tout-atome, « Time step of the production » : 4 fs au lieu de 2. La
+masse de chaque hydrogène des molécules est triplée, prise à l'atome qui le porte ; l'eau n'est pas modifiée et la
+masse totale est la même. Les hydrogènes, plus lents, supportent le pas plus long. Seule la production passe à 4 fs ;
+l'équilibration garde ses pas de 1 et 2 fs. Mesuré ici sur une petite protéine dans l'eau : 68 ns/jour contre 33,
+température et densité inchangées. À savoir :
+
+- les propriétés d'équilibre sont conservées, mais les mouvements sont légèrement ralentis : à éviter pour mesurer
+  une cinétique ou une diffusion ;
+- **en membrane**, GROMACS avertit que les doubles liaisons des queues lipidiques vibrent vite pour 4 fs (cinq pas
+  par période). La production accepte cet avertissement, et lui seul : c'est écrit en tête de son `.mdp`. Pour un
+  travail fin sur les lipides eux-mêmes, garder 2 fs ;
+- la validation faite ici porte sur des runs courts : comparer une fois 2 fs et 4 fs sur votre système (réplicas,
+  puis onglet Replicas) avant d'en faire la règle.
+
+**3. Une boîte en octaèdre tronqué**, pour les scènes **sans membrane** : « Shape of the box ». Les molécules restent
+aussi loin de leurs images périodiques que dans le cube, avec un quart d'eau en moins, donc un calcul d'autant plus
+rapide. La construction tourne l'ensemble de la scène pour l'ajuster à la boîte : les molécules gardent leur
+arrangement entre elles, pas leur orientation dans l'espace. (« Protein in water » propose déjà le dodécaèdre.)
+
+**4. Plusieurs simulations par carte.** Un petit système n'occupe pas toute une A40 : le benchmark dit ce que
+rapportent deux ou quatre simulations côte à côte (« Most in total »). Si le gain est net, l'administrateur peut
+ouvrir une lane qui partage les cartes (voir la mise en service) : les réplicas s'y lancent à plusieurs par GPU.
+
 ## Construire un système
 
 « Build a system », dans un projet, propose trois builders.
@@ -132,10 +167,11 @@ On compose le système comme on le voit : ce qui est dessiné est ce qui sera co
    bilayer »** cherche sa ceinture hydrophobe et la met en place (à quelques degrés près : vérifier, ajuster ; la
    couleur « hydrophobic and charged » aide). Une protéine soluble est posée dans l'eau, au-dessus. Chaque feuillet a
    sa composition : lipides et proportions, cholestérol compris.
-4. **La boîte suit les molécules** : carrée dans le plan de la membrane, cubique dans l'eau seule, avec la marge et
-   l'épaisseur d'eau demandées. On peut aussi fixer sa taille en x et y. Une bicouche seule se construit en donnant
+4. **La boîte suit les molécules** : carrée dans le plan de la membrane, cubique dans l'eau seule (ou en octaèdre
+   tronqué, plus économe), avec la marge et l'épaisseur d'eau demandées. On peut aussi fixer sa taille en x et y. Une bicouche seule se construit en donnant
    sa taille.
-5. **Ions, modèle, protocole** : sel et cation ; ff14SB ou ff19SB, eau TIP3P ou OPC ; température, durées.
+5. **Ions, modèle, protocole** : sel et cation ; ff14SB ou ff19SB, eau TIP3P ou OPC ; température, durées, et le pas
+   de temps de la production (2 ou 4 fs, voir « Aller plus vite »).
 6. **« Build »**. L'estimation (lipides, eau, atomes) est donnée avant ; le build donne les nombres réels.
 
 Le build enchaîne tleap (hydrogènes), packmol-memgen (bicouche et eau : **de quelques minutes à plus d'une heure**
@@ -235,6 +271,8 @@ pas annoncé.
     S3/                             une analyse
         work/                       ses fichiers intermédiaires
         results/                    ses courbes (.xvg) et son film (film.xtc, film.gro)
+    S4/                             un benchmark
+        results/<réglage>/run1.log  le journal de chaque essai, avec la vitesse que GROMACS y annonce
 ```
 
 Ces dossiers sont lisibles directement sur le stockage partagé : rien n'est enfermé dans une base.

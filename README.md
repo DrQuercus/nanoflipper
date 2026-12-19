@@ -3,7 +3,7 @@
 Dynamique moléculaire dans le navigateur, sur les machines Slurm du labo : construire un système, lancer et suivre
 des simulations GROMACS, voir les machines et leurs GPU, et piloter le tout depuis une IA par MCP.
 
-Version **1.0.0rc3** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
+Version **1.0.0rc4** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
 serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 - [Guide d'utilisation](docs/GUIDE.md)
@@ -21,11 +21,12 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 | **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal ; dernière image en 3D pendant le calcul. |
 | **Analyser** | Un bouton lance l'analyse d'une trajectoire comme un job : RMSD (protéine, ligands), fluctuation par résidu, rayon de giration, densité à travers la bicouche et son épaisseur, aire par lipide, et un **film** de la trajectoire lu dans le navigateur. |
 | **Répéter** | Des **réplicas** d'une simulation en un clic : mêmes entrées, vitesses de départ tirées indépendamment (les graines fixées dans les `.mdp` sont libérées). Un onglet les **compare** : courbes superposées, moyenne et erreur standard de chaque grandeur entre réplicas. |
+| **Aller plus vite** | Un **benchmark** mesure sur la machine les réglages de `mdrun` (ce qui va sur le GPU, threads, plusieurs simulations par carte) et garde le meilleur. Un **pas de 4 fs** (masses des hydrogènes réparties) double presque le temps simulé par jour. Une boîte en **octaèdre tronqué** enlève un quart de l'eau des systèmes solubles. Les lanes peuvent **partager une carte** entre plusieurs jobs. |
 | **Exporter** | Chaque courbe en figure SVG ou en CSV ; les résultats d'une simulation, ou un **projet entier** (entrées, recettes, scripts, journaux, énergies, analyses, avec sa description), en un zip. |
 | **Prévenir** | Un webhook (Mattermost, Slack, Rocket.Chat…) reçoit un message quand un job se termine, échoue ou est arrêté par sa machine. |
 | **Machines** | Les cartes graphiques de chaque machine (charge, mémoire, qui s'en sert) et sa file Slurm. |
 | **Comptes** | Ceux de CryoPlug : rien à créer, pas de mot de passe propre. Projets partagés entre membres. |
-| **IA** | Un serveur MCP de 25 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, compare, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
+| **IA** | Un serveur MCP de 28 outils et une skill : un agent regarde, construit, lance, suit, analyse, répète, compare, mesure la vitesse, arrête et prolonge, avec les droits de la personne. Il ne supprime rien et n'exécute aucune commande. |
 
 Rien n'est installé sur les machines de calcul : un job est un script bash, écrit dans le dossier de la simulation
 sur le stockage partagé, qui rend compte par des fichiers. Rien n'est jamais supprimé du disque.
@@ -173,6 +174,11 @@ Vérifié avec les vrais outils, pendant le développement et en CI :
   giration, densité, épaisseur, aire par lipide, film ;
 - les réplicas : entrées recopiées, graines libérées, simulations indépendantes menées à leur terme, puis comparées
   (trois réplicas d'une protéine avec ses ligands : RMSD, rayon de giration, moyenne et erreur standard) ;
+- le benchmark, sur CPU : cinq réglages mesurés sur un système de 30 000 atomes, arrêt et reprise en cours de mesure ;
+- le pas de 4 fs : villine dans l'eau, 68 ns/jour contre 33 à 2 fs, température (302,9 K pour 303,15) et densité
+  inchangées sur 300 ps ; même chose par la voie `pdb2gmx` ; une bicouche POPC/CHL1/POPE/POPG menée au bout à 4 fs ;
+- l'octaèdre tronqué : 15 695 atomes contre 21 070 pour la même distance entre images, boîte équilibrée à 5,92 nm
+  pour 5,93 annoncés, puis simulation et analyse ;
 - la recherche de l'orientation d'une protéine dans la membrane, comparée à OPM sur dix protéines : 6° d'écart en
   moyenne, 12° au pire ;
 - le serveur MCP, avec le SDK MCP officiel, en HTTP et en stdio ;
@@ -180,7 +186,8 @@ Vérifié avec les vrais outils, pendant le développement et en CI :
 
 **Pas encore vérifié, faute d'accès au labo** : le vrai Slurm et le SSH (faux exécutables), le registre du labo,
 un vrai CryoPlug (faux serveur), `nvidia-smi` et GROMACS sur GPU, de vraies archives CHARMM-GUI (archives
-reconstituées), un vrai webhook de messagerie (faux serveur HTTP). La [mise en service](docs/MISE-EN-SERVICE.md) passe sur chacun de ces points.
+reconstituées), un vrai webhook de messagerie (faux serveur HTTP). Les réglages GPU du benchmark et le partage d'une
+carte entre jobs n'ont tourné qu'avec les faux exécutables : leurs gains sont à mesurer sur vos A40. La [mise en service](docs/MISE-EN-SERVICE.md) passe sur chacun de ces points.
 
 ## Limites connues
 
@@ -196,6 +203,11 @@ reconstituées), un vrai webhook de messagerie (faux serveur HTTP). La [mise en 
 - Les états de protonation par pKa sont une estimation empirique (PROPKA), demandée à la main ; sans elle, les
   histidines prennent l'état que leur nom donne (HIS devient HIE).
 - Les résidus manquants ne sont pas reconstruits : la chaîne est coupée, et ses bouts sont chargés ou coiffés.
+- Le pas de 4 fs n'a été validé ici que sur des runs courts (300 ps au plus, 12 000 à 30 000 atomes) : le comparer à
+  2 fs sur vos systèmes avant de s'y fier. En membrane, il fait accepter à la production un avertissement de GROMACS
+  sur les doubles liaisons des lipides ; pour un travail fin sur les lipides eux-mêmes, garder 2 fs. Il ralentit
+  légèrement les mouvements (cinétique, diffusion) sans changer les propriétés d'équilibre.
+- L'octaèdre tronqué ne sert qu'aux scènes sans membrane ; la boîte d'une membrane reste rectangulaire.
 - L'aire par lipide est celle de la boîte divisée par les phospholipides d'un feuillet : une protéine ou du
   cholestérol dans la bicouche sont comptés avec eux.
 - Les analyses sont celles de la liste : pas de sélection libre ni de contacts, liaisons hydrogène ou PMF.

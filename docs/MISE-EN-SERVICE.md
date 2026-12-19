@@ -144,6 +144,50 @@ monde.
 Lancer ensuite trois simulations avec la lane « Automatic » : elles doivent se répartir sur les machines qui ont de la
 place.
 
+### Mesurer la vitesse sur une carte
+
+C'est le premier essai à faire sur GPU : il dit ce que vos machines donnent réellement. Sur la simulation du point 4,
+une fois sa production commencée, « Benchmark » (60 s par réglage, une dizaine de minutes en tout). Attendu : huit
+réglages, chacun avec ses ns/jour ; « Everything on the GPU » en tête ou proche ; et la ligne « Most in total » si
+plusieurs simulations côte à côte rapportent plus.
+
+| Si | C'est que |
+|---|---|
+| tous les réglages GPU disent « did not run » | le GROMACS du registre n'est pas compilé pour le GPU, ou le job n'a pas reçu de carte (`gres`) |
+| seul un réglage échoue, avec « Update task on the GPU… » | le système ou la version ne permet pas l'intégration sur GPU : les autres réglages restent valables |
+| « As it runs now » est loin derrière « Everything on the GPU » | les `mdrun_flags` de la lane laissent du calcul sur le CPU : y mettre le réglage gagnant |
+
+Noter les chiffres : ils remplacent les estimations. Le réglage gagnant peut aller dans `mdrun_flags` de la lane (pour
+tout le monde) ou rester propre à une simulation (« Use »).
+
+### Partager une carte entre plusieurs simulations (facultatif)
+
+À faire seulement si le benchmark montre un gain net à deux ou quatre simulations côte à côte, ce qui est attendu
+pour les petits systèmes sur une A40. C'est un réglage de Slurm, donc l'affaire de Rémi :
+
+- Slurm sait découper une carte en parts (**sharding**, `shard` dans `GresTypes` et `gres.conf`) ou la partager par
+  **MPS** (`mps`), qui mélange mieux les calculs : à régler d'après la documentation de votre version de Slurm, je
+  n'ai pas pu l'essayer ;
+- puis, dans `deploy/config.toml`, une lane de plus sur la même machine, qui demande une part de carte :
+
+```toml
+[[lanes]]
+name = "rfhpc6-partage"
+type = "slurm"
+ssh = "nanoflipper@rfhpc6"
+partition = "gpu"
+gres = "shard"            # ou "mps:50" : la moitié d'une carte par job
+max_jobs = 8
+cpus = 4                  # moins de threads par job : ils sont plusieurs sur la machine
+time_limit = "24:00:00"
+registry = ["gromacs"]
+mdrun_flags = "-ntmpi 1 -nb gpu -pme gpu -bonded gpu -update gpu -pin off"   # le réglage gagnant du benchmark, sans épinglage des threads
+```
+
+Les réplicas se lancent alors sur cette lane. Vérifier avec `nvidia-smi` que plusieurs `gmx` occupent la même carte,
+et comparer le total des ns/jour à ce que le benchmark annonçait. Sans réglage de Slurm, ne rien changer : une lane
+qui demande `gpu` garde une carte par job. (Sur une lane locale, `gpu_share = 2` fait la même chose sans Slurm.)
+
 ## 7. Une vraie archive CHARMM-GUI
 
 « New simulation », « Upload an archive… », déposer une archive Membrane Builder, puis une archive Martini Maker.
@@ -160,6 +204,10 @@ Lancer la simulation en réduisant la production à 1 ns pour l'essai.
 
 **Protéine dans l'eau** (GROMACS seul) : « Build a system », déposer un PDB, « Build ». Attendu : six étapes, puis
 « New simulation from this system ».
+
+**Pas de 4 fs et octaèdre** : refaire le build de la protéine dans l'eau avec « Time step of the production » à 4,
+puis sa simulation : la production doit tourner presque deux fois plus vite, à la même température. Pour une scène
+sans membrane, « Shape of the box : octahedron » doit donner environ un quart d'atomes en moins.
 
 **Scène tout-atome** : il faut AmberTools sur les machines. Le trouver au registre, puis vérifier, dans un job, que ses
 outils répondent (les trois premiers pour toute scène, les trois derniers pour les petites molécules) :
@@ -268,6 +316,9 @@ qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** q
 | AmberTools du registre | testé avec AmberTools 26 de conda-forge : une version plus ancienne peut avoir d'autres options |
 | Téléchargement PDB | testé avec OPM seulement (la PDB n'était pas joignable depuis l'environnement de développement) |
 | Webhook de messagerie | testé contre un faux serveur HTTP : le format `{"text": …}` est celui de Mattermost, Slack et Rocket.Chat |
+| Benchmark sur GPU | les réglages GPU n'ont tourné qu'avec un faux `gmx` ; sur CPU, vérifié avec le vrai |
+| Partage d'une carte (shard, MPS) | la demande Slurm est écrite et testée, jamais soumise à un vrai Slurm |
+| Pas de 4 fs | vérifié sur CPU, runs de 300 ps au plus : à comparer à 2 fs sur vos systèmes et vos durées |
 
 Vérifié avec les vrais outils pendant le développement : GROMACS 2026.3 (CPU), insane, martinize2 et les paramètres
 Martini 3.0.0, AmberTools 26 (tleap, packmol-memgen, antechamber, sqm, parmchk2, ParmEd), de la construction d'un

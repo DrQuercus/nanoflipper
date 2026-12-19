@@ -58,7 +58,8 @@ mem = "32G"
 cpus = 8
 registry = ["gromacs"]                   # to confirm: the name of GROMACS in the registry
 gmx = "gmx"                              # the GROMACS command once the registry's lines have run
-mdrun_flags = "-ntmpi 1"
+mdrun_flags = "-ntmpi 1"                 # after a benchmark on this machine: the flags of its fastest setting
+# gres = "gpu"                           # what a GPU job asks of Slurm; "shard" or "mps:50" where jobs share a GPU
 
 [[lanes]]
 name = "rfws"

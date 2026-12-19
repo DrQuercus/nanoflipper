@@ -6,7 +6,7 @@
 > externe (Elsa en premier).
 >
 > Statut : plan d'origine (version 2 du 18/12/2026), conservé pour ses choix de conception. **Les phases 0 à 5
-> sont réalisées dans la version 1.0.0rc3, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
+> sont réalisées dans la version 1.0.0rc4, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
 > les serveurs dans la [mise en service](MISE-EN-SERVICE.md).
 ---
 
@@ -356,7 +356,7 @@ quoi corriger) et ses conventions de noms.
 
 ## 11. Feuille de route
 
-### État à la version 1.0.0rc3
+### État à la version 1.0.0rc4
 
 | Phase | Contenu | État |
 |---|---|---|
@@ -368,6 +368,12 @@ quoi corriger) et ses conventions de noms.
 | 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
 | 6 | Builder natif tout-atome | fait : éditeur de scène 3D (protéines et petites molécules placées librement, bicouche, eau, ions) construit par AmberTools (packmol-memgen, tleap) et converti pour GROMACS ; vérifié avec les vrais outils. Champs de force AMBER seulement (CHARMM36 par CHARMM-GUI) ; petites molécules en GAFF2 (antechamber, charges AM1-BCC), états de protonation par pKa (PROPKA), coiffes ACE/NME |
 | 7 | Analyses à la demande, figures, export complet d'un projet | fait : analyses (RMSD, RMSF, rayon de giration, densité, épaisseur, aire par lipide, film de la trajectoire), réplicas et leur comparaison (moyenne ± erreur standard), notifications, figures exportables en SVG, export complet d'un projet en zip avec sa description |
+
+**Plan vitesse (19/12/2026).** Écrire un moteur plus rapide que GROMACS a été écarté : à algorithme égal le gain
+n'existe pas. Quatre leviers ont été ajoutés à la place : un job de benchmark qui mesure les réglages de `mdrun` sur
+la machine et garde le meilleur ; un pas de 4 fs (masses des hydrogènes réparties) ; une boîte en octaèdre tronqué
+pour les systèmes sans membrane ; le partage d'une carte entre jobs. Mesuré hors du labo, sur CPU : ×2 pour le pas de
+4 fs, 25 % d'atomes en moins pour l'octaèdre. Les gains sur GPU restent à mesurer sur les A40 avec le benchmark.
 
 Écarts au plan, en plus de ceux de la phase 0 ci-dessous :
 
