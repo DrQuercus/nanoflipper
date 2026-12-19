@@ -3,6 +3,7 @@
 import { api, fileUrl, simPath } from '../api.js';
 import { h, setChildren, button, icon, toast } from '../dom.js';
 import { fieldControl, recipeOf } from '../recipe-form.js';
+import { toolsNotice } from '../tools-check.js';
 import { createStage, parseMolecule, findMembraneOrientation, OBJECT_COLORS, LIPID_COLORS, LEAFLET_NM } from '../scene3d.js';
 
 const WATERS_PER_NM3 = 33.4;
@@ -713,7 +714,7 @@ export async function mount(ctx, puid, fromUid) {
       h('div', { class: 'sub' }, 'Add molecules, move and turn them in space; the bilayer and the water follow. The build then makes exactly this scene: '
         + 'AMBER force fields, hydrogens, lipids, water and ions, converted to GROMACS with its equilibration protocol.')),
     h('div', { class: 'actions' }, button('Start again', { title: 'Empty the scene and put every setting back to its default', onclick: reset }))),
-    builder.available ? null : h('div', { class: 'alert warn' }, `${builder.unavailable_reason} The scene can be composed, not built.`),
+    builder.available ? toolsNotice(builder.name, lane) : h('div', { class: 'alert warn' }, `${builder.unavailable_reason} The scene can be composed, not built.`),
     error,
     h('div', { class: 'scene-editor' },
       h('div', { class: 'box scene-stage' },

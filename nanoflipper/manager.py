@@ -4,7 +4,9 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import shlex
 import shutil
+import subprocess
 import tarfile
 import threading
 import time
@@ -89,6 +91,7 @@ class Manager:
         self.energies = gmxfiles.EdrCache()
         self.notifier = Notifier(config.notify, config.public_url)
         self._family_cache: dict[tuple[str, str, Any], dict[str, Any]] = {}   # the results of completed analyses, read once
+        self._tools_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
         self._samples: dict[str, list[tuple[float, int]]] = {}   # running step -> (clock, MD step) read from its log
         self._sampled_at: dict[str, float] = {}
         self._progress_lock = threading.Lock()
@@ -750,6 +753,28 @@ class Manager:
                 pass
         return {"uid": uid, "parent": spec["parent"], "step": spec["step"], "status": sim["status"], "results": out}
 
+    # ------------------------------------------------- the tools of a build
+    def builder_tools(self, builder: Any, lane: Any = None) -> dict[str, Any]:
+        """Are the programs a builder calls on the machine of a lane? Asked of the machine itself, with the lines
+        its jobs start with (registry, setup): what a build would find. Kept for a few minutes."""
+        try:
+            maker = buildermod.get(str(builder or ""))
+        except buildermod.RecipeError as exc:
+            raise ManagerError(str(exc), 404) from exc
+        name = str(lane or "").strip()
+        try:
+            cfg = self.config.lane(None if not name or name.lower() == AUTO else name)
+        except KeyError:
+            raise ManagerError(f"Unknown lane '{lane}'", 404) from None
+        key = (maker.name, cfg.name)
+        hit = self._tools_cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        out = tools_status(maker, self.config.builder, self.lanes[cfg.name], self.registry)
+        if out["checked"]:
+            self._tools_cache[key] = (time.monotonic() + 300, out)
+        return out
+
     # ---------------------------------------------------------- benchmarks
     def create_benchmark(self, project_uid: str, uid: str, *, step: Any = None, seconds: Any = None, lane: Any = None,
                          resources: Any = None, created_by: str = "") -> dict[str, Any]:
@@ -1017,7 +1042,10 @@ class Manager:
                                error=f"Step {summary['stopped_at']} stopped before its end (see the log)")
             else:
                 where = f" in step {summary['stopped_at']}" if summary["stopped_at"] else ""
-                changes.update(message="Failed" + where, error=f"The job failed{where} (exit code {job['exit_code']}): see the log")
+                # what went wrong, in words: what the job said itself, else what the tool that stopped it wrote in the log
+                said = job.get("problem") or jobscript.diagnose(self.log_tail(sim["project_uid"], sim["uid"], 40_000)["text"])
+                changes.update(message="Failed" + where, error=(
+                    f"The job failed{where}: {said}" if said else f"The job failed{where} (exit code {job['exit_code']}): see the log"))
             if job["state"] != "completed" and self._continues(sim, job, summary, run_dir):
                 changes.update(status="queued", queued_at=time.time(), ended_at=None, error="", pid=None, cluster_job_id=None,
                                message=f"Continuing {summary['stopped_at']} in a new job (launch {(sim.get('launches') or 0) + 1})")
@@ -1270,15 +1298,16 @@ class Manager:
                 tools = list(dict.fromkeys([*cfg.registry, *maker.registry(settings)])) if cfg.registry else []
                 lines = self.registry.lines(cfg.registry_machine, tools)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], maker.script(sim["spec"]["recipe"], settings, cfg.gmx),
-                                              lines, maker.setup(settings))
+                                              lines, maker.setup(settings), tools=maker.tools(settings, cfg.gmx, sim["spec"]["recipe"]))
             elif sim["spec"].get("kind") == "analysis":
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], analysismod.script(sim["spec"]), lines,
-                                              output="results", done="analysis written")
+                                              output="results", done="analysis written", tools=[(cfg.gmx, "GROMACS", jobscript.GMX_REMEDY)])
             elif sim["spec"].get("kind") == "benchmark":
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render_build(sim, run_dir, cfg, sim["resources"], benchmod.script(sim["spec"], cfg.gmx), lines,
-                                              output="results", done="benchmark written", gpus=True)
+                                              output="results", done="benchmark written", gpus=True,
+                                              tools=[(cfg.gmx, "GROMACS", jobscript.GMX_REMEDY)])
             else:
                 lines = self.registry.lines(cfg.registry_machine, cfg.registry)
                 text = jobscript.render(sim, run_dir, cfg, sim["resources"], lines)
@@ -1290,6 +1319,42 @@ class Manager:
 
 
 __all__ = ["ACTIVE", "EVENTS", "Manager", "ManagerError", "TERMINAL"]
+
+
+def tools_status(maker: Any, settings: Any, lane: Any, registry: Any) -> dict[str, Any]:
+    """Whether each program a builder runs is found on the machine of a lane, once the lines its jobs start with
+    have run. ``found`` is None for a command that cannot be looked for (a variable, a wrapper with options)."""
+    cfg = lane.cfg
+    wanted = maker.tools(settings, cfg.gmx, None)
+    out: dict[str, Any] = {"builder": maker.name, "lane": cfg.name, "checked": False, "message": "", "missing": [],
+                           "tools": [{"command": command, "what": what, "remedy": remedy, "found": None} for command, what, remedy in wanted]}
+    plain = [command for command, _, _ in wanted if len(command.split()) == 1 and re.fullmatch(r"[A-Za-z0-9_./+-]+", command)]
+    try:
+        asked = list(dict.fromkeys([*cfg.registry, *maker.registry(settings)])) if cfg.registry else []
+        lines = [registry.lines(cfg.registry_machine, asked), cfg.setup, maker.setup(settings)]
+        lines += [f"if command -v {shlex.quote(command)} > /dev/null 2>&1; then echo 'nf-tool found {command}'; "
+                  f"else echo 'nf-tool missing {command}'; fi" for command in plain]
+        python = getattr(settings, "amber_python", "")
+        if maker.name == "all_atom_scene" and python in plain:
+            lines.append(f"if {shlex.quote(python)} -c 'import parmed' > /dev/null 2>&1; then echo 'nf-tool found parmed'; "
+                         "else echo 'nf-tool missing parmed'; fi")
+        script = "\n".join(line for line in lines if line.strip())
+        proc = lane.run(f"bash -c {shlex.quote(script)}", timeout=40)
+    except (LaneError, OSError, subprocess.SubprocessError) as exc:
+        out["message"] = f"The machine of lane '{cfg.name}' could not be asked for its tools: {exc}"
+        return out
+    found = {fields[2]: fields[1] for fields in (line.split() for line in proc.stdout.splitlines()) if len(fields) == 3 and fields[0] == "nf-tool"}
+    if not found:
+        out["message"] = f"The machine of lane '{cfg.name}' gave no answer about its tools: {(proc.stderr or proc.stdout).strip()[-300:]}"
+        return out
+    for entry in out["tools"]:
+        entry["found"] = {"found": True, "missing": False}.get(found.get(entry["command"], ""))
+    if found.get("parmed") == "missing" and found.get(python) == "found":
+        out["tools"].append({"command": "parmed", "what": f"ParmEd, in the Python of the builds ({python})", "found": False,
+                             "remedy": "set [builder] amber_python to the Python of AmberTools (the one tleap comes with)"})
+    out["missing"] = [entry["command"] for entry in out["tools"] if entry["found"] is False]
+    out["checked"] = True
+    return out
 
 
 def _spread(values: list[float]) -> dict[str, Any]:

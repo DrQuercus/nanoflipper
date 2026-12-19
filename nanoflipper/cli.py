@@ -60,9 +60,26 @@ def cmd_check(args: argparse.Namespace) -> None:
     from nanoflipper.builder import BUILDERS
 
     print("Builders:")
+    from nanoflipper.lanes import Registry
+    from nanoflipper.manager import tools_status
+
+    registry = Registry(config.registry_command, config.registry_cache_seconds)
     for maker in BUILDERS.values():
         ok, reason = maker.available(config.builder)
         print(f"    {maker.title}: {'available' if ok else reason}")
+        if not ok:
+            continue
+        for cfg in config.lanes:       # the programs it runs, on the machine of each lane
+            tools = tools_status(maker, config.builder, make_lane(cfg), registry)
+            if not tools["checked"]:
+                print(f"        on {cfg.name}: not checked ({tools['message']})")
+            elif tools["missing"]:
+                failed = True
+                print(f"        on {cfg.name}: NOT FOUND: {', '.join(tools['missing'])}")
+                for remedy in dict.fromkeys(entry["remedy"] for entry in tools["tools"] if entry["found"] is False):
+                    print(f"            {remedy}")
+            else:
+                print(f"        on {cfg.name}: its tools are there ({', '.join(entry['command'] for entry in tools['tools'])})")
     from urllib.parse import urlsplit
 
     told = config.notify

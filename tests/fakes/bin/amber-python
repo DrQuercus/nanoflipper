@@ -4,10 +4,13 @@ as it is; the conversion runs its own functions (restraints, index groups) on a 
 tleap wrote, in place of the one ParmEd would write."""
 import importlib.util
 import json
+import os
 import runpy
 import sys
 from pathlib import Path
 
+if sys.argv[1] == "-c":      # "import parmed": this Python has ParmEd, unless FAKE_AMBER_NO_PARMED says it is another one
+    sys.exit(1 if os.environ.get("FAKE_AMBER_NO_PARMED") else 0)
 script = Path(sys.argv[1])
 sys.argv = sys.argv[1:]
 if script.name != "amber_to_gromacs.py":

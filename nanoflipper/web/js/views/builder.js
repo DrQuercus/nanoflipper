@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { h, setChildren, button, icon, toast } from '../dom.js';
 import { createViewer } from '../molstar.js';
 import { fieldControl, recipeOf } from '../recipe-form.js';
+import { toolsNotice } from '../tools-check.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const WATERS_PER_NM3 = 33.4;        // liquid water
@@ -142,6 +143,9 @@ export async function mount(ctx, puid) {
   title.addEventListener('input', () => { titleTouched = true; });
 
   const recipe = () => recipeOf(state.builder.fields, state.values);
+  // the programs of the builder chosen, looked for on the machine of the lane chosen
+  const toolsBox = h('div', {});
+  const showTools = () => setChildren(toolsBox, state.builder && state.builder.available ? toolsNotice(state.builder.name, lane) : null);
 
   function refreshEstimate() {
     const now = recipe();
@@ -201,7 +205,7 @@ export async function mount(ctx, puid) {
             h('span', { class: 'muted small' }, builder.available ? builder.description : builder.unavailable_reason)));
       }
       const radio = h('input', { type: 'radio', name: 'builder', id, checked: builder === state.builder, disabled: !builder.available,
-        onchange: () => { state.builder = builder; state.values = {}; renderAll(); } });
+        onchange: () => { state.builder = builder; state.values = {}; renderAll(); showTools(); } });
       return h('label', { class: `builder-choice${builder === state.builder ? ' on' : ''}${builder.available ? '' : ' off'}`, for: id }, radio,
         h('span', {}, h('b', {}, builder.title), h('span', { class: 'muted small' }, builder.available ? builder.description : builder.unavailable_reason)));
     }));
@@ -256,7 +260,7 @@ export async function mount(ctx, puid) {
   setChildren(ctx.content, h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'title' }, h('h2', {}, 'Build a system'),
       h('div', { class: 'sub' }, 'The build runs as a job and leaves GROMACS inputs in the project; a simulation is then created from them. A system built elsewhere (CHARMM-GUI) is imported from the page of the project.'))),
-    error,
+    error, toolsBox,
     h('div', { class: 'builder' },
       h('div', { class: 'builder-form' }, choices, moleculeBox, fieldsBox,
         h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, 'Build'),
@@ -268,5 +272,6 @@ export async function mount(ctx, puid) {
         h('div', { class: 'box' }, h('h4', {}, 'Molecule'), stage),
         h('div', { class: 'box', style: 'margin-top: 12px' }, h('h4', {}, 'What will be built (estimate)'), sketch, numbers)))));
   renderAll();
+  showTools();
   return { destroy: () => { if (viewer) viewer.dispose(); } };
 }

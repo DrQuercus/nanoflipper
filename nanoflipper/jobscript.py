@@ -28,6 +28,8 @@ SCRIPT, EVENTS, LOG = "job.sh", "events.tsv", "job.log"
 PREVIEW_SECONDS = 60        # how often the job looks for a newer checkpoint to show
 CHECKPOINT_MINUTES = 5      # mdrun -cpt
 MIN_SLICE_SECONDS = 60      # a step is not started in a job that has less than this left
+GMX_REMEDY = ("GROMACS must be in the PATH of the jobs of this lane: start nanoflipper where it is, or give the lane a 'setup' "
+              "line that makes it available, a 'registry' entry, or the full path of the command as 'gmx'")
 EXIT_INCOMPLETE = 75  # a step stopped before its end (killed, time limit): the simulation can be continued
 STEP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
@@ -172,6 +174,12 @@ cd "$NF_RUN_DIR"
 # No command substitution in what a signal can interrupt or start: bash can lose its place when a trap that
 # holds one arrives while it reads another. The time comes from printf itself, the processes are kept by number.
 nf_event() { printf '%%(%%s)T\t%%s\t%%s\t%%s\n' -1 "$1" "$2" "${3:-}" >> "$NF_RUN_DIR/%(events)s"; }
+# nf_fail MESSAGE [CODE]: the job ends here on a problem told in words for a person: it is kept with the events of
+# the job and shown on its page, in place of a bare exit code.
+nf_fail() { echo "!! $1"; nf_event problem said "$1"; exit "${2:-1}"; }
+# nf_need COMMAND NAME REMEDY: a tool the job cannot do without. Found missing before anything is run, not in the
+# middle of the work.
+nf_need() { if ! command -v "$1" > /dev/null 2>&1; then nf_fail "$2 ($1) was not found on $HOSTNAME: $3" 127; fi; }
 NF_MDRUN=
 NF_HELPER=
 # Only the script itself reports and stops the job. bash copies its traps into every subshell (a command
@@ -309,12 +317,15 @@ nf_step() {
   fi
 }
 
+%(needs)s
 %(steps)s
 printf '== all steps completed, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' -1
 """
 
 
 BUILD_BODY = r"""NF_THREADS=%(threads)d
+# ---- the tools this job needs: looked for before anything is run
+%(needs)s
 mkdir -p work %(output)s
 cd work
 
@@ -338,9 +349,57 @@ printf '== %(done)s in %%s/%(output)s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$NF_RUN_
 """
 
 
+def need_lines(tools: list[tuple[str, str, str]]) -> str:
+    """The lines that check the tools of a job before it starts: (command, what it is, what to do when it is missing).
+    A command that is more than a plain word (a variable, a wrapper with its options) is left to fail by itself."""
+    lines = []
+    for command, what, remedy in tools:
+        first = command.strip().split()[0] if command.strip() else ""
+        if first and re.fullmatch(r"[A-Za-z0-9_./+-]+", first) and len(command.split()) == 1:
+            lines.append(f"nf_need {shlex.quote(first)} {shlex.quote(what)} {shlex.quote(remedy)}")
+    return "\n".join(lines)
+
+
+def diagnose(log: str) -> str:
+    """What a failed job said of its failure, in the words of the tool that stopped it: the lines of the log to read
+    first. Empty when nothing of the kind is found."""
+    tail = log[-30000:]
+    told = re.findall(r"^!! (.+)$", tail, re.M)
+    if told:
+        return told[-1][:700]
+    found = re.findall(r"(?:Fatal error|Error in user input|Inconsistency in user input|Invalid command-line options):[ \t]*\n(.+?)"
+                       r"(?:\n[ \t]*\nFor more information|\nFor more information|\n-{20,})", tail, re.S)
+    if found:
+        message = " ".join(found[-1].split())
+        if message.startswith("Too many warnings"):
+            # grompp stops on its warnings: the warning is what there is to read, not the count
+            warned = re.findall(r"^WARNING \d+ \[[^\]]*\]:[ \t]*\n(.+?)(?:\n[ \t]*\n)", tail[:tail.rfind("Too many warnings")], re.S | re.M)
+            if warned:
+                return ("GROMACS (grompp) warns: " + " ".join(warned[-1].split()) + " — and stops on its warnings; if this one is "
+                        "expected, create the simulation again with a higher -maxwarn")[:900]
+        return "GROMACS: " + message[:700]
+    missing = re.findall(r"(?:line \d+: )?([A-Za-z0-9_.+-]+): command not found", tail)
+    if missing:
+        return f"{missing[-1]} was not found on the machine that ran the job: it is not in the PATH of the jobs of this lane"
+    fatal = re.findall(r"^FATAL:[ \t]*(.+)$", tail, re.M)
+    if fatal:
+        return "tleap: " + fatal[0].strip()[:500]
+    for pattern, who in ((r"^(?:Fatal Error!|/[^\n]*antechamber[^\n]*Fatal Error!)\n?(.+)$", "antechamber"), (r"^[ \t]*ERROR:?[ \t]*(.+)$", "")):
+        found = re.findall(pattern, tail, re.M)
+        if found:
+            return (f"{who}: " if who else "") + found[-1].strip()[:500]
+    python = re.findall(r"^((?:[A-Za-z_][\w.]*)?(?:Error|Exception)): (.+)$", tail, re.M)
+    if python:
+        return f"{python[-1][0]}: {python[-1][1].strip()[:500]}"
+    slurm = re.findall(r"^slurmstepd: error: (.+)$", tail, re.M)
+    if slurm:
+        return "Slurm: " + slurm[-1].strip()[:500]
+    return ""
+
+
 def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], functions: str,
                  registry_lines: str = "", setup: str = "", output: str = "system", done: str = "system built",
-                 gpus: bool = False) -> str:
+                 gpus: bool = False, tools: list[tuple[str, str, str]] | None = None) -> str:
     """The bash script of a job made of stages (a build, an analysis, a benchmark): the stages of ``sim`` in order,
     each a function of ``functions``, run in the folder work/; ``output`` is the folder of what the job is for.
     Such a job asks for no GPU, unless ``gpus`` (a benchmark measures the GPU its simulation will have)."""
@@ -362,6 +421,7 @@ def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources
               "gmx": lane.gmx, "threads": int(resources["num_cpus"])}
     prologue = BODY.split("NF_MDRUN_FLAGS=", 1)[0] % values
     body = BUILD_BODY % {**values, "output": output, "done": done, "functions": functions.rstrip("\n"),
+                         "needs": need_lines(tools or []) or ":",
                          "calls": "\n".join(f"nf_stage {step['name']}" for step in spec["steps"])}
     return "\n".join(lines) + "\n" + prologue.lstrip("\n") + body
 
@@ -403,6 +463,7 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
+        "needs": need_lines([(lane.gmx, "GROMACS", GMX_REMEDY)]) or ":",
     }
     return "\n".join(lines) + "\n" + body.lstrip("\n")
 
@@ -448,7 +509,7 @@ def read_events(run_dir: Path) -> list[Event]:
 def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any]:
     """The state of the current launch and of each step, from the events of the run folder."""
     last_launch = max((i for i, e in enumerate(events) if e.kind == "launch"), default=-1)
-    job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None}
+    job: dict[str, Any] = {"state": None, "host": "", "exit_code": None, "started_at": None, "ended_at": None, "problem": ""}
     states = {step["name"]: "pending" for step in steps}
     times: dict[str, dict[str, float]] = {}
     advanced = 0  # steps finished by the current launch
@@ -468,6 +529,8 @@ def summarize(events: list[Event], steps: list[dict[str, Any]]) -> dict[str, Any
                 times.setdefault(event.detail, {}).setdefault("started_at", event.at)
             elif event.state == "completed":
                 times.setdefault(event.detail, {})["ended_at"] = event.at
+        elif event.kind == "problem" and i > last_launch:
+            job["problem"] = event.detail          # what the job said of its failure, in words (nf_fail)
         elif event.kind == "job" and i > last_launch and event.state in JOB_STATES:
             job["state"] = event.state
             if event.state == "running":

@@ -83,7 +83,8 @@ def test_a_failure_is_told_with_its_reason(make_manager, inputs, webhook, monkey
     assert run_until(manager, "P1", "S1", ("completed", "failed"))["status"] == "failed"
     body = told(webhook)[0]
     assert body["event"] == "failed" and body["url"] == "" and "\n" not in body["text"]
-    assert body["text"] == "Simulation P1/S1 “Membrane run” failed: The job failed in step step2_nvt (exit code 1): see the log (alice)"
+    assert body["text"] == ("Simulation P1/S1 “Membrane run” failed: The job failed in step step2_nvt: GROMACS: 3 particles communicated "
+                            "to PME rank 0 are more than 2/3 times the cut-off out of the domain decomposition cell (alice)")
 
 
 def test_short_jobs_and_unwanted_events_are_not_told(make_manager, inputs, webhook, monkeypatch):

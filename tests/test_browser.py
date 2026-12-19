@@ -107,9 +107,11 @@ def browser_reason() -> str:
 
 
 @pytest.fixture
-def server(tmp_path, fakes, monkeypatch):
+def server(request, tmp_path, fakes, monkeypatch):
     """A nanoflipper server on a free port, its builds run by the fake tools; yields its address."""
     import uvicorn
+
+    more = request.node.get_closest_marker("builder_settings")
 
     from nanoflipper.server.app import create_app
 
@@ -117,7 +119,7 @@ def server(tmp_path, fakes, monkeypatch):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    config = make_config(tmp_path, builder={"ambertools": True, "amber_python": "amber-python"},
+    config = make_config(tmp_path, builder={"ambertools": True, "amber_python": "amber-python", **(more.kwargs if more else {})},
                          server={"viewer_dir": VIEWER, "host": "127.0.0.1", "port": port})
     config.scheduler_interval = 0.2
     app = create_app(config)
@@ -490,3 +492,29 @@ def test_a_scene_in_water_takes_an_octahedron_and_a_longer_time_step(page, serve
     assert recipe["box_shape"] == "octahedron" and recipe["time_step"] == 4 and recipe["scene"]["box_shape"] == "octahedron"
     assert "not rectangular" in page.text_content(".page dl.kv") and "between periodic images" in page.text_content(".page dl.kv")
     assert page.errors == []
+
+
+@browser
+@pytest.mark.builder_settings(packmol_memgen="packmol-memgen-that-is-not-there", tleap="tleap-that-is-not-there")
+def test_the_editor_says_before_the_build_which_programs_are_missing(page, server):
+    page.wait_for_selector(".tools-notice:not([hidden])")
+    told = page.text_content(".tools-notice")
+    assert "A build would stop at once on lane local: these programs were not found on its machine." in told
+    assert "tleap-that-is-not-there — tleap, of AmberTools" in told and "packmol-memgen-that-is-not-there — packmol-memgen" in told
+    assert "What to do: AmberTools must be in the PATH of the build jobs" in told and told.count("What to do:") == 1
+    # and a build launched all the same says the same thing on its page, not an exit code
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    page.wait_for_selector(".chip.failed", timeout=60000)
+    page.wait_for_selector(".page .alert.error:not([hidden])")
+    error = page.text_content(".page .alert.error")
+    assert "tleap, of AmberTools (tleap-that-is-not-there) was not found on" in error and "exit code" not in error
+
+
+@browser
+def test_nothing_is_said_when_the_programs_of_the_builder_are_there(page, server):
+    page.wait_for_selector(".scene-canvas canvas")
+    page.wait_for_timeout(600)
+    assert page.query_selector(".tools-notice:not([hidden])") is None

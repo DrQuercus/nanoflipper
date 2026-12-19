@@ -388,3 +388,6 @@ i.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; fl
 
 .progress.speed { height: 8px; border-radius: 3px; min-width: 120px; }
 .progress.speed > i { background: var(--series-1); border-radius: 3px; }
+
+.tools-notice ul { margin: 6px 0; padding-left: 20px; }
+.tools-notice .small { margin-top: 3px; }

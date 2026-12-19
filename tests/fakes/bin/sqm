@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""Fake sqm, of AmberTools: antechamber calls it for the charges. The fake antechamber does without, but a build
+looks for it before it starts."""
+print("sqm (fake)")

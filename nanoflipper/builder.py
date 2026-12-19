@@ -92,6 +92,18 @@ def built_summary(run_dir: Path) -> dict[str, Any] | None:
         return None
 
 
+def jobscript_remedy() -> str:
+    from nanoflipper.jobscript import GMX_REMEDY
+
+    return GMX_REMEDY
+
+
+AMBER_REMEDY = ("AmberTools must be in the PATH of the build jobs: start nanoflipper in the environment that has it (conda activate…), "
+                "or set [builder] amber_setup to the shell lines that make it available, or amber_registry to its name in the lab registry")
+MARTINI_REMEDY = ("the Martini tools (pip install insane vermouth) must be in the PATH of the build jobs: start nanoflipper in the "
+                  "environment that has them, or set [builder] setup or registry")
+
+
 # -------------------------------------------------------------------- recipes
 def _choice(recipe: dict[str, Any], key: str, choices: Any, default: str) -> str:
     value = str(recipe.get(key, default)).strip()
@@ -171,6 +183,11 @@ class Builder:
         """The bash functions stage_<name>, run in the folder work/ of the run folder."""
         raise NotImplementedError
 
+    def tools(self, settings: BuilderSettings, gmx: str, recipe: dict[str, Any] | None = None) -> list[tuple[str, str, str]]:
+        """The programs a build runs: (command, what it is, what to do when it is missing). For a recipe, those it
+        needs; without one, every program the builder may call."""
+        return [(gmx, "GROMACS", jobscript_remedy())]
+
     def unknown_keys(self, recipe: dict[str, Any], settings: BuilderSettings) -> set[str]:
         return set(recipe) - {f["name"] for f in self.fields(settings)}
 
@@ -208,6 +225,10 @@ TIME_STEP_HELP = ("4 fs runs nearly twice the simulated time in a day. The hydro
 
 
 class ProteinInWater(Builder):
+    def tools(self, settings: BuilderSettings, gmx: str, recipe: dict[str, Any] | None = None) -> list[tuple[str, str, str]]:
+        return [(gmx, "GROMACS", jobscript_remedy()),
+                *([("awk", "awk", "awk is needed to make the hydrogens heavy for a time step of 4 fs")] if recipe and recipe.get("time_step") == 4 else [])]
+
     name = "protein_in_water"
     title = "Protein in water"
     description = ("A soluble protein in a box of water with ions, all-atom. Built with GROMACS alone: hydrogens and "
@@ -358,6 +379,11 @@ class MartiniMembrane(Builder):
                    "The protein is coarse-grained by martinize2, the bilayer and the solvent are built by insane; the "
                    "protocol raises the time step from 2 to 20 fs.")
     structure = "optional"
+
+    def tools(self, settings: BuilderSettings, gmx: str, recipe: dict[str, Any] | None = None) -> list[tuple[str, str, str]]:
+        return [(settings.insane, "insane, which builds the bilayer", MARTINI_REMEDY),
+                (settings.martinize2, "martinize2, which coarse-grains the protein", MARTINI_REMEDY),
+                (gmx, "GROMACS", jobscript_remedy())]
 
     def lipids(self, settings: BuilderSettings) -> list[str]:
         """The phospholipids of the Martini file when the server can read it, else the common ones."""
@@ -542,6 +568,20 @@ class AllAtomScene(Builder):
 
     def registry(self, settings: BuilderSettings) -> list[str]:
         return list(dict.fromkeys([*settings.registry, *settings.amber_registry]))
+
+    def tools(self, settings: BuilderSettings, gmx: str, recipe: dict[str, Any] | None = None) -> list[tuple[str, str, str]]:
+        membrane = recipe is None or recipe.get("membrane")
+        small = recipe is None or (recipe.get("scene") or {}).get("ligands")
+        out = [(settings.tleap, "tleap, of AmberTools", AMBER_REMEDY)]
+        if membrane:
+            out.append((settings.packmol_memgen, "packmol-memgen, of AmberTools, which packs the bilayer", AMBER_REMEDY))
+        if small:
+            out += [(settings.antechamber, "antechamber, of AmberTools, which parameterizes the small molecules", AMBER_REMEDY),
+                    (settings.parmchk2, "parmchk2, of AmberTools", AMBER_REMEDY),
+                    ("sqm", "sqm, of AmberTools, which computes the charges of the small molecules", AMBER_REMEDY)]
+        out += [(settings.amber_python, "the Python of AmberTools", AMBER_REMEDY + "; [builder] amber_python names that Python"),
+                (gmx, "GROMACS", jobscript_remedy())]
+        return out
 
     def setup(self, settings: BuilderSettings) -> str:
         return "\n".join(part for part in (settings.setup, settings.amber_setup) if part.strip())
@@ -945,11 +985,11 @@ class AllAtomScene(Builder):
                 res, name = entry["resname"], entry["structure"]
                 lines += [f"  {settings.antechamber} -i ../ligands/{res}.{entry['input']} -fi {entry['input']} -o {res}.gaff.mol2 -fo mol2 -c bcc "
                           f"-nc {entry['charge']:d} -at gaff2 -rn {res} -an n -s 2 -pf y",
-                          f"  if [ ! -s {res}.gaff.mol2 ]; then echo \"antechamber gave no parameters for {name}: its messages above say why "
-                          f"(often a net charge that is not the one of the molecule, or missing hydrogens)\"; exit 1; fi",
+                          f"  if [ ! -s {res}.gaff.mol2 ]; then nf_fail \"antechamber gave no parameters for {name}: its messages in the log say why "
+                          f"(often a net charge that is not the one of the molecule, or missing hydrogens)\"; fi",
                           f"  {settings.amber_python} ../amber_charges.py {res}.gaff.mol2 {entry['charge']:d}",
                           f"  {settings.parmchk2} -i {res}.gaff.mol2 -f mol2 -o {res}.frcmod -s gaff2",
-                          f"  if [ ! -s {res}.frcmod ]; then echo \"parmchk2 gave no parameters for {name}\"; exit 1; fi"]
+                          f"  if [ ! -s {res}.frcmod ]; then nf_fail \"parmchk2 gave no parameters for {name}: its messages are in the log\"; fi"]
             stages.append("stage_ligands() {\n" + "\n".join(lines) + "\n}\n")
         if recipe["membrane"]:
             def leaflet(key: str, what: str) -> str:
@@ -969,28 +1009,29 @@ class AllAtomScene(Builder):
                 options = ["--pdb", "molecules.pdb", "--preoriented", "--notprotonate", "--nottrim", *options]
                 stages.append(f"""stage_molecules() {{
   {settings.tleap} -f ../leap_molecules.in
-  if [ ! -s molecules.pdb ]; then echo "tleap could not read the molecules: its messages above say which residue or atom it refuses"; exit 1; fi
+  if [ ! -s molecules.pdb ]; then nf_fail "tleap could not read the molecules: its messages in the log say which residue or atom it refuses"; fi
 }}
 """)
             options += ["--fflip", "lipid21", "--overwrite", "--noprogress", "--output", "packed.pdb"]
             stages.append(f"""stage_membrane() {{
   {settings.packmol_memgen} {' '.join(shlex.quote(option) for option in options)} --cpus "$NF_THREADS" {settings.packmol_memgen_options}
-  if [ ! -s packed.pdb ]; then echo "packmol-memgen wrote no system: its messages above and work/packmol.log say why"; exit 1; fi
+  if [ ! -s packed.pdb ]; then nf_fail "packmol-memgen wrote no system: its messages in the log and in work/packmol.log say why (a box too small for the molecules and their lipids is the usual cause)"; fi
 }}
 """)
         salt = (f"  {settings.amber_python} ../amber_salt.py packed.pdb {recipe['salt']:g} {shlex.quote(recipe['cation'])} Cl- > salt.in\n"
                 "  cat salt.in\n" if recipe["membrane"] and recipe["salt"] > 0 else "")
         if scene.get("box_shape") == "octahedron":
             salt = (f"  rm -f probe.prmtop probe.inpcrd leap.in\n  {settings.tleap} -f ../leap_probe.in > probe.log\n"
-                    "  if [ ! -s probe.inpcrd ]; then cat probe.log; echo \"tleap could not build a first box around the molecules: its messages above say why\"; exit 1; fi\n"
+                    "  if [ ! -s probe.inpcrd ]; then cat probe.log; nf_fail \"tleap could not build a first box around the molecules: its messages in the log say why\"; fi\n"
                     f"  {settings.amber_python} ../amber_octahedron.py probe.inpcrd {OCTAHEDRON_PROBE:g} {scene['image_distance']:g} < ../leap_template.in > leap.in\n")
         leap = "leap.in" if scene.get("box_shape") == "octahedron" else "../leap.in"
         stages.append(f"""stage_topology() {{
   rm -f system.prmtop system.inpcrd
 {salt}  {settings.tleap} -f {leap}
-  if [ ! -s system.prmtop ] || [ ! -s system.inpcrd ]; then echo "tleap wrote no topology: its messages above say why (they are also in work/leap.log)"; exit 1; fi
+  if [ ! -s system.prmtop ] || [ ! -s system.inpcrd ]; then nf_fail "tleap wrote no topology: its lines that start with FATAL in the log (and in work/leap.log) name the residue or the atom it refuses"; fi
 }}
 stage_convert() {{
+  if ! {settings.amber_python} -c "import parmed" > /dev/null 2>&1; then nf_fail "The Python of the builds ({settings.amber_python}) has no ParmEd: set [builder] amber_python to the Python of AmberTools (the one tleap comes with)"; fi
   {settings.amber_python} ../amber_to_gromacs.py system.prmtop system.inpcrd {len(scene['bonds'])} {','.join(entry['resname'] for entry in scene.get('ligands', []))}{heavy}
 }}
 stage_check() {{

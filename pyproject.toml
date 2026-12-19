@@ -30,5 +30,6 @@ nanoflipper = ["web/*", "web/**/*", "agent/skills/*/*.md", "helpers/*.py", "help
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["gromacs: needs a real GROMACS (gmx) in the PATH"]
+markers = ["gromacs: needs a real GROMACS (gmx) in the PATH",
+           "builder_settings: more settings of the [builder] section for the server of a browser test"]
 # tests/test_browser.py needs Playwright and three.js: it says how when it is skipped

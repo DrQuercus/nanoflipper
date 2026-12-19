@@ -16,6 +16,15 @@ import time
 from pathlib import Path
 
 
+def fatal(message, file=None):
+    """An error as GROMACS words it: between two rules, the message on the line after "Fatal error:"."""
+    rule = "-" * 55
+    print(f"\n{rule}\nProgram:     gmx {sys.argv[1] if len(sys.argv) > 1 else ''}, version 2099.1-fake\n"
+          f"Source file: src/gromacs/fake.cpp (line 1)\n\nFatal error:\n{message}\n\n"
+          "For more information and tips for troubleshooting, please check the GROMACS\n"
+          f"website at https://manual.gromacs.org/current/user-guide/run-time-errors.html\n{rule}", file=sys.stderr)
+
+
 def option(args, flag, default=None):
     return args[args.index(flag) + 1] if flag in args else default
 
@@ -35,10 +44,12 @@ def main():
         for flag in ("-f", "-c", "-r", "-p", "-n", "-t"):
             value = option(args, flag)
             if value is not None and not Path(value).is_file():
-                print(f"Fatal error: file {value} ({flag}) not found", file=sys.stderr)
+                fatal(f"file {value} ({flag}) not found", file=sys.stderr)
                 return 1
         if os.environ.get("FAKE_GMX_GROMPP_FAIL") == name:
-            print("Fatal error: Too many warnings (1). If you are sure all warnings are harmless, use the -maxwarn option.",
+            print("\nWARNING 1 [file topol.top, line 12]:\n  The bond in molecule-type Protein between atoms 1 CA and 2 CB has an\n"
+                  "  estimated oscillational period of 1.8e-02 ps, which is less than 5 times\n  the time step of 4.0e-03 ps.\n", file=sys.stderr)
+            fatal("Too many warnings (1).\nIf you are sure all warnings are harmless, use the -maxwarn option.",
                   file=sys.stderr)
             return 1
         tpr.write_text(json.dumps({"mdp": option(args, "-f"), "conf": option(args, "-c"), "checkpoint": option(args, "-t")}))
@@ -48,7 +59,7 @@ def main():
         # a timed run of a benchmark: no final structure, and a speed that follows the settings it was given
         name, source = option(args, "-deffnm"), Path(option(args, "-s"))
         if not source.is_file():
-            print(f"Fatal error:\nFile {source} not found", file=sys.stderr)
+            fatal(f"File {source} not found", file=sys.stderr)
             return 1
         refused = os.environ.get("FAKE_GMX_BENCH_FAIL", "")
         if refused and refused in " ".join(args):
@@ -71,7 +82,7 @@ def main():
     if args[0] == "mdrun":
         name = option(args, "-deffnm")
         if not Path(f"{name}.tpr").is_file():
-            print(f"Fatal error: {name}.tpr not found", file=sys.stderr)
+            fatal(f"{name}.tpr not found", file=sys.stderr)
             return 1
         stopped = {"now": False, "signals": 0}
 
@@ -131,7 +142,7 @@ def main():
         tpr["cpt_nsteps"] = nsteps
         Path(f"{name}.tpr").write_text(json.dumps(tpr))
         if os.environ.get("FAKE_GMX_FAIL") == name:
-            print("Fatal error: 3 particles communicated to PME rank 0 are more than 2/3 times the cut-off out of the "
+            fatal("3 particles communicated to PME rank 0 are more than 2/3 times the cut-off out of the "
                   "domain decomposition cell", file=sys.stderr)
             return 1
         Path(f"{name}.edr").write_text("energies\n")
@@ -150,10 +161,10 @@ def main():
     if args[0] in ("pdb2gmx", "editconf", "solvate", "genion", "make_ndx", "select"):  # the tools of a build
         source = option(args, {"pdb2gmx": "-f", "editconf": "-f", "solvate": "-cp", "genion": "-s", "make_ndx": "-f", "select": "-s"}[args[0]])
         if not Path(source).is_file():
-            print(f"Fatal error: {source} not found", file=sys.stderr)
+            fatal(f"{source} not found", file=sys.stderr)
             return 1
         if os.environ.get("FAKE_GMX_BUILD_FAIL") == args[0]:
-            print("Fatal error: Residue 'XYZ' not found in residue topology database", file=sys.stderr)
+            fatal("Residue 'XYZ' not found in residue topology database", file=sys.stderr)
             return 1
         if args[0] == "pdb2gmx":
             Path(option(args, "-o")).write_text("protein\n    1\n    1ALA     CA    1   1.000   1.000   1.000\n   3.0 3.0 3.0\n")
@@ -167,7 +178,7 @@ def main():
                 with open(option(args, "-p"), "a") as top:
                     top.write("SOL 900\n" if args[0] == "solvate" else f"{option(args, '-pname')} 3\n{option(args, '-nname')} 3\n")
             if args[0] == "genion" and sys.stdin.read().strip() != "SOL":
-                print("Fatal error: no group chosen for the ions", file=sys.stderr)
+                fatal("no group chosen for the ions", file=sys.stderr)
                 return 1
         elif args[0] == "select" and option(args, "-select", "").startswith('"') and option(args, "-select").count(";") == 0:
             # one named selection, as the analyses ask: a kind of atom the system does not have is refused
@@ -183,11 +194,11 @@ def main():
     if args[0] in ("rms", "rmsf", "gyrate", "density"):  # the tools of an analysis: curves as .xvg files
         for flag in ("-s", "-f", "-n"):
             if not Path(option(args, flag)).is_file():
-                print(f"Fatal error: {option(args, flag)} ({flag}) not found", file=sys.stderr)
+                fatal(f"{option(args, flag)} ({flag}) not found", file=sys.stderr)
                 return 1
         chosen = sys.stdin.read().split()
         if os.environ.get("FAKE_GMX_ANALYSIS_FAIL") == args[0]:
-            print("Fatal error: Molecule in topology has atom numbers below and above natoms", file=sys.stderr)
+            fatal("Molecule in topology has atom numbers below and above natoms", file=sys.stderr)
             return 1
         if args[0] == "density":
             names = chosen[1:]
@@ -216,7 +227,7 @@ def main():
             target.write_text(json.dumps({**json.loads(source.read_text()), "nsteps": int(option(args, "-nsteps"))}))
             return 0
         if not source.is_file() or option(args, "-until") is None:
-            print("Fatal error: convert-tpr needs -s and -until", file=sys.stderr)
+            fatal("convert-tpr needs -s and -until", file=sys.stderr)
             return 1
         target.write_text(json.dumps({**json.loads(source.read_text()), "until_ps": float(option(args, "-until"))}))
         print(f"gmx convert-tpr (fake): {target} now ends at {option(args, '-until')} ps", file=sys.stderr)
@@ -224,7 +235,7 @@ def main():
     if args[0] == "trjconv":  # one frame out of a checkpoint
         source, target = Path(option(args, "-f")), Path(option(args, "-o"))
         if not source.is_file() or not Path(option(args, "-s")).is_file():
-            print(f"Fatal error: {source} not found", file=sys.stderr)
+            fatal(f"{source} not found", file=sys.stderr)
             return 1
         target.write_text(f"frame of {source.name}\n")
         return 0

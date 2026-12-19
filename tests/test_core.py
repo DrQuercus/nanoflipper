@@ -195,7 +195,9 @@ def test_a_failing_step_fails_the_simulation_and_names_the_step(make_manager, in
     sim = new_simulation(manager, inputs)
     manager.queue("P1", sim["uid"])
     sim = run_until(manager, "P1", sim["uid"], ("completed", "failed"))
-    assert sim["status"] == "failed" and "step2_nvt" in sim["error"] and "exit code 1" in sim["error"]
+    assert sim["status"] == "failed" and sim["error"] == (
+        "The job failed in step step2_nvt: GROMACS: 3 particles communicated to PME rank 0 are more than 2/3 times the cut-off "
+        "out of the domain decomposition cell")                          # what GROMACS said, not an exit code
     assert [s["state"] for s in sim["steps"]] == ["completed", "failed", "pending"]
     assert "domain decomposition" in manager.log_tail("P1", sim["uid"])["text"]
 

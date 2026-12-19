@@ -249,6 +249,14 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
         current_user(request)
         return [maker.describe(config.builder) for maker in buildermod.BUILDERS.values()]
 
+    @app.get("/api/builders/{name}/tools")
+    def builder_tools(request: Request, name: str, lane: str = "") -> dict[str, Any]:
+        """Whether the programs a builder runs are on the machine of a lane (the first lane when none is named): asked
+        of the machine, as a build job would find them. ``missing`` lists the commands that are not there, each tool
+        comes with what to do about it."""
+        current_user(request)
+        return manager.builder_tools(name, lane)
+
     @app.post("/api/builders/inspect")
     def inspect_structure(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         """What a builder would keep of a PDB file: chains, residues, size, and what is left out. The file is given as
