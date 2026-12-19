@@ -1224,7 +1224,7 @@ class AllAtomScene(Builder):
         else:
             out.append({"name": "topology", "title": f"Hydrogens, water, ions and topology: {model} (tleap)"})
         return out + [{"name": "convert", "title": "Conversion to GROMACS, restraints and index groups"},
-                      {"name": "check", "title": "Check of the system against its topology (grompp)"}]
+                      {"name": "check", "title": "Checks: the system against its topology (grompp), then its forces computed once"}]
 
     def _leap(self, recipe: dict[str, Any]) -> dict[str, str]:
         """The inputs of tleap: one that gives the molecules their hydrogens before the packing, one for the topology."""

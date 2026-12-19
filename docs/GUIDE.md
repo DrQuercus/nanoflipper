@@ -257,7 +257,8 @@ Le build se termine par deux vérifications : `grompp` relit le système contre 
 les forces une fois**. Une force infinie veut dire que des atomes sont l'un sur l'autre : aucune minimisation ne peut
 partir de là, et le build s'arrête en le disant plutôt que de rendre un système inutilisable. C'est arrivé sur un
 essai réel — la membrane d'érythrocyte (quatorze espèces de lipides, 40 % de cholestérol) empaquetée en « fast »
-gardait des atomes à 0,09 Å : prendre « standard » ou « thorough » pour une bicouche aussi chargée.
+gardait des atomes à 0,09 Å. La même, empaquetée en « standard », passe la vérification (atomes les plus proches à
+0,21 Å) et a été simulée jusqu'à la production : prendre « standard » ou « thorough » pour une bicouche aussi chargée.
 
 Le build enchaîne tleap (hydrogènes), packmol-memgen (bicouche et eau : **de quelques minutes à plus d'une heure**
 pour une grande membrane), tleap (ions, topologie), la conversion vers GROMACS et une vérification par `grompp`. Les

@@ -384,7 +384,9 @@ espèces, a révélé deux vrais défauts, corrigés : l'arrondi des charges des
 par grompp (la conversion ramène désormais chaque molécule à une charge entière) ; et un empaquetage « fast » y
 laissait des atomes superposés (0,09 Å), d'où une force infinie et une minimisation qui ne bougeait pas — le build
 calcule maintenant les forces une fois avant de rendre le système et s'arrête avec la raison, et une simulation
-dont la minimisation ne démarre pas le dit au lieu d'échouer à l'étape suivante. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
+dont la minimisation ne démarre pas le dit au lieu d'échouer à l'étape suivante. Avec l'empaquetage « standard », la
+même membrane se construit et se simule jusqu'à la production. Reste à valider au labo : l'option de `mdrun` retirée
+des minimisations (`-update gpu`), qui n'a pas pu être essayée sans carte graphique. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
 champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 
 **Plan vitesse (19/12/2026).** Écrire un moteur plus rapide que GROMACS a été écarté : à algorithme égal le gain
