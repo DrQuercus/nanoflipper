@@ -1244,7 +1244,9 @@ class AllAtomScene(Builder):
             salt = ["source salt.in"] if recipe["salt"] > 0 else []
             files = {"leap.in": "\n".join([*sources, "sys = loadpdb packed.pdb", *bonds, "setBox sys vdw", *neutralize, *salt, *save]) + "\n"}
             if recipe["objects"]:
-                files["leap_molecules.in"] = "\n".join([*sources, "sys = loadpdb ../solute.pdb", *bonds, "savepdb sys molecules.pdb", "quit"]) + "\n"
+                # before the packing there is no lipid: only what the molecules need (the folder of Lipid_ext is not known yet)
+                alone = [line for line in sources if line != "source leaprc.lipid_ext"]
+                files["leap_molecules.in"] = "\n".join([*alone, "sys = loadpdb ../solute.pdb", *bonds, "savepdb sys molecules.pdb", "quit"]) + "\n"
             return files
         # one kind after the other, so that the ions of a kind follow each other in the topology
         salt = [f"addionsrand sys {ion} {scene['salt_pairs']}" for ion in (cation, anion)] if scene["salt_pairs"] else []
@@ -1375,7 +1377,11 @@ class AllAtomScene(Builder):
 """)
             options += ["--fflip", "lipid21", "--overwrite", "--noprogress", "--output", "packed.pdb"]
             stages.append(f"""stage_membrane() {{
-{_told_preset(self.name, recipe, lipidmod.amber_allowed(settings))}  {settings.packmol_memgen} {' '.join(shlex.quote(option) for option in options)} --cpus "$NF_THREADS" {settings.packmol_memgen_options}
+{_told_preset(self.name, recipe, lipidmod.amber_allowed(settings))}  # the number of threads is an option of the versions of 2026 and later only: the tool is asked what it knows
+  NF_PACKMOL_CPUS=()
+  {settings.packmol_memgen} --help > packmol-memgen.help 2>&1 || true
+  if grep -q -e "--cpus" packmol-memgen.help; then NF_PACKMOL_CPUS=(--cpus "$NF_THREADS"); fi
+  {settings.packmol_memgen} {' '.join(shlex.quote(option) for option in options)} ${{NF_PACKMOL_CPUS[@]+"${{NF_PACKMOL_CPUS[@]}}"}} {settings.packmol_memgen_options}
   if [ ! -s packed.pdb ]; then nf_fail "packmol-memgen wrote no system: its messages in the log and in work/packmol.log say why (a box too small for the molecules and their lipids is the usual cause)"; fi
   if grep -q "ENDED WITHOUT PERFECT PACKING" packmol.log 2> /dev/null; then
     # PACKMOL-Memgen goes on with the best point PACKMOL reached: how far it is from a clean packing is measured and told

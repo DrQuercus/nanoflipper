@@ -391,12 +391,20 @@ def diagnose(log: str) -> str:
                 return ("GROMACS (grompp) warns: " + " ".join(warned[-1].split()) + " — and stops on its warnings; if this one is "
                         "expected, create the simulation again with a higher -maxwarn")[:900]
         return "GROMACS: " + message[:700]
+    refused = re.findall(r"^([A-Za-z0-9_.+-]+): error: (unrecognized arguments: .+|argument .+)$", tail, re.M)
+    if refused:
+        tool, what = refused[-1]
+        return (f"{tool} refused the options it was given ({what.strip()[:300]}): the version installed on the machine "
+                "does not know them. Tell the administrator which version it is (the first lines of the log)")
     missing = re.findall(r"(?:line \d+: )?([A-Za-z0-9_.+-]+): command not found", tail)
     if missing:
         return f"{missing[-1]} was not found on the machine that ran the job: it is not in the PATH of the jobs of this lane"
     fatal = re.findall(r"^FATAL:[ \t]*(.+)$", tail, re.M)
     if fatal:
         return "tleap: " + fatal[0].strip()[:500]
+    stopped = re.findall(r"^[^\n]*\b[te]*[Ll]eap: Fatal Error!\n(.+)$", tail, re.M)
+    if stopped:
+        return "tleap: " + stopped[-1].strip()[:500]
     for pattern, who in ((r"^(?:Fatal Error!|/[^\n]*antechamber[^\n]*Fatal Error!)\n?(.+)$", "antechamber"), (r"^[ \t]*ERROR:?[ \t]*(.+)$", "")):
         found = re.findall(pattern, tail, re.M)
         if found:

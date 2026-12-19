@@ -12,6 +12,7 @@ from nanoflipper.builder import BuilderSettings, RecipeError
 from nanoflipper.config import ConfigError, parse_config
 
 SCENE = builder.BUILDERS["all_atom_scene"]
+VILLIN = Path(__file__).parent / "data" / "1vii.pdb"
 AMBER = {"ambertools": True, "amber_python": "amber-python"}
 MARTINI_FILE = """;;;;; Martini 3 - Database of PC, PE, PS, PA and PG phospholipids
 ;;;;; Version: 3.0.0_v1
@@ -82,6 +83,11 @@ def test_a_scene_with_another_sterol_loads_its_parameters_and_says_they_are_expe
     clean, files, _ = SCENE.prepare(recipe, BuilderSettings(ambertools=True), {})
     assert clean["scene"]["lipid_ext"] == ["ERG", "SIT"] and "amber_lipid_ext.py" in files
     assert "source leaprc.lipid21\nsource leaprc.lipid_ext\nsource leaprc.water.tip3p" in files["leap.in"]
+    # with a protein, the tleap that gives it its hydrogens before the packing has no lipid to read: no Lipid_ext there
+    with_protein, protein_files, _ = SCENE.prepare({**recipe, "objects": [{"structure": "villin", "position": [0, 0, 4]}]},
+                                                    BuilderSettings(ambertools=True), {"villin": VILLIN.read_text()})
+    assert "lipid_ext" not in protein_files["leap_molecules.in"] and "source leaprc.lipid_ext" in protein_files["leap.in"]
+    assert with_protein["scene"]["lipid_ext"] == ["ERG", "SIT"]
     plain, plain_files, _ = SCENE.prepare({**recipe, "lipids_upper": [{"name": "POPC", "ratio": 1}], "lipids_lower": []}, BuilderSettings(ambertools=True), {})
     assert "lipid_ext" not in plain["scene"] and "amber_lipid_ext.py" not in plain_files and "lipid_ext" not in plain_files["leap.in"]
     client = make_app(builder=AMBER)

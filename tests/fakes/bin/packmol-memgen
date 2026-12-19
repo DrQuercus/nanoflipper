@@ -3,7 +3,8 @@
 
 Environment: FAKE_AMBER_CALLS (file that records every call), FAKE_PACKMOL_FAIL (fails like a packing that does not
 converge), FAKE_PACKMOL_WATERS (water molecules it writes, default 370: one pair of ions at 0.15 mol/L),
-FAKE_PACKMOL_FORCED (PACKMOL reaches its limit of rounds: the system is written all the same, as the real tool does).
+FAKE_PACKMOL_FORCED (PACKMOL reaches its limit of rounds: the system is written all the same, as the real tool does),
+FAKE_PACKMOL_VERSION (2025.1.29: the version of AmberTools 25, which refuses --cpus).
 """
 import json
 import os
@@ -11,6 +12,16 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
+OLD = os.environ.get("FAKE_PACKMOL_VERSION") == "2025.1.29"    # the version of AmberTools 25, which has no --cpus
+if "--help" in args or "-h" in args:
+    print(f"VERSION: {'2025.1.29' if OLD else '2026.3.25'}\nusage: packmol-memgen [-h] [--help] [-l LIP1:LIP2//LIP3] [-r R1:R2//R3]"
+          + ("" if OLD else " [--cpus CPUS]") + " [--nloop NLOOP] [--nloop_all NLOOP_ALL]")
+    sys.exit(0)
+if OLD and "--cpus" in args:
+    at = args.index("--cpus")
+    print("usage: packmol-memgen [-h] [--help] [-l LIP1:LIP2//LIP3]", file=sys.stderr)
+    print(f"packmol-memgen: error: unrecognized arguments: --cpus {args[at + 1]}", file=sys.stderr)
+    sys.exit(2)
 option = lambda flag, count=1: args[args.index(flag) + 1:args.index(flag) + 1 + count] if flag in args else None  # noqa: E731
 if os.environ.get("FAKE_AMBER_CALLS"):
     with open(os.environ["FAKE_AMBER_CALLS"], "a") as fh:

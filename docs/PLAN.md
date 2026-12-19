@@ -385,7 +385,11 @@ par grompp (la conversion ramène désormais chaque molécule à une charge enti
 laissait des atomes superposés (0,09 Å), d'où une force infinie et une minimisation qui ne bougeait pas — le build
 calcule maintenant les forces une fois avant de rendre le système et s'arrête avec la raison, et une simulation
 dont la minimisation ne démarre pas le dit au lieu d'échouer à l'étape suivante. Avec l'empaquetage « standard », la
-même membrane se construit et se simule jusqu'à la production. Reste à valider au labo : l'option de `mdrun` retirée
+même membrane se construit et se simule jusqu'à la production. Au premier essai du labo, packmol-memgen 2025.1.29 a refusé l'option `--cpus` (apparue en 2026) : elle n'est
+plus donnée qu'aux versions qui la connaissent, et une option refusée est maintenant dite sur la page du build. En
+le vérifiant avec AmberTools 25.3, un autre défaut est apparu et a été corrigé : une scène avec une protéine et un
+stérol de Lipid_ext échouait au premier tleap, quelle que soit la version. La même scène (villine, cholestérol,
+ergostérol) a ensuite été construite avec AmberTools 25 et simulée jusqu'à la production. Reste à valider au labo : l'option de `mdrun` retirée
 des minimisations (`-update gpu`), qui n'a pas pu être essayée sans carte graphique. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
 champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 

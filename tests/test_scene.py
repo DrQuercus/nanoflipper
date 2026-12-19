@@ -306,8 +306,10 @@ def test_the_script_of_a_scene_is_valid_bash_and_asks_the_tools_what_the_recipe_
     script = SCENE.script(clean, settings, "gmx")
     # packmol-memgen reads the lower leaflet first
     assert ("packmol-memgen --pdb molecules.pdb --preoriented --notprotonate --nottrim --lipids POPE//POPC:CHL1 --ratio 2//3:1 --dist_wat 20 "
-            "--dist 12 --nocounter --nloop 20 --nloop_all 100 --fflip lipid21 --overwrite --noprogress --output packed.pdb --cpus \"$NF_THREADS\" "
-            "--nloop 50") in script     # what the administrator adds comes last, and the last word is the one packmol-memgen keeps
+            "--dist 12 --nocounter --nloop 20 --nloop_all 100 --fflip lipid21 --overwrite --noprogress --output packed.pdb "
+            '${NF_PACKMOL_CPUS[@]+"${NF_PACKMOL_CPUS[@]}"} --nloop 50') in script     # what the administrator adds comes last, and wins
+    # the threads only for a version that knows the option (AmberTools 25 does not)
+    assert 'packmol-memgen --help > packmol-memgen.help 2>&1 || true\n  if grep -q -e "--cpus" packmol-memgen.help; then NF_PACKMOL_CPUS=(--cpus "$NF_THREADS"); fi' in script
     assert "amber.python ../amber_salt.py packed.pdb 0.15 Na+ Cl- > salt.in" in script and "amber.python ../amber_to_gromacs.py system.prmtop system.inpcrd 0" in script
     given = SCENE.prepare({**recipe, "box_x": 8, "box_y": 7}, settings, {"villin": VILLIN.read_text()})[0]
     assert f"--dims 80 70 {given['scene']['box_nm'][2] * 10:g} --nocounter" in SCENE.script(given, settings, "gmx")

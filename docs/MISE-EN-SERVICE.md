@@ -227,6 +227,12 @@ antechamber -h | head -3; parmchk2 -h | head -3; command -v sqm
 Renseigner `[builder]` dans `deploy/config.toml` (`ambertools = true`, `amber_registry`, et `amber_python` si le Python
 d'AmberTools ne s'appelle pas `python3` : `amber.python` pour une installation compilée), redémarrer.
 
+Versions : AmberTools 25 et 26 conviennent. Le nombre de threads n'est donné à packmol-memgen que s'il connaît
+l'option `--cpus` (versions de 2026) : le build le demande à l'outil (`packmol-memgen --help`, gardé dans
+`work/packmol-memgen.help`). Les 257 lipides proposés existent avec les mêmes charges et aires dans les tables de
+2025 et de 2026, Lipid_ext compris. Si un outil refuse une option, la page du build le dit avec son nom : donner alors
+la version installée (premières lignes du journal).
+
 Deux réglages décident de ce que l'éditeur propose comme lipides. `amber_lipid_ext = true` (par défaut) ajoute les
 quatre stérols de Lipid_ext (ergostérol, sitostérol, stigmastérol, campestérol) : leurs paramètres sont une extension
 bêta livrée dans le paquet Python de PACKMOL-Memgen, d'où l'importance de `amber_python` ; ils sont marqués
@@ -321,7 +327,7 @@ qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** q
 | GROMACS sur GPU | testé sur CPU seulement |
 | `nvidia-smi` | testé avec un faux |
 | Archives CHARMM-GUI réelles | testé sur des archives reconstituées |
-| AmberTools du registre | testé avec AmberTools 26 de conda-forge : une version plus ancienne peut avoir d'autres options |
+| AmberTools du registre | testé avec AmberTools 26 et AmberTools 25.3 de conda-forge (packmol-memgen 2026.3.25 et 2025.6.30) ; la 2025.1.29 du labo refusait `--cpus`, qui n'est plus passé qu'aux versions qui le connaissent |
 | Téléchargement PDB | testé avec OPM seulement (la PDB n'était pas joignable depuis l'environnement de développement) |
 | Webhook de messagerie | testé contre un faux serveur HTTP : le format `{"text": …}` est celui de Mattermost, Slack et Rocket.Chat |
 | Benchmark sur GPU | les réglages GPU n'ont tourné qu'avec un faux `gmx` ; sur CPU, vérifié avec le vrai |
@@ -329,6 +335,6 @@ qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** q
 | Pas de 4 fs | vérifié sur CPU, runs de 300 ps au plus : à comparer à 2 fs sur vos systèmes et vos durées |
 
 Vérifié avec les vrais outils pendant le développement : GROMACS 2026.3 (CPU), insane, martinize2 et les paramètres
-Martini 3.0.0, AmberTools 26 (tleap, packmol-memgen, antechamber, sqm, parmchk2, ParmEd), de la construction d'un
+Martini 3.0.0, AmberTools 26 et 25 (tleap, packmol-memgen, antechamber, sqm, parmchk2, ParmEd), de la construction d'un
 système à la fin de sa simulation, puis son analyse et ses réplicas ; PROPKA 3.5 ; l'éditeur de scène et les pages de
 simulation dans un navigateur.

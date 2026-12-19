@@ -164,7 +164,7 @@ Vérifié avec les vrais outils, pendant le développement et en CI :
 
 - GROMACS 2026.3 (CPU) : simulations, arrêt et reprise, tranches sous limite de temps, prolongation ;
 - insane, martinize2 et les paramètres Martini 3.0.0 : construction de membranes puis simulation ;
-- AmberTools 26 (tleap, packmol-memgen, ParmEd) : scènes tout-atome dans l'eau et en membrane (lipides mélangés,
+- AmberTools 26 et 25 (tleap, packmol-memgen, ParmEd) : scènes tout-atome dans l'eau et en membrane (lipides mélangés,
   feuillets différents, cholestérol, pont disulfure, eau TIP3P et OPC), conversion vers GROMACS, puis
   minimisation, les six équilibrations et la production ;
 - antechamber, sqm et parmchk2 : petites molécules en GAFF2 avec charges AM1-BCC, libres ou attachées à leur

@@ -170,3 +170,50 @@ def test_a_build_whose_atoms_overlap_is_not_given_out(make_app, amber_calls, mon
         "The job failed in step check: Atoms are on top of each other in the system that was built: GROMACS finds an infinite force")
     assert "build again with the packing effort on standard or thorough" in done["error"]
     assert client.get("/api/projects/P1/simulations/S2").json()["built"] is None
+
+
+def test_the_thread_count_is_given_to_packmol_memgen_only_when_it_knows_it(make_app, amber_calls, monkeypatch):
+    """What a lab saw with AmberTools 25: "packmol-memgen: error: unrecognized arguments: --cpus 8" (version 2025.1.29;
+    the option came with the versions of 2026)."""
+    import json
+
+    client = make_app(builder={"ambertools": True, "amber_python": "amber-python"})
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    recipe = {"objects": [], "box_x": 5, "box_y": 5}
+
+    def build(uid):
+        assert client.post("/api/projects/P1/builds", json={"builder": "all_atom_scene", "title": "A bilayer", "queue": True,
+                                                            "recipe": recipe, "resources": {"num_cpus": 3}}).status_code == 200
+        done = run_until(manager, "P1", uid, ("completed", "failed"))
+        packed = [json.loads(line)["args"] for line in amber_calls.read_text().splitlines() if json.loads(line)["tool"] == "packmol-memgen"]
+        return done, packed[-1]
+
+    monkeypatch.setenv("FAKE_PACKMOL_VERSION", "2025.1.29")
+    done, args = build("S1")
+    assert done["status"] == "completed", done["error"]
+    assert "--cpus" not in args and args[args.index("--output") + 1] == "packed.pdb"
+    monkeypatch.delenv("FAKE_PACKMOL_VERSION")
+    done, args = build("S2")
+    assert done["status"] == "completed" and args[args.index("--cpus") + 1] == "3"
+
+
+def test_a_tool_that_refuses_its_options_says_which():
+    log = """== stage membrane
+usage: packmol-memgen [-h] [--help] [--available_lipids]
+                      [--fflip {lipid21,lipid17}] [--tight_box] [--HMR]
+packmol-memgen: error: unrecognized arguments: --cpus 8
+"""
+    assert jobscript.diagnose(log) == ("packmol-memgen refused the options it was given (unrecognized arguments: --cpus 8): the version "
+                                       "installed on the machine does not know them. Tell the administrator which version it is (the first "
+                                       "lines of the log)")
+
+
+def test_a_tleap_that_stops_says_why():
+    log = """Sourcing: ../leap_molecules.in
+/opt/amber/bin/teLeap: Fatal Error!
+Could not open file leaprc.lipid_ext: not found
+
+Exiting LEaP: Errors = 1; Warnings = 0; Notes = 0.
+"""
+    assert jobscript.diagnose(log) == "tleap: Could not open file leaprc.lipid_ext: not found"
