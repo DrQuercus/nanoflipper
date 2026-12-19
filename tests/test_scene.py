@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import runpy
 import shutil
 import subprocess
 import tarfile
@@ -474,6 +475,102 @@ def test_a_scene_with_a_bilayer_is_built_then_simulated(make_app, amber_calls):
     assert run_until(manager, "P1", "S2", ("completed", "failed"))["status"] == "completed"
 
 
+def test_a_time_step_of_four_femtoseconds_comes_with_heavier_hydrogens(make_app, amber_calls):
+    # the recipe: 2 fs unless asked, and nothing else than 2 or 4
+    assert scene({"objects": [{"structure": "villin"}]})[0]["time_step"] == 2
+    assert scene({"objects": [{"structure": "villin"}], "time_step": 4})[0]["time_step"] == 4
+    for bad in (3, "fast", 0.004, None):
+        with pytest.raises(RecipeError, match="time_step"):
+            scene({"objects": [{"structure": "villin"}], "time_step": bad})
+
+    def options(text: str) -> dict[str, str]:
+        return {key.strip(): value.strip() for key, _, value in (line.partition("=") for line in text.splitlines() if "=" in line)}
+
+    # the protocol: the equilibration as it was, the production at 4 fs for the same time, written at the same pace
+    slow = [options(text) for text in SCENE.protocol(scene({"objects": [{"structure": "villin"}], "production_ns": 2})[0]).values()]
+    fast = [options(text) for text in SCENE.protocol(scene({"objects": [{"structure": "villin"}], "production_ns": 2, "time_step": 4})[0]).values()]
+    assert fast[:-1] == slow[:-1]
+    assert slow[-1]["dt"] == "0.002" and slow[-1]["nsteps"] == "1000000" and slow[-1]["nstxout-compressed"] == "5000"
+    assert fast[-1]["dt"] == "0.004" and fast[-1]["nsteps"] == "500000" and fast[-1]["nstxout-compressed"] == fast[-1]["nstenergy"] == "2500"
+    assert fast[-1]["constraints"] == "h-bonds" and fast[-1]["lincs-order"] == "6" and fast[-1]["lincs-iter"] == "2"
+    assert "lincs-order" not in slow[-1] and "lincs-order" not in fast[-2]             # the defaults of GROMACS serve up to 2 fs
+    # with a bilayer the production says which warning of grompp it accepts, and why; nothing of the kind in water or at 2 fs
+    membrane = SCENE.protocol(scene({"objects": [{"structure": "villin"}], "production_ns": 2, "time_step": 4, "membrane": True})[0])
+    text = membrane["step8_production.mdp"]
+    assert "; nanoflipper: maxwarn 1\n" in text and "a double bond of the lipid tails" in text
+    described = jobscript.describe_step("step8_production", "step8_production.mdp", text)
+    assert described["maxwarn"] == 1 and described["dt_ps"] == 0.004
+    assert "maxwarn" not in jobscript.describe_step("step7_equilibration", "step7_equilibration.mdp", membrane["step7_equilibration.mdp"])
+    water_fast = SCENE.protocol(scene({"objects": [{"structure": "villin"}], "time_step": 4, "membrane": False})[0])["step5_production.mdp"]
+    assert "nanoflipper: maxwarn" not in water_fast
+    assert "nanoflipper: maxwarn" not in SCENE.protocol(scene({"objects": [{"structure": "villin"}], "membrane": True})[0])["step8_production.mdp"]
+    # the build: the masses are repartitioned where the topology is written, and only when asked
+    client = make_app(builder=AMBER)
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    for title, more in (("Fast", {"time_step": 4}), ("Usual", {})):
+        made = client.post("/api/projects/P1/builds", json={
+            "builder": "all_atom_scene", "title": title, "queue": True, "structures": {"villin": VILLIN.read_text()},
+            "recipe": {"membrane": False, "objects": [{"structure": "villin"}], **more}})
+        assert made.status_code == 200, made.text
+        uid = made.json()["uid"]
+        assert run_until(manager, "P1", uid, ("completed", "failed"))["status"] == "completed", manager.log_tail("P1", uid)["text"]
+    fast_dir, usual_dir = (Path(client.get(f"/api/projects/P1/simulations/{uid}").json()["folder"]) for uid in ("S1", "S2"))
+    assert "amber_to_gromacs.py system.prmtop system.inpcrd 0  --hydrogen-mass 3.024\n" in (fast_dir / "job.sh").read_text()
+    assert "grompp -f step5_production.mdp" in (fast_dir / "job.sh").read_text() and "-maxwarn 0)" in (fast_dir / "job.sh").read_text()
+    assert "step5_production.mdp" not in (usual_dir / "job.sh").read_text()
+    assert "--hydrogen-mass" not in (usual_dir / "job.sh").read_text()
+    assert "hydrogen masses repartitioned: 3.024 Da" in manager.log_tail("P1", "S1")["text"]
+    assert "dt                       = 0.004" in (fast_dir / "system" / "step5_production.mdp").read_text()
+    assert "4 fs: the hydrogens of the molecules weigh 3.024 Da" in (fast_dir / "system" / "step5_production.mdp").read_text()
+    assert "dt                       = 0.002" in (usual_dir / "system" / "step5_production.mdp").read_text()
+    assert json.loads((fast_dir / "system" / "recipe.json").read_text())["recipe"]["time_step"] == 4
+
+
+def test_an_octahedron_holds_the_scene_in_less_water(make_app, amber_calls):
+    cube = scene({"objects": [{"structure": "villin"}], "membrane": False})[0]
+    octahedron = scene({"objects": [{"structure": "villin"}], "membrane": False, "box_shape": "octahedron"})[0]
+    assert cube["box_shape"] == "cube" and "box_shape" not in cube["scene"] and octahedron["scene"]["box_shape"] == "octahedron"
+    # the same distance between a molecule and its images, in three quarters of the volume: fewer ions for the same salt
+    assert octahedron["scene"]["box_nm"] == cube["scene"]["box_nm"] and octahedron["scene"]["image_distance"] == pytest.approx(
+        cube["scene"]["box_nm"][0] / builder.OCTAHEDRON_SHRINK * 10, abs=0.06)
+    assert 0.70 < octahedron["scene"]["salt_pairs"] / cube["scene"]["salt_pairs"] < 0.80 and "buffer" not in octahedron["scene"]
+    for bad, reason in (({"membrane": True}, "a bilayer needs its rectangular box"), ({"membrane": False, "box_x": 6, "box_y": 6}, "leave box_x and box_y at 0"),
+                        ({"membrane": False, "box_shape": "sphere"}, "box_shape")):
+        with pytest.raises(RecipeError, match=reason):
+            scene({"objects": [{"structure": "villin"}], "box_shape": "octahedron", **bad})
+    files = scene({"objects": [{"structure": "villin"}], "membrane": False, "box_shape": "octahedron"})[1]
+    assert {"leap_probe.in", "leap_template.in", "amber_octahedron.py"} <= set(files) and "leap.in" not in files
+    assert "solvateoct sys TIP3PBOX 12\nsaveamberparm sys probe.prmtop probe.inpcrd" in files["leap_probe.in"]
+    assert "solvateoct sys TIP3PBOX @BUFFER@\naddionsrand sys Na+ 0" in files["leap_template.in"]
+    # the helper: the size of the box follows the distance asked, two for one, and never less than 8 Å of water
+    helper = runpy.run_path(str(Path(builder.__file__).parent / "helpers" / "amber_octahedron.py"))
+    assert helper["box_of"]("x\n  56.4582886  56.4582886  56.4582886 109.4712190 109.4712190 109.4712190\n") == (
+        [56.4582886] * 3, [109.471219] * 3)
+    assert helper["buffer_for"](56.458, 12.0, 67.458) == pytest.approx(17.5) and helper["buffer_for"](56.458, 12.0, 30.0) == 8.0
+    # the build: a first box to learn its size, then the one wanted
+    client = make_app(builder=AMBER)
+    manager = client.app.state.manager
+    client.post("/api/projects", json={"title": "Scenes"})
+    made = client.post("/api/projects/P1/builds", json={
+        "builder": "all_atom_scene", "title": "In an octahedron", "queue": True, "structures": {"villin": VILLIN.read_text()},
+        "recipe": {"membrane": False, "objects": [{"structure": "villin"}], "box_shape": "octahedron"}})
+    assert made.status_code == 200 and [s["name"] for s in made.json()["steps"]] == ["topology", "convert", "check"], made.text
+    assert run_until(manager, "P1", "S1", ("completed", "failed"))["status"] == "completed", manager.log_tail("P1", "S1")["text"]
+    probe, final = calls_of(amber_calls, "tleap")
+    assert probe["script"] == "leap_probe.in" and final["script"] == "leap.in"
+    wanted = octahedron["scene"]["image_distance"]
+    asked = float(next(command for command in final["commands"] if command.startswith("solvateoct")).split()[-1])
+    assert asked == pytest.approx(12.0 + (wanted - 56.0) / 2, abs=0.01)           # the fake first box: 32 + 2 x 12 Å between images
+    log = manager.log_tail("P1", "S1")["text"]
+    assert f"first box: 56.00 Å between images with 12 Å around the molecules; {wanted:.2f} Å are wanted" in log
+    folder = Path(made.json()["folder"])
+    assert "$(" not in (folder / "job.sh").read_text().replace("$((", "")
+    # what was built is told by the distance between its images: its box is not rectangular
+    built = client.get("/api/projects/P1/simulations/S1").json()["built"]
+    assert built["shape"] == "triclinic" and built["image_nm"] == pytest.approx(wanted / 10, abs=0.01) and built["box_nm"][0] == built["image_nm"]
+
+
 def test_a_scene_in_water_and_a_bilayer_alone_are_built(make_app, amber_calls):
     client = make_app(builder=AMBER)
     manager = client.app.state.manager
@@ -660,10 +757,49 @@ def test_ambertools_build_a_scene_in_water_that_runs(amber_manager):
 
 @pytest.mark.gromacs
 @REAL_AMBER
+def test_ambertools_build_an_octahedron_that_runs_with_a_quarter_less_water(amber_manager):
+    manager = amber_manager
+    manager.create_project("Scenes", owner="alice")
+    recipe = {"membrane": False, "equilibration_ps": 4, "objects": [{"structure": "villin"}]}
+    sizes = {}
+    for shape in ("cube", "octahedron"):
+        build = manager.create_build("P1", builder="all_atom_scene", title=f"Villin in a {shape}", roots=[], given={"villin": VILLIN.read_text()},
+                                     recipe={**recipe, "box_shape": shape, "time_step": 4 if shape == "octahedron" else 2}, resources={"num_cpus": 2})
+        manager.queue("P1", build["uid"])
+        done = run_until(manager, "P1", build["uid"], ("completed", "failed"), timeout=1200)
+        assert done["status"] == "completed", manager.log_tail("P1", build["uid"], 8000)["text"]
+        sizes[shape] = (manager.describe(done)["built"], build["spec"]["recipe"]["scene"], build["uid"])
+    cube, octahedron = sizes["cube"][0], sizes["octahedron"][0]
+    announced = sizes["octahedron"][1]["box_nm"][0]
+    # the same distance between images as the cube was announced with, in a box that is not rectangular
+    assert sizes["cube"][1]["box_nm"] == sizes["octahedron"][1]["box_nm"] and octahedron["shape"] == "triclinic" and "shape" not in cube
+    assert octahedron["image_nm"] == pytest.approx(announced / builder.OCTAHEDRON_SHRINK, rel=0.01)      # what tleap was asked for
+    assert 0.70 < octahedron["particles"] / cube["particles"] < 0.80                                   # a quarter less
+    job = manager.log_tail("P1", sizes["octahedron"][2], 200000)["text"]
+    assert "first box:" in job and "net charge -0.000" in job or "net charge +0.000" in job
+    # it runs, at 4 fs, and its box settles to the distance announced
+    sim = new_simulation(manager, Path(octahedron["folder"]), resources={"num_cpus": 2, "num_gpus": 0}, nsteps={"step5_production": 2500})
+    manager.queue("P1", sim["uid"])
+    ran = run_until(manager, "P1", sim["uid"], ("completed", "failed"), timeout=1800)
+    assert ran["status"] == "completed", manager.log_tail("P1", sim["uid"], 8000)["text"]
+    folder = Path(manager.describe(ran)["folder"])
+    box = [float(v) for v in (folder / "step5_production.gro").read_text().splitlines()[-1].split()]
+    assert len(box) == 9 and box[0] == pytest.approx(announced, rel=0.03)
+    # and its trajectory is analysed like any other
+    made = manager.create_analysis("P1", sim["uid"])
+    manager.queue("P1", made["uid"])
+    assert run_until(manager, "P1", made["uid"], ("completed", "failed"), timeout=600)["status"] == "completed", manager.log_tail("P1", made["uid"], 8000)["text"]
+    results = manager.analysis_results("P1", made["uid"])["results"]
+    assert {"rmsd", "rmsf", "gyration", "film"} <= set(results) and "density" not in results
+
+
+@pytest.mark.gromacs
+@REAL_AMBER
 def test_ambertools_build_a_bilayer_around_a_peptide_that_runs(amber_manager):
     manager = amber_manager
     manager.create_project("Scenes", owner="alice")
     recipe = {"objects": [{"structure": "villin", "position": [0, 0, 0]}], "box_x": 4.6, "box_y": 4.6, "water_thickness": 1.0, "equilibration_ps": 4,
+              "time_step": 4,       # the production at 4 fs, with the hydrogens of the protein and of the lipids made heavy
               "lipids_upper": [{"name": "POPC", "ratio": 3}, {"name": "CHL1", "ratio": 1}], "lipids_lower": [{"name": "POPE", "ratio": 1}, {"name": "POPG", "ratio": 1}]}
     build = manager.create_build("P1", builder="all_atom_scene", title="Villin in a bilayer", roots=[], recipe=recipe, given={"villin": VILLIN.read_text()},
                                  resources={"num_cpus": 2})
@@ -676,6 +812,12 @@ def test_ambertools_build_a_bilayer_around_a_peptide_that_runs(amber_manager):
     job = manager.log_tail("P1", build["uid"], 200000)["text"]
     assert "water molecules:" in job and "net charge +0.000" in job
     assert built["box_nm"][0] == pytest.approx(4.6, rel=0.35)      # larger than asked until the lipids settle
+    assert "hydrogen masses repartitioned: 3.024 Da" in job
+    masses = {line.split()[7] for line in top.splitlines() if len(line.split()) >= 8 and line.split()[0].isdigit() and line.split()[4][:1] == "H"
+              and line.split()[3] not in ("WAT", "HOH")}
+    assert masses == {"3.024000"}                                   # every hydrogen of the molecules; water keeps 1.008
+    ran = [sim for sim in manager.db.list_simulations("P1") if (sim["spec"].get("kind") or "simulation") == "simulation"][-1]
+    assert ran["spec"]["steps"][-1]["dt_ps"] == 0.004 and "LINCS WARNING" not in (Path(manager.describe(ran)["folder"]) / "step8_production.log").read_text()
     # the run is then analysed: a protein and a bilayer, so every curve is there
     run = [sim for sim in manager.db.list_simulations("P1") if (sim["spec"].get("kind") or "simulation") == "simulation"][-1]
     made = manager.create_analysis("P1", run["uid"])

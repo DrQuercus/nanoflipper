@@ -17,7 +17,7 @@ from nanoflipper.config import ConfigError, LaneConfig, parse_config
 from nanoflipper.manager import ManagerError
 from nanoflipper.scheduler import Scheduler
 
-from conftest import new_simulation, run_until
+from conftest import NPT_MDP, NVT_MDP, new_simulation, run_until
 
 SLURM_LANE = {"name": "rfhpc6", "type": "slurm", "ssh": "nanoflipper@rfhpc6", "partition": "gpu", "max_jobs": 2,
               "mem": "32G", "cpus": 8, "poll_seconds": 0, "setup": "export NF_TEST_SETUP=1"}
@@ -135,6 +135,31 @@ def test_names_the_shell_would_read_never_reach_the_script():
     sim = {"project_uid": "P1", "uid": "S1", "spec": spec, "created_by": "alice"}
     with pytest.raises(jobscript.SpecError, match="run folder"):
         jobscript.render(sim, Path("/data/my runs/P1/S1"), lane, {"num_cpus": 1, "num_gpus": 0})
+
+
+def test_a_step_runs_grompp_with_the_warnings_its_mdp_says_it_raises(make_manager, inputs):
+    (inputs / "step10_npt.mdp").write_text(NPT_MDP + "; nanoflipper: maxwarn 1\n; the reason is written here\n")
+    (inputs / "step2_nvt.mdp").write_text(NVT_MDP + "; in a sentence, nanoflipper: maxwarn 3 does nothing\nnsteps = 5000 ; nanoflipper: maxwarn 9\n")
+    manager = make_manager()
+    sim = new_simulation(manager, inputs)
+    steps = {step["name"]: step for step in sim["spec"]["steps"]}
+    assert steps["step10_npt"]["maxwarn"] == 1 and "maxwarn" not in steps["step2_nvt"] and "maxwarn" not in steps["step1_em"]
+    run_dir = Path(manager.describe(sim)["folder"])
+    manager.write_script(sim, run_dir)
+    script = (run_dir / "job.sh").read_text()
+    assert "\nNF_MAXWARN=1 nf_step step10_npt step10_npt.mdp step2_nvt.gro step2_nvt.cpt\n" in script
+    assert "\nnf_step step2_nvt step2_nvt.mdp step1_em.gro\n" in script and "NF_MAXWARN=0\n" in script
+    manager.queue("P1", sim["uid"])
+    assert run_until(manager, "P1", sim["uid"], ("completed", "failed"))["status"] == "completed"
+    calls = [call["args"] for call in gmx_calls(Path(run_dir).parents[2]) if call["args"][0] == "grompp"]
+    assert [call[call.index("-maxwarn") + 1] for call in calls] == ["0", "0", "1"]
+    # what the whole simulation accepts stays the floor, and a step cannot ask for more than grompp may be told
+    again = new_simulation(manager, inputs, maxwarn=2)
+    manager.write_script(again, Path(manager.describe(again)["folder"]))
+    assert "NF_MAXWARN=1" not in (Path(manager.describe(again)["folder"]) / "job.sh").read_text()
+    assert jobscript.describe_step("s", "s.mdp", "integrator = md\n; nanoflipper: maxwarn 99\n")["maxwarn"] == 20
+    with pytest.raises(jobscript.SpecError, match="warnings it accepts"):
+        jobscript.check_spec({**sim["spec"], "steps": [{**sim["spec"]["steps"][0], "maxwarn": "1; id"}]})
 
 
 def test_mdp_reading():
@@ -444,6 +469,61 @@ def test_queued_simulations_wait_for_a_slot_and_a_gpu(make_manager, inputs, monk
     wait_for_call(tmp_path, lambda call: call["gpus"] == "0")
     manager.kill("P1", "S2")
     run_until(manager, "P1", "S2", ("killed",), scheduler=scheduler)
+
+
+def test_a_lane_that_shares_its_gpus_gives_each_to_several_jobs(make_manager, inputs, monkeypatch):
+    monkeypatch.setenv("FAKE_GMX_SLEEP", "30")
+    manager = make_manager([{"name": "shared", "type": "local", "max_jobs": 8, "gpus": [0, 1], "gpu_share": 2},
+                            {"name": "alone", "type": "local", "max_jobs": 8, "gpus": [0, 1]}])
+    assert manager.config.lane("shared").gpu_share == 2 and manager.config.lane("alone").gpu_share == 1
+    assert manager.config.lane("shared").summary()["gpu_share"] == 2
+    scheduler = Scheduler(manager, interval=0.05)
+    for _ in range(5):
+        manager.queue("P1", new_simulation(manager, inputs, lane="shared", resources={"num_gpus": 1})["uid"])
+    for uid in ("S1", "S2", "S3", "S4"):
+        run_until(manager, "P1", uid, ("running",), scheduler=scheduler)
+    # the least used GPU first: two jobs on each, and the fifth waits
+    assert [manager.simulation("P1", uid)["gpus"] for uid in ("S1", "S2", "S3", "S4")] == [[0], [1], [0], [1]]
+    fifth = manager.simulation("P1", "S5")
+    assert fifth["status"] == "queued" and "free GPU" in fifth["message"]
+    # a job that does not share takes no GPU that others hold, and holds its own alone
+    manager.queue("P1", new_simulation(manager, inputs, lane="alone", resources={"num_gpus": 1})["uid"])
+    scheduler.tick()
+    assert manager.simulation("P1", "S6")["status"] == "queued"
+    for uid in ("S1", "S3"):                                             # GPU 0 is given back
+        manager.kill("P1", uid)
+        run_until(manager, "P1", uid, ("killed",), scheduler=scheduler)
+    scheduler.tick()
+    states = {uid: (manager.simulation("P1", uid)["status"], manager.simulation("P1", uid)["gpus"]) for uid in ("S5", "S6")}
+    assert states["S5"][0] in ("launched", "running") and states["S5"][1] == [0]     # first come, first served: the fifth of the shared lane
+    assert states["S6"][0] == "queued"                                               # GPU 0 is shared again, GPU 1 still is
+    for uid in ("S2", "S4", "S5"):
+        manager.kill("P1", uid)
+        run_until(manager, "P1", uid, ("killed",), scheduler=scheduler)
+    run_until(manager, "P1", "S6", ("running",), scheduler=scheduler)
+    assert manager.simulation("P1", "S6")["gpus"] == [1]                             # the first GPU nobody held any more
+    manager.queue("P1", new_simulation(manager, inputs, lane="shared", resources={"num_gpus": 2})["uid"])
+    scheduler.tick()
+    assert manager.simulation("P1", "S7")["status"] == "queued"                      # one GPU left to share, two asked
+    manager.kill("P1", "S6")
+    run_until(manager, "P1", "S6", ("killed",), scheduler=scheduler)
+    for bad in (0, 17, "2", True):
+        with pytest.raises(ConfigError, match="gpu_share"):
+            make_manager([{"name": "local", "type": "local", "gpus": [0], "gpu_share": bad}])
+
+
+def test_a_slurm_lane_asks_for_a_share_of_a_gpu_where_its_machine_offers_one():
+    from nanoflipper.config import LaneConfig
+
+    def header(gres: str, gpus: int) -> list[str]:
+        lane = LaneConfig.from_dict({**SLURM_LANE, "gres": gres})
+        return jobscript.slurm_header(lane, "nf-x", Path("/data/P1/S1"), {"num_cpus": 4, "num_gpus": gpus}, "c")
+
+    assert "#SBATCH --gres=gpu:1" in header("gpu", 1) and "#SBATCH --gres=gpu:2" in header("gpu", 2)
+    assert "#SBATCH --gres=shard:1" in header("shard", 1)                 # a slice of a GPU, where Slurm has them
+    assert "#SBATCH --gres=mps:50" in header("mps:50", 1) and "#SBATCH --gres=mps:100" in header("mps:50", 2)
+    assert "#SBATCH --gres=gpu:a40:1" in header("gpu:a40", 1)             # a kind of GPU, as before
+    assert not [line for line in header("gpu", 0) if "--gres" in line] and not [line for line in header("", 1) if "--gres" in line]
 
 
 def test_the_quota_holds_back_the_simulations_of_one_person(make_manager, inputs, monkeypatch):

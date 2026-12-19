@@ -92,10 +92,23 @@ def index_text(found):
 def main():
     import parmed
 
-    prmtop, inpcrd = sys.argv[1:3]
-    expected_bridges = int(sys.argv[3]) if len(sys.argv) > 3 else None
-    ligands = tuple(name for name in (sys.argv[4].split(",") if len(sys.argv) > 4 else []) if name)
+    args = sys.argv[1:]
+    heavy = None
+    if "--hydrogen-mass" in args:      # for a time step of 4 fs: each hydrogen made heavier, by what its neighbour gives up
+        at = args.index("--hydrogen-mass")
+        heavy = float(args[at + 1])
+        del args[at:at + 2]
+    prmtop, inpcrd = args[:2]
+    expected_bridges = int(args[2]) if len(args) > 2 else None
+    ligands = tuple(name for name in (args[3].split(",") if len(args) > 3 else []) if name)
     system = parmed.load_file(prmtop, inpcrd)
+    if heavy:
+        from parmed.tools import HMassRepartition
+
+        before = sum(atom.mass for atom in system.atoms)
+        HMassRepartition(system, heavy).execute()      # water is left as it is: it is rigid
+        if abs(sum(atom.mass for atom in system.atoms) - before) > 1e-3 * before:
+            sys.exit("Repartitioning the masses of the hydrogens changed the mass of the system: the topology is not kept")
     bridges = sum(1 for bond in system.bonds if bond.atom1.name == "SG" and bond.atom2.name == "SG")
     if expected_bridges is not None and bridges != expected_bridges:
         sys.exit(f"The topology holds {bridges} disulfide bridge(s) where the scene has {expected_bridges}: "
@@ -115,6 +128,10 @@ def main():
     print("groups: " + ", ".join(f"{name} {len(numbers)}" for name, numbers in found.items()))
     print(f"disulfide bridges: {bridges}; restraints under -DPOSRES: {counts['backbone']} backbone atoms, "
           f"{counts['side chains']} side-chain atoms, {counts['small molecules']} atoms of small molecules, {counts['lipids']} kind(s) of lipid")
+    if heavy:
+        light = min(atom.mass for atom in system.atoms if atom.element != 1)
+        print(f"hydrogen masses repartitioned: {heavy:g} Da for the hydrogens of the molecules (water unchanged), "
+              f"the lightest other atom weighs {light:.2f} Da; the total mass is the same")
     if abs(charge) > 0.01:
         print("WARNING: the system is not neutral: grompp will say so")
 

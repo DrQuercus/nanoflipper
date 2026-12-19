@@ -627,7 +627,9 @@ def get_simulation(client: Any, args: Args) -> str:
                      + ", ".join(f"{one['uid']} ({one['status']})" for one in sim["replicas"]))
     if sim.get("kind") == "build":
         built = sim.get("built")
-        lines.append(f"Built: {built['particles']} particles in a box of {' x '.join(f'{v:g}' for v in built['box_nm'])} nm. "
+        box = (f"a box that is not rectangular, {built['image_nm']:g} nm between periodic images" if built and built.get("shape") == "triclinic"
+               else f"a box of {' x '.join(f'{v:g}' for v in built['box_nm'])} nm" if built else "")
+        lines.append(f"Built: {built['particles']} particles in {box}. "
                      f"Its inputs are in {built['folder']}: create_simulation with input_dir=\"{built['folder']}\"." if built
                      else "This is a build: once completed, a simulation is created from its folder system/.")
     if sim["status"] in ("failed", "killed"):

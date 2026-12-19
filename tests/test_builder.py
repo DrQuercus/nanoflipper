@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import re
 import subprocess
 from pathlib import Path
 
@@ -115,6 +116,24 @@ def test_the_protocol_follows_the_recipe(martini_dir):
     nvt, production = jobscript.read_mdp(protocol["step2_nvt.mdp"]), jobscript.read_mdp(protocol["step4_production.mdp"])
     assert nvt["define"] == "-DPOSRES" and nvt["ref_t"] == "310 310" and nvt["tc_grps"] == "Protein non-Protein" and nvt["pcoupl"] == "no"
     assert "define" not in production and production["pcoupl"] == "c-rescale" and production["rvdw"] == "1.0" and production["dispcorr"] == "EnerPres"
+    assert production["dt"] == "0.002"
+    # at 4 fs: only the production takes the longer step (the hydrogens are made heavy in the topology itself)
+    fast = water.protocol(water.clean({"temperature": 310, "equilibration_ps": 50, "production_ns": 10, "time_step": 4}, settings(), True))
+    steps = [jobscript.describe_step(name[:-4], name, text) for name, text in fast.items()]
+    assert [(s["nsteps"], s.get("dt_ps"), s.get("time_ps")) for s in steps] == [
+        (50000, None, None), (25000, 0.002, 50.0), (25000, 0.002, 50.0), (2_500_000, 0.004, 10000.0)]
+    read = [jobscript.read_mdp(text) for text in fast.values()]
+    assert not any("mass_repartition_factor" in r for r in read)
+    assert read[3]["nstxout_compressed"] == "2500" and read[2]["nstxout_compressed"] == "5000" and read[3]["constraints"] == "h-bonds"
+    assert read[3]["lincs_order"] == "6" and read[3]["lincs_iter"] == "2" and "lincs_order" not in read[2]   # the constraints kept accurate at 4 fs
+    with pytest.raises(RecipeError, match="time_step"):
+        water.clean({"time_step": 3}, settings(), True)
+    script = water.script(water.clean({"time_step": 4}, settings(), True), settings(), "gmx")
+    assert "grompp -f step4_production.mdp" in script and "awk -v heavy=3.024 -f ../heavy_hydrogens.awk" in script and "-heavyh" not in script
+    usual = water.script(water.clean({}, settings(), True), settings(), "gmx")
+    assert "step4_production.mdp" not in usual and "awk" not in usual
+    assert "heavy_hydrogens.awk" in water.helper_files(water.clean({"time_step": 4}, settings(), True))
+    assert list(water.helper_files(water.clean({}, settings(), True))) == ["ions.mdp"]
     charmm = jobscript.read_mdp(water.protocol(water.clean({"force_field": "charmm27"}, settings(), True))["step4_production.mdp"])
     assert charmm["rvdw"] == "1.2" and charmm["vdw_modifier"] == "force-switch" and charmm["rvdw_switch"] == "1.0"
 
@@ -337,6 +356,30 @@ def test_gromacs_builds_a_protein_in_water_that_runs(real_manager):
     assert 8000 < built["particles"] < 12000 and built["box_nm"][0] > 4.5
     with pytest.raises(ManagerError):
         manager.extend("P1", build["uid"], 1)
+
+
+@pytest.mark.gromacs
+def test_gromacs_runs_a_protein_at_four_femtoseconds(real_manager):
+    manager = real_manager
+    manager.create_project("Soluble", owner="alice")
+    build = manager.create_build("P1", builder="protein_in_water", title="Villin, 4 fs", roots=[], structure=VILLIN.read_text(),
+                                 recipe={"box_distance": 1.0, "equilibration_ps": 2, "time_step": 4}, resources={"num_cpus": 2})
+    manager.queue("P1", build["uid"])
+    build_and_run(manager, build["uid"], step4_production=1000)                 # 4 ps of production at 4 fs
+    job = manager.log_tail("P1", build["uid"], 200000)["text"]
+    assert "check_production.tpr" in job and "hydrogens made 3.024 Da in topol.top" in job   # grompp took the 4 fs production at build time
+    run = [sim for sim in manager.db.list_simulations("P1") if (sim["spec"].get("kind") or "simulation") == "simulation"][-1]
+    assert run["status"] == "completed" and run["spec"]["steps"][-1]["dt_ps"] == 0.004 and run["spec"]["steps"][-1]["time_ps"] == 4.0
+    folder = Path(manager.describe(run)["folder"])
+    assert "LINCS WARNING" not in (folder / "step4_production.log").read_text()
+    # the run file of the production holds hydrogens three times heavier in the protein, and water as its model has it
+    dump = subprocess.run(["gmx", "dump", "-s", str(folder / "step4_production.tpr")], capture_output=True, text=True).stdout
+    masses = [float(m) for m in re.findall(r"ptype=\s+Atom, m= ?([0-9.e+-]+), q=", dump)]
+    assert masses.count(3.024) > 250 and masses.count(1.008) == 2 and not [m for m in masses if m < 1.0]
+    # and the awk that makes them heavy keeps the mass of every molecule
+    top = (folder / "topol.top").read_text()
+    rows = [line.split() for line in top.split("[ atoms ]")[1].split("[ bonds ]")[0].splitlines() if line.strip() and line.split()[0].isdigit()]
+    assert sum(float(row[7]) for row in rows) == pytest.approx(4191.94, abs=0.05)   # villin with its hydrogens, as pdb2gmx weighs it
 
 
 @pytest.mark.gromacs

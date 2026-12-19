@@ -454,3 +454,39 @@ def test_a_simulation_is_benchmarked_and_a_setting_is_kept(page, server, inputs)
     page.wait_for_function("document.querySelector('.page dl.kv') && document.querySelector('.page dl.kv').textContent.includes('mdrun settings')")
     facts = page.text_content(".page dl.kv")
     assert "-ntmpi 2 -ntomp 4 · 99 ns/day in the benchmark S2" in facts and "S2 step10_npt on local (completed)" in facts
+
+
+@browser
+def test_a_scene_in_water_takes_an_octahedron_and_a_longer_time_step(page, server):
+    import httpx
+
+    page.set_input_files("input[type=file]", str(VILLIN))
+    page.wait_for_selector(".scene-objects li.on")
+    assert page.query_selector("#s-box_shape") is None                   # with a bilayer the box is rectangular: nothing to choose
+    page.uncheck("#s-membrane")
+    page.wait_for_selector("#s-box_shape")
+    cube = page.text_content(".scene-status")
+    assert "box " in cube and "octahedron" not in cube
+    page.select_option("#s-box_shape", "octahedron")
+    page.wait_for_function("document.querySelector('.scene-status').textContent.includes('octahedron of')")
+    lines = page.eval_on_selector_all("ul.estimate li", "els => els.map(e => e.textContent)")
+    assert lines[0].startswith("Box: a truncated octahedron, about ") and "between a molecule and its images" in lines[0]
+    assert any(line.startswith("A cube with the same distance between images would hold about ") for line in lines)
+    atoms = lambda text: int(text.split("about ")[-1].split(" atoms")[0].replace(",", ""))                # noqa: E731
+    assert 0.70 < atoms(page.text_content(".scene-status")) / atoms(cube) < 0.82                           # a quarter less
+    # a bilayer takes the rectangular box back, whatever was chosen
+    page.check("#s-membrane")
+    page.wait_for_function("!document.querySelector('.scene-status').textContent.includes('octahedron')")
+    page.uncheck("#s-membrane")
+    page.wait_for_function("document.querySelector('.scene-status').textContent.includes('octahedron of')")
+    page.click('summary:has-text("Protocol")')
+    page.select_option("#s-time_step", "4")
+    page.fill("#s-title", "Villin in an octahedron")
+    page.click('button:has-text("Build")')
+    page.wait_for_function("/#\\/projects\\/P1\\/S\\d+$/.test(location.hash)")
+    page.wait_for_selector(".chip.completed", timeout=60000)
+    build = httpx.get(f"{server}/api/projects/P1/simulations/S1").json()
+    recipe = build["spec"]["recipe"]
+    assert recipe["box_shape"] == "octahedron" and recipe["time_step"] == 4 and recipe["scene"]["box_shape"] == "octahedron"
+    assert "not rectangular" in page.text_content(".page dl.kv") and "between periodic images" in page.text_content(".page dl.kv")
+    assert page.errors == []

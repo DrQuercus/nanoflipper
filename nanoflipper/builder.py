@@ -82,7 +82,12 @@ def built_summary(run_dir: Path) -> dict[str, Any] | None:
             fh.seek(max(0, path.stat().st_size - 200))
             tail = fh.read().decode(errors="replace").splitlines()
         box = [float(v) for v in tail[-1].split()]
-        return {"particles": int(head[1].split()[0]), "box_nm": [round(v, 3) for v in box[:3]]}
+        out = {"particles": int(head[1].split()[0]), "box_nm": [round(v, 3) for v in box[:3]]}
+        if len(box) == 9 and any(abs(v) > 1e-6 for v in box[3:]):
+            # a box that is not rectangular (a truncated octahedron, a dodecahedron): what counts is how far its images are
+            vectors = [(box[0], box[3], box[4]), (box[5], box[1], box[6]), (box[7], box[8], box[2])]
+            out.update({"shape": "triclinic", "image_nm": round(min(sum(c * c for c in vector) ** 0.5 for vector in vectors), 3)})
+        return out
     except (OSError, ValueError, IndexError):
         return None
 
@@ -109,8 +114,8 @@ def _boolean(recipe: dict[str, Any], key: str, default: bool) -> bool:
     return value
 
 
-def mdp(options: dict[str, Any], title: str) -> str:
-    lines = [f"; {title}", "; written by nanoflipper from the recipe of the build (recipe.json)"]
+def mdp(options: dict[str, Any], title: str, notes: tuple[str, ...] = ()) -> str:
+    lines = [f"; {title}", "; written by nanoflipper from the recipe of the build (recipe.json)", *[f"; {note}" for note in notes]]
     lines += [f"{key:<24} = {value}" for key, value in options.items()]
     return "\n".join(lines) + "\n"
 
@@ -178,6 +183,30 @@ class Builder:
 
 
 # ------------------------------------------------------- protein in water
+# With heavy hydrogens the carbons of a double bond are lighter, and their bond vibrates with a period of 20 fs: five
+# steps of 4 fs, where grompp warns below five. It is the one warning hydrogen mass repartitioning is known to raise
+# with unsaturated lipids, and the production of a membrane at 4 fs accepts it (the line "nanoflipper: maxwarn" is
+# read by nanoflipper when a simulation is created from these files).
+LIPID_WARNING = ("nanoflipper: maxwarn 1",
+                 "grompp warns here that a double bond of the lipid tails vibrates fast for a step of 4 fs (a period of 20 fs, once",
+                 "its carbons have given mass to their hydrogens). That one warning is expected with heavy hydrogens in a membrane,",
+                 "and is accepted for this step alone. For the most careful work on the lipids themselves, build with 2 fs.")
+# At 4 fs the constraints of the bonds to hydrogens need more care than the defaults of GROMACS give them: with those,
+# the molecules were measured 6 K hotter than at 2 fs (villin in water, the solvent at its temperature) and the
+# conserved energy drifted twice as fast; with these, both are as at 2 fs, at the same speed.
+ACCURATE_LINCS = {"lincs-order": 6, "lincs-iter": 2}
+BOX_SHAPES = ("cube", "octahedron")  # of a scene in water alone
+OCTAHEDRON = 0.7698004               # the volume of a truncated octahedron, for a cube whose side is the distance between its images
+OCTAHEDRON_SHRINK = 0.965            # what the side of tleap's octahedron comes to once the water has settled (measured)
+OCTAHEDRON_PROBE = 12.0              # Å around the molecules in the first box tleap is asked for, to learn its size
+TIME_STEPS = ("2", "4")              # fs, of the production
+HEAVY_HYDROGEN = 3.024               # Da: three times its mass, what a time step of 4 fs is used with
+TIME_STEP_HELP = ("4 fs runs nearly twice the simulated time in a day. The hydrogens of the molecules are then made three times "
+                  "heavier, by mass taken from the atom each is bound to (hydrogen mass repartitioning): the slower hydrogens "
+                  "allow the longer step. The total mass and the equilibrium properties are the same; motions are slightly "
+                  "slowed. Water is not changed, and the equilibration keeps its shorter steps.")
+
+
 class ProteinInWater(Builder):
     name = "protein_in_water"
     title = "Protein in water"
@@ -207,6 +236,8 @@ class ProteinInWater(Builder):
              "default": 100.0, "min": 1.0, "max": 100000.0, "group": "Protocol"},
             {"name": "production_ns", "label": "Production", "type": "number", "unit": "ns", "default": 100.0, "min": 0.001,
              "max": 1e6, "group": "Protocol"},
+            {"name": "time_step", "label": "Time step of the production", "type": "choice", "choices": list(TIME_STEPS), "unit": "fs",
+             "default": "2", "group": "Protocol", "help": TIME_STEP_HELP},
         ]
 
     def clean(self, recipe: dict[str, Any], settings: BuilderSettings, has_structure: bool) -> dict[str, Any]:
@@ -222,7 +253,8 @@ class ProteinInWater(Builder):
                 "temperature": _number(recipe, "temperature", 300.0, 200.0, 450.0),
                 "pressure": _number(recipe, "pressure", 1.0, 0.1, 1000.0),
                 "equilibration_ps": _number(recipe, "equilibration_ps", 100.0, 1.0, 100000.0),
-                "production_ns": _number(recipe, "production_ns", 100.0, 0.001, 1e6)}
+                "production_ns": _number(recipe, "production_ns", 100.0, 0.001, 1e6),
+                "time_step": int(_choice(recipe, "time_step", TIME_STEPS, "2"))}
 
     def stages(self, recipe: dict[str, Any]) -> list[dict[str, Any]]:
         return [{"name": "topology", "title": "Hydrogens and topology (pdb2gmx)"},
@@ -245,6 +277,7 @@ class ProteinInWater(Builder):
 
     def protocol(self, recipe: dict[str, Any]) -> dict[str, str]:
         t, p, dt = f"{recipe['temperature']:g}", f"{recipe['pressure']:g}", 0.002
+        heavy = recipe.get("time_step") == 4
         common = self._common(recipe)
         md = {"integrator": "md", "dt": dt, "constraints": "h-bonds", "constraint-algorithm": "lincs",
               "tcoupl": "v-rescale", "tc-grps": "Protein non-Protein", "tau-t": "1.0 1.0", "ref-t": f"{t} {t}",
@@ -259,14 +292,20 @@ class ProteinInWater(Builder):
             "step3_npt.mdp": mdp({"define": "-DPOSRES", **md, "nsteps": equil, "continuation": "yes", "gen-vel": "no",
                                   **barostat, "refcoord-scaling": "com", **common},
                                  "Equilibration at constant pressure, the protein restrained"),
-            "step4_production.mdp": mdp({**md, "nsteps": _steps(recipe["production_ns"] * 1000, dt), "continuation": "yes",
-                                         "gen-vel": "no", **barostat, **common}, "Production"),
+            "step4_production.mdp": mdp(
+                {**md, **({"dt": 0.004, **ACCURATE_LINCS, "nstenergy": 2500, "nstlog": 2500, "nstxout-compressed": 2500} if heavy else {}),
+                 "nsteps": _steps(recipe["production_ns"] * 1000, 0.004 if heavy else dt), "continuation": "yes",
+                 "gen-vel": "no", **barostat, **common},
+                "Production" + (f", 4 fs: the hydrogens of the protein weigh {HEAVY_HYDROGEN:g} Da in this topology" if heavy else "")),
         }
 
     def helper_files(self, recipe: dict[str, Any]) -> dict[str, str]:
         # plain cut-off: grompp is only asked for a run file genion can read, and PME would warn of the net charge
-        return {"ions.mdp": mdp({"integrator": "steep", "nsteps": 0, "coulombtype": "cut-off", "rcoulomb": 1.0, "rvdw": 1.0},
-                                "Only to let genion place the ions")}
+        files = {"ions.mdp": mdp({"integrator": "steep", "nsteps": 0, "coulombtype": "cut-off", "rcoulomb": 1.0, "rvdw": 1.0},
+                                 "Only to let genion place the ions")}
+        if recipe.get("time_step") == 4:
+            files["heavy_hydrogens.awk"] = (_HELPERS / "heavy_hydrogens.awk").read_text()
+        return files
 
     def script(self, recipe: dict[str, Any], settings: BuilderSettings, gmx: str) -> str:
         q = shlex.quote
@@ -275,11 +314,21 @@ class ProteinInWater(Builder):
             ions.append("-neutral")
         if recipe["salt"] > 0:
             ions += ["-conc", f"{recipe['salt']:g}"]
+        fast = recipe.get("time_step") == 4
+        # 4 fs: the hydrogens of the protein made heavy in what pdb2gmx wrote (one file, or one per chain), each taking
+        # its mass from the atom it is bound to; water is not in these files and stays as its model has it
+        heavy = (f"""
+  for top in topol.top ./topol_*.itp; do
+    if [ -f "$top" ]; then awk -v heavy={HEAVY_HYDROGEN:g} -f ../heavy_hydrogens.awk "$top" "$top" > heavy.tmp; mv heavy.tmp "$top"; fi
+  done""" if fast else "")
+        # and grompp is asked for the production too: what it has to say of the longer step is said at the build
+        check_fast = ("""
+  (cd ../system && nf_gmx grompp -f step4_production.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check_production.tpr -po ../work/check_production.mdp)""" if fast else "")
         place_ions = (f"nf_gmx grompp -f ../ions.mdp -c solvated.gro -p topol.top -o ions.tpr\n"
                       f"  echo SOL | nf_gmx genion -s ions.tpr -o system.gro -p topol.top {' '.join(q(a) for a in ions)}"
                       if recipe["neutralize"] or recipe["salt"] > 0 else "cp solvated.gro system.gro")
         return f"""stage_topology() {{
-  nf_gmx pdb2gmx -f ../input.pdb -o processed.gro -p topol.top -i posre.itp -ff {q(recipe['force_field'])} -water {q(recipe['water'])} -ignh
+  nf_gmx pdb2gmx -f ../input.pdb -o processed.gro -p topol.top -i posre.itp -ff {q(recipe['force_field'])} -water {q(recipe['water'])} -ignh{heavy}
 }}
 stage_box() {{
   nf_gmx editconf -f processed.gro -o boxed.gro -c -d {recipe['box_distance']:g} -bt {q(recipe['box_type'])}
@@ -296,7 +345,7 @@ stage_index() {{
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
   cp ./*.itp ../system/ 2>/dev/null || true
-  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp)
+  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
 }}
 """
 
@@ -521,6 +570,12 @@ class AllAtomScene(Builder):
                      "for them to turn. In water alone the box is a cube."},
             {"name": "water_thickness", "label": "Water above and below, in z", "type": "number", "unit": "nm", "default": 1.75,
              "min": 1.0, "max": 10.0, "group": "Box and solvent"},
+            {"name": "box_shape", "label": "Shape of the box, in water alone", "type": "choice", "choices": list(BOX_SHAPES),
+             "default": "cube", "group": "Box and solvent",
+             "help": "A truncated octahedron keeps the molecules as far from their periodic images as the cube does, with a "
+                     "quarter less water: the simulation is that much faster. tleap turns the whole scene to fit it: the "
+                     "molecules keep their arrangement, not their orientation in space. Not with a bilayer, nor with a box "
+                     "whose size is given."},
             {"name": "box_x", "label": "Box, x", "type": "number", "unit": "nm", "default": 0.0, "min": 0.0, "max": 100.0,
              "group": "Box and solvent", "help": "0: from the distance around the molecules. A bilayer alone needs a size."},
             {"name": "box_y", "label": "Box, y", "type": "number", "unit": "nm", "default": 0.0, "min": 0.0, "max": 100.0,
@@ -541,6 +596,11 @@ class AllAtomScene(Builder):
              "help": "The first stages, at 1 fs, last a quarter of it."},
             {"name": "production_ns", "label": "Production", "type": "number", "unit": "ns", "default": 100.0, "min": 0.001,
              "max": 1e6, "group": "Protocol"},
+            {"name": "time_step", "label": "Time step of the production", "type": "choice", "choices": list(TIME_STEPS), "unit": "fs",
+             "default": "2", "group": "Protocol",
+             "help": TIME_STEP_HELP + " With a bilayer, GROMACS warns that the double bonds of the lipid tails vibrate fast for "
+                     "4 fs; the production accepts that warning, as is common practice. Keep 2 fs for the most careful work on "
+                     "the lipids themselves."},
         ]
 
     def unknown_keys(self, recipe: dict[str, Any], settings: BuilderSettings) -> set[str]:
@@ -656,6 +716,7 @@ class AllAtomScene(Builder):
             "box_margin": _number(recipe, "box_margin", 1.5, 1.0, 10.0),
             "water_thickness": _number(recipe, "water_thickness", 1.75, 1.0, 10.0),
             "box_x": _number(recipe, "box_x", 0.0, 0.0, 100.0), "box_y": _number(recipe, "box_y", 0.0, 0.0, 100.0),
+            "box_shape": _choice(recipe, "box_shape", BOX_SHAPES, "cube"),
             "force_field": _choice(recipe, "force_field", AMBER_FORCE_FIELDS, "ff14SB"),
             "water": _choice(recipe, "water", AMBER_WATERS, "tip3p"),
             "salt": _number(recipe, "salt", 0.15, 0.0, 2.0), "cation": _choice(recipe, "cation", AMBER_CATIONS, "Na+"),
@@ -663,9 +724,15 @@ class AllAtomScene(Builder):
             "pressure": _number(recipe, "pressure", 1.0, 0.1, 1000.0),
             "equilibration_ps": _number(recipe, "equilibration_ps", 500.0, 4.0, 100000.0),
             "production_ns": _number(recipe, "production_ns", 100.0, 0.001, 1e6),
+            "time_step": int(_choice(recipe, "time_step", TIME_STEPS, "2")),
         }
         if not clean["objects"] and not membrane:
             raise RecipeError("An empty scene: place at least one molecule, or ask for a bilayer")
+        if clean["box_shape"] == "octahedron":
+            if membrane:
+                raise RecipeError("box_shape: an octahedron is for molecules in water alone; a bilayer needs its rectangular box")
+            if clean["box_x"] > 0 or clean["box_y"] > 0:
+                raise RecipeError("box_shape: the size of an octahedron follows the molecules; leave box_x and box_y at 0")
         small = {name: molecule for name, molecule in molecules.items() if isinstance(molecule, ligandmod.Ligand)}
         charges = self._charges(recipe, small)
         clean["ligand_charges"] = charges
@@ -732,6 +799,15 @@ class AllAtomScene(Builder):
             # in water molecules turn every way: a cube, wide enough for their longest side
             around = [high[i] - low[i] + 2 * (margin if i < 2 else water) for i in range(3)]
             box = [recipe["box_x"], recipe["box_y"], around[2]] if fixed else [max(around)] * 3
+            if recipe.get("box_shape") == "octahedron":
+                # the same distance between a molecule and its images as in that cube, in three quarters of its volume
+                side = max(around)
+                solute = (summary["atoms"] + summary.get("small_atoms", 0) / 2) * PROTEIN_NM3_PER_ATOM
+                scene.update({"box_nm": [round(side, 2)] * 3, "box_shape": "octahedron", "fixed": False,
+                              "salt_pairs": max(0, round(recipe["salt"] * 0.6022 * (OCTAHEDRON * side ** 3 - solute))),
+                              # what tleap is asked, in Å: its box starts larger and shrinks to this one as the water settles
+                              "image_distance": round(side / OCTAHEDRON_SHRINK * 10, 2)})
+                return scene
         for i, axis in enumerate("xy"):
             least = high[i] - low[i] + 2 * 1.0
             if fixed and box[i] < least:
@@ -789,15 +865,23 @@ class AllAtomScene(Builder):
             if recipe["objects"]:
                 files["leap_molecules.in"] = "\n".join([*sources, "sys = loadpdb ../solute.pdb", *bonds, "savepdb sys molecules.pdb", "quit"]) + "\n"
             return files
-        buffer = " ".join(f"{v:g}" for v in scene["buffer"])
         # one kind after the other, so that the ions of a kind follow each other in the topology
         salt = [f"addionsrand sys {ion} {scene['salt_pairs']}" for ion in (cation, anion)] if scene["salt_pairs"] else []
+        if scene.get("box_shape") == "octahedron":
+            # tleap sizes an octahedron from a distance around the molecules: a first box tells what distance gives the size wanted
+            load = [*sources, "sys = loadpdb ../solute.pdb", *bonds]
+            box = AMBER_WATERS[recipe["water"]]
+            return {"leap_probe.in": "\n".join([*load, f"solvateoct sys {box} {OCTAHEDRON_PROBE:g}",
+                                                "saveamberparm sys probe.prmtop probe.inpcrd", "quit"]) + "\n",
+                    "leap_template.in": "\n".join([*load, f"solvateoct sys {box} @BUFFER@", *neutralize, *salt, *save]) + "\n"}
+        buffer = " ".join(f"{v:g}" for v in scene["buffer"])
         return {"leap.in": "\n".join([*sources, "sys = loadpdb ../solute.pdb", *bonds,
                                       f"solvatebox sys {AMBER_WATERS[recipe['water']]} {{ {buffer} }}", *neutralize, *salt, *save]) + "\n"}
 
     def helper_files(self, recipe: dict[str, Any]) -> dict[str, str]:
         helpers = (["amber_to_gromacs.py"] + (["amber_salt.py"] if recipe["membrane"] and recipe["salt"] > 0 else [])
-                   + (["amber_charges.py"] if recipe["scene"].get("ligands") else []))
+                   + (["amber_charges.py"] if recipe["scene"].get("ligands") else [])
+                   + (["amber_octahedron.py"] if recipe["scene"].get("box_shape") == "octahedron" else []))
         return {**self._leap(recipe), **{name: (_HELPERS / name).read_text() for name in helpers}}
 
     def protocol(self, recipe: dict[str, Any]) -> dict[str, str]:
@@ -817,13 +901,15 @@ class AllAtomScene(Builder):
             return {"define": f"-DPOSRES -DPOSRES_FC_BB={release[0]:.1f} -DPOSRES_FC_SC={release[1]:.1f} -DPOSRES_FC_LIPID={release[2]:.1f}"}
 
         def run(dt: float, ps: float, release: tuple[int, int, int], constant_volume: bool = False, first: bool = False) -> dict[str, Any]:
+            every = 2500 if dt > 0.003 else 5000        # what is written keeps its pace of 10 ps at 2 and at 4 fs
             options: dict[str, Any] = {**held(release), "integrator": "md", "dt": dt, "nsteps": _steps(ps, dt),
-                                       "constraints": "h-bonds", "constraint-algorithm": "lincs", "tcoupl": "v-rescale",
+                                       "constraints": "h-bonds", "constraint-algorithm": "lincs",
+                                       **(ACCURATE_LINCS if dt > 0.003 else {}), "tcoupl": "v-rescale",
                                        "tc-grps": " ".join(groups), "tau-t": " ".join(["1.0"] * n), "ref-t": " ".join([t] * n)}
             options.update({"pcoupl": "no"} if constant_volume else {**barostat, **({"refcoord-scaling": "com"} if any(release) else {})})
             options.update({"gen-vel": "yes", "gen-temp": t, "gen-seed": -1} if first else {"continuation": "yes", "gen-vel": "no"})
-            options.update({"nstcomm": 100, "comm-mode": "linear", "nstcalcenergy": 100, "nstenergy": 5000, "nstlog": 5000,
-                            "nstxout-compressed": 5000})
+            options.update({"nstcomm": 100, "comm-mode": "linear", "nstcalcenergy": 100, "nstenergy": every, "nstlog": every,
+                            "nstxout-compressed": every})
             return {**options, **common}
 
         release = _RELEASE_MEMBRANE if membrane else _RELEASE_WATER
@@ -837,11 +923,21 @@ class AllAtomScene(Builder):
             what = (f"Equilibration {index + 1} of {len(plan)}: {'constant volume' if constant_volume else 'constant pressure'}, "
                     f"{dt * 1000:g} fs, restraints {fc[0]} (backbone), {fc[1]} (side chains)" + (f", {fc[2]} (lipids)" if membrane else ""))
             files[f"step{index + 2}_equilibration.mdp"] = mdp(run(dt, ps, fc, constant_volume, first=index == 0), what)
-        files[f"step{len(plan) + 2}_production.mdp"] = mdp(run(0.002, recipe["production_ns"] * 1000, (0, 0, 0)), "Production")
+        heavy = recipe.get("time_step") == 4
+        files[f"step{len(plan) + 2}_production.mdp"] = mdp(
+            run(0.004 if heavy else 0.002, recipe["production_ns"] * 1000, (0, 0, 0)),
+            "Production" + (f", 4 fs: the hydrogens of the molecules weigh {HEAVY_HYDROGEN:g} Da in this topology" if heavy else ""),
+            LIPID_WARNING if heavy and membrane else ())
         return files
 
     def script(self, recipe: dict[str, Any], settings: BuilderSettings, gmx: str) -> str:
         scene = recipe["scene"]
+        fast = recipe.get("time_step") == 4
+        heavy = f" --hydrogen-mass {HEAVY_HYDROGEN:g}" if fast else ""
+        # 4 fs: grompp is asked for the production too, with the one warning a membrane is known to raise there
+        production = f"step{(6 if recipe['membrane'] else 3) + 2}_production.mdp"
+        check_fast = (f"""
+  (cd ../system && nf_gmx grompp -f {production} -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check_production.tpr -po ../work/check_production.mdp -maxwarn {1 if recipe['membrane'] else 0})""" if fast else "")
         stages = []
         if scene.get("ligands"):
             lines = []
@@ -884,17 +980,22 @@ class AllAtomScene(Builder):
 """)
         salt = (f"  {settings.amber_python} ../amber_salt.py packed.pdb {recipe['salt']:g} {shlex.quote(recipe['cation'])} Cl- > salt.in\n"
                 "  cat salt.in\n" if recipe["membrane"] and recipe["salt"] > 0 else "")
+        if scene.get("box_shape") == "octahedron":
+            salt = (f"  rm -f probe.prmtop probe.inpcrd leap.in\n  {settings.tleap} -f ../leap_probe.in > probe.log\n"
+                    "  if [ ! -s probe.inpcrd ]; then cat probe.log; echo \"tleap could not build a first box around the molecules: its messages above say why\"; exit 1; fi\n"
+                    f"  {settings.amber_python} ../amber_octahedron.py probe.inpcrd {OCTAHEDRON_PROBE:g} {scene['image_distance']:g} < ../leap_template.in > leap.in\n")
+        leap = "leap.in" if scene.get("box_shape") == "octahedron" else "../leap.in"
         stages.append(f"""stage_topology() {{
   rm -f system.prmtop system.inpcrd
-{salt}  {settings.tleap} -f ../leap.in
+{salt}  {settings.tleap} -f {leap}
   if [ ! -s system.prmtop ] || [ ! -s system.inpcrd ]; then echo "tleap wrote no topology: its messages above say why (they are also in work/leap.log)"; exit 1; fi
 }}
 stage_convert() {{
-  {settings.amber_python} ../amber_to_gromacs.py system.prmtop system.inpcrd {len(scene['bonds'])} {','.join(entry['resname'] for entry in scene.get('ligands', []))}
+  {settings.amber_python} ../amber_to_gromacs.py system.prmtop system.inpcrd {len(scene['bonds'])} {','.join(entry['resname'] for entry in scene.get('ligands', []))}{heavy}
 }}
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
-  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp)
+  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
 }}
 """)
         return "".join(stages)

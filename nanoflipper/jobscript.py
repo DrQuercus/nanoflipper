@@ -42,6 +42,9 @@ class SpecError(ValueError):
 
 
 # ---------------------------------------------------------------- GROMACS inputs
+MAXWARN_RE = re.compile(r"^[ \t]*;[ \t]*nanoflipper:[ \t]*maxwarn[ \t]+(\d{1,2})[ \t]*$", re.M)
+
+
 def read_mdp(text: str) -> dict[str, str]:
     """The options of a GROMACS .mdp file (names in lower case, ``-`` written ``_``)."""
     options: dict[str, str] = {}
@@ -71,6 +74,11 @@ def describe_step(name: str, mdp_name: str, mdp_text: str) -> dict[str, Any]:
     if kind == "md":
         step["dt_ps"] = dt
         step["time_ps"] = round(nsteps * dt, 6) if nsteps > 0 else None
+    # a step may say, in a comment of its .mdp, how many warnings of grompp it is known to raise and accepts:
+    #   ; nanoflipper: maxwarn 1
+    accepted = MAXWARN_RE.search(mdp_text)
+    if accepted:
+        step["maxwarn"] = min(int(accepted.group(1)), 20)
     return step
 
 
@@ -106,6 +114,9 @@ def check_spec(spec: dict[str, Any]) -> None:
             raise SpecError(f"Two steps are named {name}")
         if name == structure_stem:
             raise SpecError(f"Step {name} would overwrite the starting structure {spec['structure']}: rename its .mdp")
+        accepted = step.get("maxwarn", 0)
+        if isinstance(accepted, bool) or not isinstance(accepted, int) or not 0 <= accepted <= 20:
+            raise SpecError(f"Step {name}: the warnings it accepts must be an integer between 0 and 20")
         seen.add(name)
     tuning = spec.get("tuning")
     if tuning:
@@ -131,7 +142,10 @@ def slurm_header(lane: LaneConfig, job_name: str, run_dir: Path, resources: dict
         if value:
             lines.append(f"#SBATCH --{flag}={value}")
     if int(resources["num_gpus"]) > 0 and lane.gres:
-        lines.append(f"#SBATCH --gres={lane.gres}:{int(resources['num_gpus'])}")
+        # "gpu": one for each GPU asked. "mps:50", "shard:2": that many of a shared resource for each GPU asked, on
+        # machines whose Slurm lets jobs share a GPU.
+        name, _, each = lane.gres.rpartition(":") if lane.gres.rpartition(":")[2].isdigit() else (lane.gres, "", "1")
+        lines.append(f"#SBATCH --gres={name}:{int(each) * int(resources['num_gpus'])}")
     lines += [f"#SBATCH {option}" for option in lane.extra_sbatch]
     return lines
 
@@ -227,7 +241,7 @@ nf_preview() {
     wait "$nap" || true
     if [ -f "$name.cpt" ] && [ "$name.cpt" -nt "$name.preview.gro" ]; then
       rm -f "$name.preview.tmp.gro"
-      if echo 0 | %(gmx)s trjconv -f "$name.cpt" -s "$name.tpr" -o "$name.preview.tmp.gro" -pbc mol -novel >/dev/null 2>&1; then
+      if echo 0 | %(gmx)s trjconv -f "$name.cpt" -s "$name.tpr" -o "$name.preview.tmp.gro" -pbc mol -ur compact -novel >/dev/null 2>&1; then
         mv -f "$name.preview.tmp.gro" "$name.preview.gro" || true
       fi
     fi
@@ -365,6 +379,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         call = f"nf_step {q(step['name'])} {q(step['mdp'])} {q(previous)}"
         if previous_cpt:
             call += f" {q(previous_cpt)}"
+        if int(step.get("maxwarn") or 0) > int(spec.get("maxwarn", 0)):
+            call = f"NF_MAXWARN={int(step['maxwarn'])} {call}"      # the warnings this step is known to raise, for it alone
         calls.append(call)
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""

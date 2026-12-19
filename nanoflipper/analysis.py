@@ -76,9 +76,10 @@ stage_groups() {{
   cat ../results/groups.tsv
 }}
 stage_trajectory() {{
+  # molecules whole and gathered around the middle of the box: its shape then shows, whatever it is (compact)
   local center=System
   if nf_has Protein analysis.ndx; then center=Protein; elif nf_has Phosphates analysis.ndx; then center=Phosphates; fi
-  printf '%s\\nNoWater\\n' "$center" | nf_gmx trjconv -s "$NF_TPR" -f "$NF_XTC" -o whole.xtc -pbc mol -center -n analysis.ndx
+  printf '%s\\nNoWater\\n' "$center" | nf_gmx trjconv -s "$NF_TPR" -f "$NF_XTC" -o whole.xtc -pbc mol -ur compact -center -n analysis.ndx
   echo NoWater | nf_gmx convert-tpr -s "$NF_TPR" -n analysis.ndx -o dry.tpr
   rm -f dry.ndx
 {groups(dry_groups, 'dry.tpr', 'dry.ndx')}

@@ -189,7 +189,8 @@ export async function mount(ctx, puid, suid) {
         ['Benchmark of', h('span', {}, h('a', { href: `#/projects/${puid}/${sim.parent}` }, sim.parent), `, step ${sim.spec.step}, ${sim.spec.seconds} s for each setting`)],
       ] : isBuild ? [
         ['Builder', sim.spec.builder.replace(/_/g, ' ')],
-        ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in a box of ${sim.built.box_nm.join(' × ')} nm` : ''],
+        ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in ` + (sim.built.shape === 'triclinic'
+          ? `a box that is not rectangular, ${sim.built.image_nm} nm between periodic images` : `a box of ${sim.built.box_nm.join(' × ')} nm`) : ''],
         ['Recipe', recipeText(sim.spec.recipe)],
         ['Molecule', moleculeText(sim.spec)],
       ] : [

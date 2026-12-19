@@ -46,6 +46,11 @@ def run(lines):
         elif words[0] == "solvatebox":
             state["solvent"], state["box"] = words[2], [float(v) + 30 for v in words[3:6]]
             state["atoms"] += [[atom, "WAT"] for _ in range(300) for atom in ("O", "H1", "H2")]
+        elif words[0] == "solvateoct":
+            # a truncated octahedron: the distance between images is what the molecules need, plus twice the distance asked
+            side = 32.0 + 2 * float(words[3])
+            state["solvent"], state["box"], state["octahedron"] = words[2], [side, side, side], float(words[3])
+            state["atoms"] += [[atom, "WAT"] for _ in range(230) for atom in ("O", "H1", "H2")]
         elif words[0].lower() == "setbox":
             state["box"] = [50.0, 50.0, 80.0]
         elif words[0] == "addionsrand":
@@ -64,7 +69,9 @@ def run(lines):
                       "Warning!\nParameter file was not saved.")
                 continue
             Path(words[2]).write_text(json.dumps(state))
-            Path(words[3]).write_text("fake coordinates\n")
+            box = state["box"] or [0.0, 0.0, 0.0]
+            angle = 109.4712190 if state.get("octahedron") else 90.0
+            Path(words[3]).write_text("fake coordinates\n" + "".join(f"{v:12.7f}" for v in (*box, angle, angle, angle)) + "\n")
 
 
 run(script.read_text().splitlines())

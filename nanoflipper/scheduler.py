@@ -142,9 +142,7 @@ class Scheduler:
             need = int(sim["resources"].get("num_gpus", 0))
             gpus: list[int] = []
             if cfg.type == "local" and cfg.gpus and need > 0:
-                busy = {int(g) for s in active if m.lanes.get(s["lane"]) and m.lanes[s["lane"]].cfg.type == "local"
-                        for g in s.get("gpus") or []}
-                free = [g for g in cfg.gpus if g not in busy]
+                free = self._free_gpus(cfg, active)
                 if len(free) < need:
                     self._message(sim, f"Waiting for {need} free GPU{'s' if need > 1 else ''} on lane '{cfg.name}'")
                     continue
@@ -152,6 +150,26 @@ class Scheduler:
             launched = self._launch(sim, gpus)
             if launched is not None:
                 active.append(launched)
+
+    def _free_gpus(self, cfg: Any, active: list[dict[str, Any]]) -> list[int]:
+        """The GPUs of a local lane a new job may take, the least used first. A GPU is for one job, unless the lane
+        lets several share it (gpu_share): it then takes jobs up to that number, and none from a lane that does not
+        share; a GPU held by a job that does not share takes no other."""
+        m = self.manager
+        load: dict[int, int] = {}
+        alone: set[int] = set()
+        for other in active:
+            lane = m.lanes.get(other["lane"])
+            if lane is None or lane.cfg.type != "local":
+                continue
+            for gpu in other.get("gpus") or []:
+                load[int(gpu)] = load.get(int(gpu), 0) + 1
+                if lane.cfg.gpu_share <= 1:
+                    alone.add(int(gpu))
+        free = [g for g in cfg.gpus if g not in alone and load.get(g, 0) < cfg.gpu_share]
+        if cfg.gpu_share <= 1:
+            free = [g for g in free if not load.get(g)]
+        return sorted(free, key=lambda g: (load.get(g, 0), cfg.gpus.index(g)))
 
     def _place(self, sim: dict[str, Any], active: list[dict[str, Any]]) -> str | None:
         """The lane for a simulation that goes where there is room, or None when every lane is full: the one whose
@@ -165,10 +183,8 @@ class Scheduler:
             running = sum(1 for s in active if s["lane"] == name)
             if running >= cfg.max_jobs:
                 continue
-            if cfg.type == "local" and cfg.gpus and need > 0:
-                busy = {int(g) for s in active if s["lane"] == name for g in s.get("gpus") or []}
-                if len(cfg.gpus) - len(busy) < need:
-                    continue
+            if cfg.type == "local" and cfg.gpus and need > 0 and len(self._free_gpus(cfg, active)) < need:
+                continue
             waiting = 0
             if cfg.type == "slurm":
                 overview = lane.overview(max_age=PLACEMENT_MAX_AGE)

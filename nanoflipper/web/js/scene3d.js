@@ -320,6 +320,24 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
 
   // ---- the bilayer and the box
   const boxLines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x5b8fd9 }));
+  // a truncated octahedron whose opposite hexagonal faces are 1 apart (the distance between periodic images): its
+  // 24 corners are the permutations of (0, ±1, ±2) and its 36 edges join the corners that are closest
+  const corners = [];
+  for (const [i, j, k] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    for (const a of [-1, 1]) for (const b of [-1, 1]) { const p = [0, 0, 0]; p[j] = a; p[k] = 2 * b; corners.push(p); }
+    void i;
+  }
+  const edges = [];
+  for (let a = 0; a < corners.length; a += 1) {
+    for (let b = a + 1; b < corners.length; b += 1) {
+      const d = Math.hypot(corners[a][0] - corners[b][0], corners[a][1] - corners[b][1], corners[a][2] - corners[b][2]);
+      if (Math.abs(d - Math.SQRT2) < 1e-6) edges.push(...corners[a], ...corners[b]);
+    }
+  }
+  const octaGeometry = new THREE.BufferGeometry();
+  octaGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edges.map((v) => v / (2 * Math.sqrt(3))), 3));
+  const octaLines = new THREE.LineSegments(octaGeometry, new THREE.LineBasicMaterial({ color: 0x5b8fd9 }));
+  octaLines.visible = false;
   const boxFill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x5b8fd9, transparent: true, opacity: 0.05,
     depthWrite: false, side: THREE.BackSide }));
   const slab = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xd9b36a, transparent: true, opacity: 0.08,
@@ -346,7 +364,7 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
     label.scale.set(0.7, 0.7, 1);
     axes.add(label);
   });
-  scene.add(boxLines, boxFill, slab, beads, tails, axes);
+  scene.add(boxLines, octaLines, boxFill, slab, beads, tails, axes);
   let layout = null;
 
   /**
@@ -355,8 +373,12 @@ export async function createStage(container, urls, { onChange, onSelect, onMoved
    * the molecules; returns how many beads each leaflet holds. ``setBox`` moves the box alone, while something is dragged.
    */
   function setBox(box) {
+    const octahedron = box.shape === 'octahedron';
     boxLines.position.fromArray(box.center); boxLines.scale.fromArray(box.size);
     boxFill.position.copy(boxLines.position); boxFill.scale.copy(boxLines.scale);
+    octaLines.position.copy(boxLines.position); octaLines.scale.copy(boxLines.scale);
+    boxLines.visible = boxFill.visible = !octahedron;
+    octaLines.visible = octahedron;
     axes.position.set(box.center[0] - box.size[0] / 2, box.center[1] - box.size[1] / 2, box.center[2] - box.size[2] / 2);
     slab.position.set(box.center[0], box.center[1], 0);
     slab.scale.set(box.size[0], box.size[1], 2 * HEADS_NM - 0.4);

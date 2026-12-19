@@ -7,6 +7,7 @@ import { createStage, parseMolecule, findMembraneOrientation, OBJECT_COLORS, LIP
 
 const WATERS_PER_NM3 = 33.4;
 const PROTEIN_NM3_PER_ATOM = 0.017;
+const OCTAHEDRON = 0.7698;         // the volume of a truncated octahedron, for a cube whose side is the distance between its images
 const AREA_PER_LIPID = { PC: 0.65, PE: 0.58, PG: 0.66, PS: 0.6, PA: 0.55, SM: 0.52, CHL1: 0.4 };
 const BEAD_AREA = 0.82 * 0.82;
 const drafts = new Map();     // the scene being edited in each project, kept while the page of the application lives
@@ -64,7 +65,12 @@ export async function mount(ctx, puid, fromUid) {
   let measured = null;
   let layoutTimer = 0;
 
-  const recipeNow = () => recipeOf(fields, values);
+  // an octahedron is for water alone, around molecules: with a bilayer or a size given, the box is the rectangular one
+  const recipeNow = () => {
+    const recipe = recipeOf(fields, values);
+    if (recipe.membrane || recipe.box_x > 0 || recipe.box_y > 0) recipe.box_shape = 'cube';
+    return recipe;
+  };
   const lipidNames = () => { const r = recipeNow(); return [...new Set([...r.lipids_upper, ...r.lipids_lower].map((lipid) => lipid.name))]; };
   const lipidColor = (name) => LIPID_COLORS[Math.max(0, lipidNames().indexOf(name)) % LIPID_COLORS.length];
   const objectColor = (object) => OBJECT_COLORS[(object.id - 1) % OBJECT_COLORS.length];
@@ -187,18 +193,21 @@ export async function mount(ctx, puid, fromUid) {
       const around = [0, 1, 2].map((k) => high[k] - low[k] + 2 * (k < 2 ? margin : water));
       size = sized ? [recipe.box_x, recipe.box_y, around[2]] : around.map(() => Math.max(...around));
     }
-    return { recipe, worlds, count, box: { center, size }, low, high };
+    // an octahedron keeps the distance between images that cube would give: its "size" is that distance
+    return { recipe, worlds, count, box: { center, size, shape: recipe.box_shape === 'octahedron' ? 'octahedron' : 'box' }, low, high };
   }
 
   function refreshNumbers(beadCounts) {
     const { recipe, count, box, low, high } = measured;
     const [x, y, z] = box.size;
-    const lines = [`Box: about ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
+    const octahedron = box.shape === 'octahedron';
+    const lines = [octahedron ? `Box: a truncated octahedron, about ${fixed(x, 1)} nm between a molecule and its images once equilibrated`
+      : `Box: about ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm once equilibrated`];
     const heavy = objects.reduce((sum, object) => sum + (isSmall(object) ? 0 : structures.get(object.structure).report.atoms), 0);
     const smallAtoms = objects.reduce((sum, object) => sum + (isSmall(object) ? structures.get(object.structure).report.atoms : 0), 0);
     const charge = objects.reduce((sum, object) => sum + (isSmall(object) ? chargeOf(object.structure) : structures.get(object.structure).report.charge), 0);
     let atoms = heavy * 2 + smallAtoms;
-    let waterVolume = x * y * z - heavy * PROTEIN_NM3_PER_ATOM;
+    let waterVolume = (octahedron ? OCTAHEDRON : 1) * x * y * z - heavy * PROTEIN_NM3_PER_ATOM;
     let lipidCharge = 0;
     if (recipe.membrane) {
       const leaflets = [recipe.lipids_upper, recipe.lipids_lower.length ? recipe.lipids_lower : recipe.lipids_upper];
@@ -219,12 +228,17 @@ export async function mount(ctx, puid, fromUid) {
     atoms += waters * (recipe.water === 'opc' ? 4 : 3) + ions;
     lines.push(`About ${round(waters)} water molecules, ${Math.round(ions)} ions`);
     lines.push(`About ${round(atoms)} atoms in all`);
+    if (octahedron) {
+      const cube = x * y * z * WATERS_PER_NM3 * (recipe.water === 'opc' ? 4 : 3);
+      lines.push(`A cube with the same distance between images would hold about ${round(cube * (1 - OCTAHEDRON))} atoms more`);
+    }
     if (objects.length) lines.push(`Net charge of the molecules: ${charge > 0 ? '+' : ''}${charge} (neutralized with ${charge > 0 ? 'Cl-' : recipe.cation})`);
     if (recipe.membrane && low && (high[2] < -LEAFLET_NM || low[2] > LEAFLET_NM)) lines.push('No molecule touches the bilayer.');
     setChildren(numbers, lines.map((line) => h('li', {}, line)));
     setChildren(legend, recipe.membrane ? lipidNames().map((name) => h('span', {}, h('i', { class: 'key', style: `background: ${lipidColor(name)}` }), name)) : null);
     status.textContent = `${count ? `${objects.length} molecule${objects.length === 1 ? '' : 's'}` : 'No molecule'}`
-      + `${recipe.membrane ? ', bilayer' : ''} · box ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm · about ${round(atoms)} atoms`;
+      + `${recipe.membrane ? ', bilayer' : ''} · ${octahedron ? `octahedron of ${fixed(x, 1)} nm` : `box ${fixed(x, 1)} × ${fixed(y, 1)} × ${fixed(z, 1)} nm`}`
+      + ` · about ${round(atoms)} atoms`;
   }
 
   /** Box, bilayer and numbers, after any change. While a molecule is dragged, the beads wait a little. */
@@ -582,9 +596,11 @@ export async function mount(ctx, puid, fromUid) {
         fieldControl(fieldOf('water_thickness'), values, () => refreshLayout(), { prefix: 's' })),
       h('div', { class: 'field check' }, toggle, h('label', { for: 's-sized' }, 'Set the size of the box in x and y')),
       sized ? h('div', { class: 'fields' }, control('box_x'), control('box_y')) : null,
+      !recipe.membrane && !sized && !alone ? fieldControl(fieldOf('box_shape'), values, () => { renderBoxFields(); refreshLayout(); }, { prefix: 's' }) : null,
       h('div', { class: 'help' }, alone ? 'A bilayer alone needs its size.' : (sized ? 'The box no longer follows the molecules: keep them inside.'
         : (recipe.membrane ? 'The box follows the molecules as they move: square in x and y, wide enough for them to turn in the bilayer.'
-          : 'The box follows the molecules as they move: a cube, wide enough for them to turn every way.'))));
+          : recipe.box_shape === 'octahedron' ? 'The octahedron follows the molecules as they move. It is drawn around them as they stand; the build turns the whole scene to fit it.'
+            : 'The box follows the molecules as they move: a cube, wide enough for them to turn every way.'))));
   }
 
   function renderMembraneFields() {

@@ -61,13 +61,14 @@ class LaneConfig:
     type: str = "local"
     max_jobs: int = 1
     gpus: list[int] = field(default_factory=list)   # local lanes: the GPUs handed to the jobs ([] = not managed)
+    gpu_share: int = 1            # local lanes: jobs that may run on one GPU at once (1: a GPU is for one job)
     ssh: str = ""                 # slurm lanes: "user@machine" ("" = the commands run on the server itself)
     ssh_options: list[str] = field(default_factory=list)
     slurm_bin: str = ""           # folder of sbatch / squeue / scancel when they are not in the PATH of the machine
     partition: str = ""
     account: str = ""
     qos: str = ""
-    gres: str = "gpu"             # GPU jobs ask --gres=<gres>:<n> ("" = no --gres)
+    gres: str = "gpu"             # GPU jobs ask --gres=<gres>:<n> ("" = no --gres); "mps:50" asks 50 of it for each GPU
     time_limit: str = "24:00:00"
     mem: str = ""
     cpus: int = 8                 # CPU threads per job, unless the simulation says otherwise
@@ -87,7 +88,7 @@ class LaneConfig:
         """What every user may know about the lane."""
         return {"name": self.name, "type": self.type, "max_jobs": self.max_jobs, "gpus": list(self.gpus),
                 "machine": self.ssh.rpartition("@")[2] if self.ssh else "", "partition": self.partition,
-                "time_limit": self.time_limit, "mem": self.mem, "cpus": self.cpus, "gres": self.gres}
+                "time_limit": self.time_limit, "mem": self.mem, "cpus": self.cpus, "gres": self.gres, "gpu_share": self.gpu_share}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "LaneConfig":
@@ -139,7 +140,8 @@ class LaneConfig:
         return cls(
             name=name, type=kind,
             max_jobs=_int(data.get("max_jobs", 1), f"{what} max_jobs", 1, 10_000),
-            gpus=list(dict.fromkeys(gpus)), ssh=ssh, ssh_options=lists["ssh_options"],
+            gpus=list(dict.fromkeys(gpus)), gpu_share=_int(data.get("gpu_share", 1), f"{what} gpu_share", 1, 16),
+            ssh=ssh, ssh_options=lists["ssh_options"],
             slurm_bin=_one_line(data.get("slurm_bin", ""), f"{what} slurm_bin").rstrip("/"),
             partition=_match(WORD_RE, data.get("partition", ""), f"{what} partition"),
             account=_match(WORD_RE, data.get("account", ""), f"{what} account"),
