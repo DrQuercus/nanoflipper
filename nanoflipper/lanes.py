@@ -171,7 +171,10 @@ class LocalLane(_GpuWatch):
         return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
     def test(self) -> dict[str, Any]:
-        return _test_gmx(self, "bash on the server")
+        result = _test_gmx(self, "bash on the server")
+        cards = read_gpus(self)
+        result["output"] += "".join(f"\n{line}" for line in gpu_notes(self.cfg, result.get("gpu_support", ""), cards))
+        return result
 
     def overview(self) -> dict[str, Any]:
         return {"available": False, "message": "The queue of the machine is shown for Slurm lanes."}
@@ -319,7 +322,9 @@ class SlurmLane(_GpuWatch):
 def _test_gmx(lane: LocalLane | SlurmLane, where: str) -> dict[str, Any]:
     """Does GROMACS start once the setup lines of the lane have run? (The registry's lines are read at launch.)"""
     cfg = lane.cfg
-    script = "set -e\n" + (cfg.setup + "\n" if cfg.setup.strip() else "") + f"{cfg.gmx} --version 2>&1 | grep -m1 -i 'gromacs version'"
+    # its version, and what it is built for: thread-MPI or MPI, and its GPU backend (what mdrun may be asked depends on it)
+    script = "set -e\n" + (cfg.setup + "\n" if cfg.setup.strip() else "") + \
+        f"{cfg.gmx} --version 2>&1 | grep -i -e '^gromacs version' -e '^MPI library' -e '^GPU support'"
     try:
         proc = lane.run(f"bash -c {shlex.quote(script)}", timeout=30)
     except subprocess.TimeoutExpired:
@@ -329,7 +334,28 @@ def _test_gmx(lane: LocalLane | SlurmLane, where: str) -> dict[str, Any]:
     if proc.returncode != 0 or not proc.stdout.strip():
         hint = " (its lines come from the registry at launch: test with a real job)" if cfg.registry else ""
         return {"ok": bool(cfg.registry), "output": f"GROMACS ({cfg.gmx}) did not start{hint}: {_tail(proc.stderr or proc.stdout, 300)}"}
-    return {"ok": True, "output": proc.stdout.strip().splitlines()[0].strip()}
+    lines = [line.strip() for line in proc.stdout.strip().splitlines() if line.strip()]
+    backend = next((line.split(":", 1)[1].strip() for line in lines if line.lower().startswith("gpu support")), "")
+    return {"ok": True, "output": "\n".join(" ".join(line.split()) for line in lines), "gpu_support": backend}
+
+
+def gpu_notes(cfg: LaneConfig, backend: str, cards: dict[str, Any]) -> list[str]:
+    """What an administrator should know of the GPUs of a local lane: cards the lane does not hand out, and a GPU
+    backend of GROMACS that leaves work on the CPU."""
+    notes = []
+    found = cards.get("gpus") or []
+    if found and not cfg.gpus:
+        names = ", ".join(f"{gpu['index']}: {gpu['name']}" for gpu in found)
+        notes.append(f"NOTE: this lane does not manage the {len(found)} graphics card(s) of the machine ({names}): every simulation "
+                     "of the lane uses them, whatever number of GPUs it asks for, and the scheduler does not count them. "
+                     f"To hand them out one simulation at a time: gpus = [{', '.join(str(gpu['index']) for gpu in found)}] in the lane.")
+    if found and backend.lower() == "opencl":
+        notes.append("NOTE: this GROMACS uses the GPU through OpenCL, which runs neither bonded forces nor the integration on the "
+                     "GPU: they stay on the CPU (nanoflipper leaves those options out). A CUDA build of GROMACS runs them on an "
+                     "NVIDIA card; a benchmark measures what it changes.")
+    if found and backend.lower() == "disabled":
+        notes.append("NOTE: this GROMACS was built without GPU support: the graphics cards of the machine are not used.")
+    return notes
 
 
 def make_lane(cfg: LaneConfig) -> LocalLane | SlurmLane:

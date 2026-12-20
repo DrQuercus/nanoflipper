@@ -1438,7 +1438,7 @@ stage_check() {{
   (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
   # can a minimization start from this system? Its forces are computed once: an infinite one means atoms on top of each other
   (cd ../system && nf_gmx grompp -f ../probe.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/probe.tpr -po ../work/probe.out.mdp)
-  nf_gmx mdrun -s probe.tpr -deffnm probe
+  nf_gmx mdrun -s probe.tpr -deffnm probe -nb cpu      # on the CPU: a build takes no GPU, and needs none for this
   grep "^Maximum force" probe.log || true
   if grep -q "^Maximum force *= *[-+]*\\(inf\\|nan\\)" probe.log; then
     nf_fail "Atoms are on top of each other in the system that was built: GROMACS finds an infinite force, and no minimization can start from it. {'The packing of the bilayer left them so: build again with the packing effort on standard or thorough' if recipe['membrane'] else 'Move the molecules apart in the scene and build again'}"

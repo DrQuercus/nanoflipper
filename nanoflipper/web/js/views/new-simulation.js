@@ -65,6 +65,7 @@ export function newSimulationDialog(ctx, project, startPath = '') {
     lanes.map((l) => h('option', { value: l.name }, `${l.name}${l.machine ? ` (${l.machine})` : ''}`)));
   lane.value = lanes[0].name;
   const gpus = h('input', { id: 'ns-gpus', type: 'number', min: '0', max: '16', oninput: () => settingsSoon() });
+  const gpusHelp = h('div', { class: 'help' });
   const cpus = h('input', { id: 'ns-cpus', type: 'number', min: '1', max: '1024', oninput: () => settingsSoon() });
   // how mdrun uses the machine: the settings the server offers for the lane and the resources asked, each described
   const mdrun = h('select', { id: 'ns-mdrun', onchange: () => describeSetting() }, h('option', { value: '' }, 'As the lane is set'));
@@ -107,6 +108,10 @@ export function newSimulationDialog(ctx, project, startPath = '') {
     const auto = lane.value === 'auto';
     const chosen = lanes.find((l) => l.name === lane.value) || lanes[0];
     const slurm = auto ? lanes.some((l) => l.type === 'slurm') : chosen.type === 'slurm';
+    // a lane on the server that does not hand out its GPUs: the number asked here changes nothing for GROMACS
+    gpusHelp.textContent = !auto && !slurm && !chosen.gpus.length
+      ? 'This lane does not hand out GPUs: GROMACS uses the cards it finds on the machine, whatever is asked here (the administrator sets gpus in the lane).'
+      : 'One GPU is what a simulation uses best: a second one rarely speeds up a single run. 0: on the CPU alone.';
     gpus.value = auto || slurm || chosen.gpus.length ? 1 : 0;
     cpus.value = auto ? '' : chosen.cpus;
     cpus.placeholder = auto ? 'of the lane' : '';
@@ -232,7 +237,7 @@ export function newSimulationDialog(ctx, project, startPath = '') {
     h('div', { class: 'section' }, h('h4', {}, 'Where it runs'),
       h('div', { class: 'fields' },
         field('Lane', lane, 'ns-lane', 'The machine or the queue the simulation runs on.'),
-        field('GPUs', gpus, 'ns-gpus', 'One GPU is what a simulation uses best: a second one rarely speeds up a single run. 0: on the CPU alone.'),
+        h('div', { class: 'field' }, h('label', { for: 'ns-gpus' }, 'GPUs'), gpus, gpusHelp),
         field('CPU threads', cpus, 'ns-cpus', 'With a GPU a few threads usually suffice; without one, more threads run faster. Benchmark measures it.'),
         timeField),
       h('div', { class: 'field' }, h('label', { for: 'ns-mdrun' }, 'How mdrun uses the machine'), mdrun, mdrunHelp),

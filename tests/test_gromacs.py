@@ -19,7 +19,8 @@ pytestmark = pytest.mark.gromacs
 
 @pytest.fixture
 def manager(tmp_path):
-    lane = {"name": "local", "type": "local", "max_jobs": 1, "cpus": 2, "gmx": "gmx", "mdrun_flags": "-ntmpi 1"}
+    # no mdrun_flags: the lane `nanoflipper init` writes, the one a workstation with a GPU failed with
+    lane = {"name": "local", "type": "local", "max_jobs": 1, "cpus": 2, "gmx": "gmx"}
     manager = Manager(make_config(tmp_path, [lane]))
     yield manager
     for sim in manager.db.list_simulations(statuses=("launched", "running")):
@@ -58,6 +59,9 @@ def test_a_toy_bilayer_runs_from_minimization_to_npt(manager, tmp_path):
     assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
     assert [s["state"] for s in sim["steps"]] == ["completed"] * 3
     folder = run_dir(manager, sim)
+    # the real GROMACS said it is built with thread-MPI: mdrun ran with one rank
+    assert "thread_mpi" in (folder / ".gmx-version").read_text()
+    assert "-ntmpi 1" in (folder / "step2_nvt.log").read_text().split("Command line:", 1)[1].split("\n\n", 1)[0]
     for step in ("step1_em", "step2_nvt", "step3_npt"):
         assert (folder / f"{step}.gro").is_file() and (folder / f"{step}.tpr").is_file()
     # the last structure holds every bead, and the box of the NPT step (grompp read the groups of index.ndx: -n)

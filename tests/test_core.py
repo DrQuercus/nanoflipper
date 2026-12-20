@@ -177,7 +177,9 @@ def test_a_simulation_runs_its_steps_in_order_on_the_local_lane(make_manager, in
     assert sim["status"] == "completed", manager.log_tail("P1", sim["uid"])["text"]
     assert [s["state"] for s in sim["steps"]] == ["completed"] * 3
     calls = [c["args"] for c in gmx_calls(tmp_path)]
-    assert [c[0] for c in calls] == ["grompp", "mdrun"] * 3
+    # GROMACS is first asked what it is built for: what mdrun may be asked depends on it
+    assert calls[0] == ["--version"] and [c[0] for c in calls[1:]] == ["grompp", "mdrun"] * 3
+    calls = calls[1:]
     first, _, _, _, third, _ = calls
     assert first[first.index("-c") + 1] == "conf.gro" and "-t" not in first       # nothing to continue from
     assert third[third.index("-c") + 1] == "step2_nvt.gro" and third[third.index("-t") + 1] == "step2_nvt.cpt"

@@ -144,6 +144,18 @@ monde.
 Lancer ensuite trois simulations avec la lane « Automatic » : elles doivent se répartir sur les machines qui ont de la
 place.
 
+**Une machine à GPU sans Slurm** (lane locale, une station de travail) : `nanoflipper init` lit les cartes de la
+machine (`nvidia-smi`) et écrit `gpus = [0, …]` dans la lane, qui les donne alors une simulation à la fois. Une lane
+avec `gpus = []` ne gère pas les cartes : chaque simulation les voit toutes, quel que soit le nombre de GPU demandé,
+et le planificateur ne les compte pas ; « Test », sur la page Resources, et `nanoflipper check` le signalent.
+
+Le test d'une lane dit aussi comment son GROMACS est compilé (`MPI library`, `GPU support`). nanoflipper en tient
+compte à chaque lancement : un rang (`-ntmpi 1`) pour un GROMACS thread-MPI dont les options n'en donnent pas
+(sinon GROMACS refuse le nombre de threads dès qu'il utilise un GPU) ; avec **OpenCL**, ni forces liées ni
+intégration sur le GPU, qu'OpenCL ne sait pas faire (le journal le dit) ; et pas d'intégration sur le GPU pour une
+étape que GROMACS refuse d'y intégrer (minimisation, Nose-Hoover). Avec une carte NVIDIA, une compilation **CUDA**
+de GROMACS fait aussi ces deux calculs sur le GPU : vérifier `GPU support` dans le test de la lane.
+
 ### Mesurer la vitesse sur une carte
 
 C'est le premier essai à faire sur GPU : il dit ce que vos machines donnent réellement. Sur la simulation du point 4,
@@ -261,6 +273,8 @@ boîte se resserrer vers la taille annoncée.
 | « Add » avec un code PDB ou OPM échoue | le serveur n'a pas accès à Internet : déposer le fichier, ou mettre `fetch = false` pour retirer la tentative |
 | l'étape `membrane` échoue tout de suite | `packmol-memgen` ou `packmol` n'est pas dans le `PATH` du job : voir `amber_registry` ou `amber_setup` |
 | « Packmol path defined but not found on » dans le journal (versions avant le 19/12/2026) | packmol-memgen ne cherche `packmol` que dans `$AMBERHOME/bin`, et `AMBERHOME` n'était pas défini : nanoflipper lui donne maintenant le `packmol` du `PATH` (ou `[builder] packmol`) |
+| « When using GPUs, setting the number of OpenMP threads without specifying the number of ranks » (versions avant le 20/12/2026) | une lane sans `mdrun_flags` sur une machine à GPU : nanoflipper donne maintenant un rang (`-ntmpi 1`) à un GROMACS thread-MPI quand les options n'en donnent pas |
+| « Update task can not run on the GPU » ou « Bonded interactions on the GPU were required » | un réglage « tout sur le GPU » avec un GROMACS OpenCL, ou une étape qu'il ne sait pas intégrer sur le GPU (minimisation, Nose-Hoover) : nanoflipper retire maintenant ces options là où GROMACS les refuse, et le dit dans le journal |
 | « packmol-memgen: error: unrecognized arguments » | une version de packmol-memgen qui ne connaît pas une option : la page du build la nomme ; donner la version (premières lignes du journal) |
 | l'étape `convert` échoue sur `import parmed` | `amber_python` ne désigne pas le Python d'AmberTools |
 | l'étape `topology` dit « tleap wrote no topology » | tleap refuse un résidu ou un atome : son message est dans le journal |
@@ -326,7 +340,7 @@ qui sont ceux de l'interface. Vérifier dans **Resources › Recent activity** q
 | SSH vers les machines | testé avec un faux `ssh` |
 | Registre du labo | jamais appelé |
 | CryoPlug | testé contre un faux serveur qui répond comme son `/api/me` |
-| GROMACS sur GPU | testé sur CPU seulement |
+| GROMACS sur GPU | testé sur CPU seulement ; les options de mdrun suivent ce que GROMACS 2026 accepte sur GPU d'après ses sources (rangs thread-MPI, OpenCL, intégration), reproduit par le faux `gmx` des tests |
 | `nvidia-smi` | testé avec un faux |
 | Archives CHARMM-GUI réelles | testé sur des archives reconstituées |
 | AmberTools du registre | testé avec AmberTools 26 et AmberTools 25.3 de conda-forge (packmol-memgen 2026.3.25 et 2025.6.30) ; la 2025.1.29 du labo refusait `--cpus`, qui n'est plus passé qu'aux versions qui le connaissent |

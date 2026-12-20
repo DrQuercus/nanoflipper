@@ -19,8 +19,19 @@ def cmd_init(args: argparse.Namespace) -> None:
     if path.exists() and not args.force:
         sys.exit(f"{path} already exists (use --force to overwrite)")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(EXAMPLE_CONFIG)
-    print(f"Wrote {path}\nEdit it (lanes, [auth]), then: nanoflipper check && nanoflipper start")
+    text = EXAMPLE_CONFIG
+    from nanoflipper.config import LaneConfig
+    from nanoflipper.lanes import LocalLane, read_gpus
+
+    found = read_gpus(LocalLane(LaneConfig(name="local"))).get("gpus") or []
+    if found:        # the cards of this machine, handed out by its lane one simulation at a time
+        cards = ", ".join(str(gpu["index"]) for gpu in found)
+        text = text.replace("gpus = []                           # GPU numbers handed to the jobs ([] = not managed)",
+                            f"gpus = [{cards}]{' ' * max(1, 28 - len(cards))}# GPU numbers handed to the jobs ([] = not managed): "
+                            f"{', '.join(gpu['name'] for gpu in found)}", 1)
+    path.write_text(text)
+    print(f"Wrote {path}" + (f" (the local lane hands out the GPU(s) {', '.join(str(g['index']) for g in found)} of this machine)" if found else "")
+          + "\nEdit it (lanes, [auth]), then: nanoflipper check && nanoflipper start")
 
 
 def cmd_start(args: argparse.Namespace) -> None:

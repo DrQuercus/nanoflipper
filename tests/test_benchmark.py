@@ -252,8 +252,8 @@ def test_a_simulation_is_created_with_a_setting_of_mdrun_chosen_by_hand(make_app
                               manager.config.lane(made.json()["lane"]), made.json()["resources"])
     assert "NF_MDRUN_FLAGS=(-cpt 5 -ntmpi 1 -nb gpu -pme gpu -bonded gpu -update gpu)" in script and "NF_THREADS=8\n" in script
     # GROMACS refuses to integrate a minimization on the GPU: the steps that minimize run without that one option
-    assert "NF_MIN_FLAGS=(-cpt 5 -ntmpi 1 -nb gpu -pme gpu -bonded gpu)\n" in script
-    assert "NF_MINIMIZATION=1 nf_step step1_em step1_em.mdp" in script and "\nnf_step step2_nvt step2_nvt.mdp" in script
+    assert "NF_CPU_UPDATE_FLAGS=(-cpt 5 -ntmpi 1 -nb gpu -pme gpu -bonded gpu)\n" in script
+    assert "NF_CPU_UPDATE=1 nf_step step1_em step1_em.mdp" in script and "\nnf_step step2_nvt step2_nvt.mdp" in script
     text, failed = call(client, "get_simulation", {"simulation": "P1/S1"})
     assert not failed and "mdrun settings chosen by hand (gpu_all)" in text and "not measured" in text
     # a setting that these resources do not have is refused, with the ones they have

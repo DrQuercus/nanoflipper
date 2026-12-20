@@ -79,7 +79,8 @@ export async function mount(ctx) {
     if (control) control.addEventListener('click', () => test(lane, control));
     const facts = [
       ['Running', `${lane.running} / ${lane.max_jobs}`], ['Queued', String(lane.queued)],
-      slurm ? ['Partition', lane.partition || 'default'] : ['GPUs', lane.gpus.length ? lane.gpus.join(', ') : 'none'],
+      slurm ? ['Partition', lane.partition || 'default'] : ['GPUs', lane.gpus.length ? lane.gpus.join(', ')
+        : (overview && overview.gpus && (overview.gpus.gpus || []).length ? 'not handed out: every job sees all the cards' : 'none')],
       ['CPU threads', String(lane.cpus)], slurm ? ['Time limit', lane.time_limit] : null, lane.mem ? ['Memory', lane.mem] : null,
     ].filter(Boolean);
     return h('div', { class: 'box' },

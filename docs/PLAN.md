@@ -396,7 +396,12 @@ projet supprimé était redonné au suivant, avec son dossier encore plein : un 
 dossier existant n'est jamais réutilisé. Vérifié dans un environnement comme celui du labo (AmberTools 25 dans le
 PATH, pas d'`AMBERHOME`) : bicouche d'*E. coli* seule, villine et benzamidine dans un octaèdre, protéine dans l'eau
 (GROMACS), villine dans une membrane Martini, chacune construite puis simulée jusqu'à la production, après la
-suppression d'un projet. Reste à valider au labo : l'option de `mdrun` retirée
+suppression d'un projet. Troisième essai, sur une station de travail à GPU : GROMACS refusait `-ntomp` sans
+nombre de rangs (« When using GPUs… ») ; les options de mdrun suivent maintenant ce que le GROMACS de la machine dit
+de lui-même à chaque lancement (thread-MPI ou MPI, CUDA, OpenCL ou pas de GPU), d'après les conditions lues dans les
+sources de GROMACS 2026 et reproduites par le faux `gmx` des tests ; le benchmark n'essaie plus ce qu'OpenCL ne sait
+pas faire ; `init` donne à la lane locale les cartes de la machine, et le test d'une lane dit celles qu'elle ne gère
+pas. Reste à valider au labo : l'option de `mdrun` retirée
 des minimisations (`-update gpu`), qui n'a pas pu être essayée sans carte graphique. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
 champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 

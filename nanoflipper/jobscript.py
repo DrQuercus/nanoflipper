@@ -45,6 +45,14 @@ class SpecError(ValueError):
 
 # ---------------------------------------------------------------- GROMACS inputs
 UPDATE_GPU_RE = re.compile(r"\s-update\s+gpu(?=\s)")
+# What a GROMACS built for OpenCL cannot run on the GPU (bonded forces, the integration), and every GPU task, for
+# one built without GPU support (GROMACS 2026, src/gromacs/gpu_utils/capabilities.h): a run asked for them stops.
+OPENCL_UNSUPPORTED_RE = re.compile(r"\s-(?:bonded|update)\s+gpu(?=\s)")
+GPU_TASKS_RE = re.compile(r"\s-(?:nb|pme|pmefft|bonded|update)\s+gpu(?=\s)")
+RANKS_RE = re.compile(r"(?:^|\s)-(?:ntmpi|nt)\s")
+# The thermostats and barostats a step may have and still be integrated on the GPU (GROMACS 2026,
+# src/gromacs/taskassignment/decidegpuusage.cpp): only the md integrator, no Nose-Hoover.
+GPU_UPDATE_PCOUPL = {"no", "parrinello-rahman", "berendsen", "c-rescale"}
 MAXWARN_RE = re.compile(r"^[ \t]*;[ \t]*nanoflipper:[ \t]*maxwarn[ \t]+(\d{1,2})[ \t]*$", re.M)
 
 
@@ -232,7 +240,9 @@ printf '== nanoflipper %(tag)s on %%s, %%(%%Y-%%m-%%d %%H:%%M:%%S)T\n' "$HOSTNAM
 set -u
 nf_gmx() { %(gmx)s "$@"; }
 NF_MDRUN_FLAGS=(%(mdrun_flags)s)
-NF_MIN_FLAGS=(%(min_flags)s)
+NF_CPU_UPDATE_FLAGS=(%(cpu_update_flags)s)
+NF_RANKS=()
+%(adapt)s
 NF_THREADS=%(threads)d
 NF_REF=%(structure)s
 NF_TOP=%(topology)s
@@ -301,10 +311,10 @@ nf_step() {
   nf_preview "$name" &
   NF_HELPER=$!
   # in the background and waited for, so that bash handles a signal at once instead of after the end of mdrun
-  if [ -n "${NF_MINIMIZATION:-}" ]; then
-    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MIN_FLAGS[@]+"${NF_MIN_FLAGS[@]}"} &
+  if [ -n "${NF_CPU_UPDATE:-}" ]; then
+    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${NF_RANKS[@]+"${NF_RANKS[@]}"} ${maxh[@]+"${maxh[@]}"} ${NF_CPU_UPDATE_FLAGS[@]+"${NF_CPU_UPDATE_FLAGS[@]}"} &
   else
-    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
+    %(gmx)s mdrun -deffnm "$name" -cpi "$name.cpt" -ntomp "$NF_THREADS" ${NF_RANKS[@]+"${NF_RANKS[@]}"} ${maxh[@]+"${maxh[@]}"} ${NF_MDRUN_FLAGS[@]+"${NF_MDRUN_FLAGS[@]}"} &
   fi
   NF_MDRUN=$!
   local code=0
@@ -447,6 +457,44 @@ def render_build(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources
     return "\n".join(lines) + "\n" + prologue.lstrip("\n") + body
 
 
+def _without(pattern: re.Pattern, flags: str) -> str:
+    return " ".join(pattern.sub(" ", f" {flags} ").split())
+
+
+def gpu_can_integrate(step: dict[str, Any], run_dir: Path) -> bool:
+    """Whether GROMACS would integrate this step on the GPU if asked (-update gpu): only the md integrator, without
+    Nose-Hoover, with no barostat or one of those it supports. Read in the .mdp of the step in the run folder."""
+    if step.get("kind") == "minimization":
+        return False
+    try:
+        options = read_mdp((run_dir / step["mdp"]).read_text(errors="replace"))
+    except OSError:
+        return step.get("kind") == "md"
+    return (options.get("integrator", "md").lower() == "md" and options.get("tcoupl", "no").lower().replace("_", "-") != "nose-hoover"
+            and options.get("pcoupl", "no").lower().replace("_", "-") in GPU_UPDATE_PCOUPL)
+
+
+def adapt_lines(mdrun_flags: str, cpu_update_flags: str) -> str:
+    """Shell lines that fit the options of mdrun to the GROMACS that runs them, as it describes itself at each launch:
+    one rank when it is built with thread-MPI and the options do not say how many (with a GPU, GROMACS refuses a
+    number of OpenMP threads alone); without the GPU tasks its GPU backend cannot run (OpenCL) or that it has none."""
+    lines = ["# what this GROMACS is built for decides what mdrun may be asked: it says so itself, at each launch",
+             "nf_gmx --version > .gmx-version 2>&1 || true"]
+    for label, pattern, why in (("OpenCL", OPENCL_UNSUPPORTED_RE, "its GPU backend, OpenCL, runs neither bonded forces nor the integration on the GPU"),
+                                ("disabled", GPU_TASKS_RE, "it was built without GPU support")):
+        main, update = _without(pattern, mdrun_flags), _without(pattern, cpu_update_flags)
+        if main != mdrun_flags or update != cpu_update_flags:
+            removed = " ".join(f"-{m.group(0).split()[0].lstrip('-')} gpu" for m in pattern.finditer(f" {mdrun_flags} "))
+            lines += [f'if grep -q "^GPU support: *{label}" .gmx-version; then',
+                      f"  NF_MDRUN_FLAGS=({main})",
+                      f"  NF_CPU_UPDATE_FLAGS=({update})",
+                      f"  echo {shlex.quote(f'== mdrun runs without {removed}: {why}')}",
+                      "fi"]
+    if not RANKS_RE.search(f" {mdrun_flags} "):
+        lines.append('if grep -q "^MPI library: *thread_mpi" .gmx-version; then NF_RANKS=(-ntmpi 1); fi    # one rank, as the options give none')
+    return "\n".join(lines)
+
+
 def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], registry_lines: str = "") -> str:
     """The bash script that runs the steps of ``sim`` in ``run_dir`` on ``lane``."""
     spec = sim["spec"]
@@ -462,8 +510,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
             call += f" {q(previous_cpt)}"
         if int(step.get("maxwarn") or 0) > int(spec.get("maxwarn", 0)):
             call = f"NF_MAXWARN={int(step['maxwarn'])} {call}"      # the warnings this step is known to raise, for it alone
-        if step.get("kind") == "minimization":
-            call = f"NF_MINIMIZATION=1 {call}"                      # it takes the settings of mdrun a minimization accepts
+        if not gpu_can_integrate(step, run_dir):
+            call = f"NF_CPU_UPDATE=1 {call}"        # GROMACS would refuse -update gpu for this step: it runs without it
         calls.append(call)
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
@@ -475,8 +523,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     threads = min(int(tuning.get("threads") or resources["num_cpus"]), int(resources["num_cpus"])) if tuning else int(resources["num_cpus"])
     # a checkpoint every few minutes: less is lost when a job dies, and the 3D preview follows the run
     mdrun_flags = flags if "-cpt" in flags.split() else f"-cpt {CHECKPOINT_MINUTES} {flags}".strip()
-    # GROMACS refuses to integrate a minimization on the GPU: that one option is left out for the steps that minimize
-    min_flags = " ".join(UPDATE_GPU_RE.sub(" ", f" {mdrun_flags} ").split())
+    # GROMACS refuses to integrate a minimization (or a step with Nose-Hoover) on the GPU: that option is left out there
+    cpu_update_flags = _without(UPDATE_GPU_RE, mdrun_flags)
     lines = ["#!/bin/bash"]
     if lane.type == "slurm":
         name = job_name(sim)
@@ -484,7 +532,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
     lines.append(f"# nanoflipper {tag}: written by the server at each launch, do not edit")
     body = BODY % {
         "run_dir": q(str(run_dir)), "events": EVENTS, "tag": tag, "lane": lane.name, "environment": environment,
-        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "min_flags": min_flags, "threads": threads,
+        "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "cpu_update_flags": cpu_update_flags, "threads": threads,
+        "adapt": adapt_lines(mdrun_flags, cpu_update_flags),
         "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),

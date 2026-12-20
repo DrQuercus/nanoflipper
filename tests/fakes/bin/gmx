@@ -29,6 +29,45 @@ def option(args, flag, default=None):
     return args[args.index(flag) + 1] if flag in args else default
 
 
+def mdp_options(path):
+    out = {}
+    try:
+        for line in Path(path).read_text().splitlines():
+            key, _, value = line.split(";")[0].partition("=")
+            if value.strip():
+                out[key.strip().lower().replace("_", "-")] = value.strip().lower()
+    except (OSError, TypeError):
+        pass
+    return out
+
+
+def gpu_refusal(args, mdp):
+    """What the real mdrun refuses on a machine with a GPU, in its own words (GROMACS 2026: resourcedivision.cpp,
+    decidegpuusage.cpp, gpu_utils/capabilities.h). FAKE_GMX_GPU: cuda (the default) or opencl, the GPU backend of the
+    build, or none for a build without GPU support; FAKE_GMX_MPI: a build with a real MPI library, not thread-MPI."""
+    gpu, mpi = os.environ.get("FAKE_GMX_GPU", "cuda").replace("none", ""), os.environ.get("FAKE_GMX_MPI")
+    ranks = "-ntmpi" in args or "-nt" in args
+    asked = {task: option(args, f"-{task}") == "gpu" for task in ("nb", "pme", "bonded", "update")}
+    if mpi and ranks:
+        return ("Setting the number of thread-MPI ranks is only supported with thread-MPI and GROMACS was compiled without "
+                "thread-MPI")
+    if not gpu:
+        return "Nonbonded interactions on GPUs are not supported:\n  Non-GPU build of GROMACS." if any(asked.values()) else None
+    if "-ntomp" in args and not ranks and not mpi:
+        return ("When using GPUs, setting the number of OpenMP threads without specifying the\nnumber of ranks can lead to "
+                "conflicting demands. Please specify the number of\nthread-MPI ranks as well (option -ntmpi).")
+    if gpu == "opencl" and asked["bonded"]:
+        return "Bonded interactions on the GPU were required, but not supported for these\nsimulation settings. Change your settings."
+    if asked["update"]:
+        options = mdp_options(mdp)
+        reasons = (["Backend doesn't support GPU update+constraints."] if gpu == "opencl" else []) \
+            + (["Only the md integrator is supported."] if options.get("integrator", "md") != "md" else []) \
+            + (["Nose-Hoover temperature coupling is not supported."] if options.get("tcoupl") == "nose-hoover" else [])
+        if reasons:
+            return "Update task can not run on the GPU, because the following condition(s) were not satisfied:\n" + "\n".join(reasons)
+    return None
+
+
 def main():
     args = sys.argv[1:]
     calls = os.environ.get("FAKE_GMX_CALLS")
@@ -36,7 +75,9 @@ def main():
         with open(calls, "a") as fh:
             fh.write(json.dumps({"args": args, "cwd": os.getcwd(), "gpus": os.environ.get("CUDA_VISIBLE_DEVICES", "")}) + "\n")
     if not args or args[0] in ("--version", "-version"):
-        print("                 :-) GROMACS - gmx, 2099.1-fake (-:\n\nGROMACS version:    2099.1-fake")
+        backend = {"cuda": "CUDA", "opencl": "OpenCL"}.get(os.environ.get("FAKE_GMX_GPU", "cuda"), "disabled")
+        print("                 :-) GROMACS - gmx, 2099.1-fake (-:\n\nGROMACS version:    2099.1-fake\n"
+              f"MPI library:        {'MPI' if os.environ.get('FAKE_GMX_MPI') else 'thread_mpi'}\nGPU support:        {backend}")
         return 0
     if args[0] == "grompp":
         tpr = Path(option(args, "-o"))
@@ -60,6 +101,10 @@ def main():
         name, source = option(args, "-deffnm"), Path(option(args, "-s"))
         if not source.is_file():
             fatal(f"File {source} not found", file=sys.stderr)
+            return 1
+        refusal = gpu_refusal(args, json.loads(source.read_text()).get("mdp"))
+        if refusal:
+            fatal(refusal, file=sys.stderr)
             return 1
         refused = os.environ.get("FAKE_GMX_BENCH_FAIL", "")
         if refused and refused in " ".join(args):
@@ -92,6 +137,10 @@ def main():
         name = option(args, "-deffnm")
         if not Path(f"{name}.tpr").is_file():
             fatal(f"{name}.tpr not found", file=sys.stderr)
+            return 1
+        refusal = gpu_refusal(args, json.loads(Path(f"{name}.tpr").read_text()).get("mdp"))
+        if refusal:
+            fatal(refusal, file=sys.stderr)
             return 1
         stopped = {"now": False, "signals": 0}
 
