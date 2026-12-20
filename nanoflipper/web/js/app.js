@@ -39,6 +39,7 @@ function showError(error) {
 }
 
 async function route() {
+  refreshBadge().catch(() => {});      // the count of one's simulations follows the page, not only the clock
   const hash = location.hash || '#/projects';
   const token = ++state.token;
   if (state.view && state.view.destroy) state.view.destroy();

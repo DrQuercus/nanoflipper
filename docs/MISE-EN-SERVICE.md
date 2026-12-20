@@ -269,7 +269,7 @@ boîte se resserrer vers la taille annoncée.
 | Si | C'est que |
 |---|---|
 | « All-atom scene » est grisé | `ambertools = true` manque dans `[builder]` |
-| l'éditeur dit qu'il lui faut three.js | `nanoflipper fetch-viewer` n'a pas été lancé (l'image Docker le fait à sa construction) |
+| l'éditeur dit qu'il lui faut three.js | le serveur n'a pas pu le télécharger au démarrage (pas d'Internet : son journal le dit) : lancer `nanoflipper fetch-viewer` (l'image Docker le fait à sa construction) |
 | « Add » avec un code PDB ou OPM échoue | le serveur n'a pas accès à Internet : déposer le fichier, ou mettre `fetch = false` pour retirer la tentative |
 | l'étape `membrane` échoue tout de suite | `packmol-memgen` ou `packmol` n'est pas dans le `PATH` du job : voir `amber_registry` ou `amber_setup` |
 | « Packmol path defined but not found on » dans le journal (versions avant le 19/12/2026) | packmol-memgen ne cherche `packmol` que dans `$AMBERHOME/bin`, et `AMBERHOME` n'était pas défini : nanoflipper lui donne maintenant le `packmol` du `PATH` (ou `[builder] packmol`) |

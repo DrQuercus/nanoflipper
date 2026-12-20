@@ -47,6 +47,19 @@ def cmd_start(args: argparse.Namespace) -> None:
     app = create_app(config)
     print(f"nanoflipper {__version__}: http://{config.host}:{config.port}  (auth: {config.auth.mode}, "
           f"lanes: {', '.join(lane.name for lane in config.lanes)})")
+    if not ((config.molstar_dir / "molstar.js").is_file() and (config.molstar_dir / "three" / "three.module.js").is_file()):
+        # without them the 3D editor cannot open and Mol* comes from a CDN: they are fetched once, while the server runs
+        import threading
+
+        def fetch() -> None:
+            try:
+                fetch_viewer(config.molstar_dir)
+                print(f"Mol* and three.js installed in {config.molstar_dir}: reload the page of the 3D editor.", flush=True)
+            except Exception as exc:       # no internet: the editor says what to run
+                print(f"Mol* and three.js could not be fetched ({exc}): run `nanoflipper fetch-viewer` where there is internet.", flush=True)
+
+        print("Fetching Mol* and three.js (the 3D viewer and the scene editor) from the npm registry…", flush=True)
+        threading.Thread(target=fetch, daemon=True).start()
     uvicorn.run(app, host=config.host, port=config.port, log_level="info")
 
 
@@ -160,11 +173,16 @@ def _extract(data: bytes, wanted: dict[str, str], dest: Path, what: str) -> None
 def cmd_fetch_viewer(args: argparse.Namespace) -> None:
     """Mol* (to look at structures) and three.js (the 3D editor of the scene builder), served by nanoflipper itself."""
     dest = Path(args.dest).expanduser() if args.dest else load_config(args.config).molstar_dir
-    _extract(_npm_tarball("molstar", args.version, args.tgz),
+    fetch_viewer(dest, args.version, args.tgz, args.three_version, args.three_tgz)
+
+
+def fetch_viewer(dest: Path, version: str = MOLSTAR_VERSION, tgz: str | None = None, three_version: str = THREE_VERSION,
+                 three_tgz: str | None = None) -> None:
+    _extract(_npm_tarball("molstar", version, tgz),
              {"package/build/viewer/molstar.js": "molstar.js", "package/build/viewer/molstar.css": "molstar.css"}, dest, "molstar")
     print(f"Mol* viewer installed in {dest} (served locally, no internet needed).")
     three = dest / "three"
-    _extract(_npm_tarball("three", args.three_version, args.three_tgz),
+    _extract(_npm_tarball("three", three_version, three_tgz),
              {"package/build/three.module.js": "three.module.js", "package/build/three.core.js": "three.core.js",
               "package/examples/jsm/controls/OrbitControls.js": "OrbitControls.js",
               "package/examples/jsm/controls/TransformControls.js": "TransformControls.js", "package/LICENSE": "LICENSE"}, three, "three")

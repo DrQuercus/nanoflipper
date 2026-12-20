@@ -178,6 +178,28 @@ def _reason(folder: Path) -> str:
     return ""
 
 
+# the options of the benchmark itself, left out of the command shown for a setting
+_OWN_OPTIONS = {"-s": 1, "-deffnm": 1, "-maxh": 1, "-resethway": 0, "-noconfout": 0}
+
+
+def command_ran(log: str) -> str:
+    """The options mdrun really ran with, read in its log ("Command line:"): what the job added to a setting (one
+    thread-MPI rank, an option its GPU backend cannot run left out) shows there, the benchmark's own options do not."""
+    found = re.search(r"Command line:\s*\n\s*(\S.*)", log)
+    if not found:
+        return ""
+    words, kept, i = found.group(1).split(), [], 0
+    while i < len(words) and not words[i].startswith("-"):
+        i += 1                         # the executable and "mdrun"
+    while i < len(words):
+        if words[i] in _OWN_OPTIONS:
+            i += 1 + _OWN_OPTIONS[words[i]]
+            continue
+        kept.append(words[i])
+        i += 1
+    return "mdrun " + " ".join(kept)
+
+
 def results(run_dir: Path, spec: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
     """What each setting gave: nanoseconds per day (of all its runs together), and how it compares with the setting
     the simulation runs with now. ``states`` are the states of the stages of the job."""
@@ -185,15 +207,18 @@ def results(run_dir: Path, spec: dict[str, Any], states: dict[str, str]) -> dict
     for one in spec["variants"]:
         folder = run_dir / "results" / one["name"]
         speeds: list[float] = []
+        ran = ""
         for index in range(1, int(one["copies"]) + 1):
             try:
-                found = PERFORMANCE_RE.findall((folder / f"run{index}.log").read_text(errors="replace"))
+                text = (folder / f"run{index}.log").read_text(errors="replace")
             except OSError:
-                found = []
+                text = ""
+            found = PERFORMANCE_RE.findall(text)
+            ran = ran or command_ran(text)
             if found:
                 speeds.append(float(found[-1]))
         state = states.get(one["name"], "pending")
-        entry = {**one, "state": state, "ns_per_day": None, "each": speeds, "reason": ""}
+        entry = {**one, "state": state, "ns_per_day": None, "each": speeds, "reason": "", "ran": ran}
         if state == "completed":
             if len(speeds) == int(one["copies"]):
                 entry["ns_per_day"] = round(sum(speeds), 3)

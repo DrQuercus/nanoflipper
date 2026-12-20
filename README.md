@@ -45,8 +45,10 @@ pip install -e ".[test]"
 nanoflipper init
 ```
 
-`init` écrit `~/.nanoflipper/config.toml`. Y indiquer dans `[server] import_roots` les dossiers d'où l'on peut
-importer, puis :
+`init` écrit `~/.nanoflipper/config.toml` (la lane locale y reçoit les cartes graphiques que `nvidia-smi` voit). Y
+indiquer dans `[server] import_roots` les dossiers d'où l'on peut importer. Au premier démarrage, le serveur
+télécharge lui-même Mol* et three.js (le visualiseur et l'éditeur de scène) depuis le registre npm ; sur une machine
+sans accès à Internet, les installer d'abord depuis une machine qui en a :
 
 ```bash
 nanoflipper fetch-viewer

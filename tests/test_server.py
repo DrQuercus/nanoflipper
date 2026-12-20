@@ -447,6 +447,8 @@ def test_a_whole_project_is_exported_with_its_description(make_app, inputs, cryo
     assert {"P1/S1/job.sh", "P1/S1/step10_npt.gro", "P1/S1/step10_npt.edr", "P1/S1/toppar/forcefield.itp", "P1/S2/conf.gro", "P1/S2/step1_em.mdp",
             "P1/S3/results/rmsd.xvg", "P1/S3/job.log"} <= names
     assert not any(name.endswith((".xtc", ".cpt", ".trr", "#")) for name in names)      # no trajectory, no checkpoint, no backup
+    # every file is compressed but what already is: a topology of AMBER (.prmtop) was stored as it was
+    assert all(info.compress_type == zipfile.ZIP_DEFLATED for info in archive.infolist() if not info.filename.endswith((".xtc", ".gz", ".png")))
     told = json.loads(archive.read("P1/project.json"))
     assert told["project"]["title"] == "Membranes" and told["project"]["description"] == "POPC and its friends" and told["nanoflipper"]
     by_uid = {sim["uid"]: sim for sim in told["simulations"]}

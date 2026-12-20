@@ -148,7 +148,8 @@ class LaneConfig:
             qos=_match(WORD_RE, data.get("qos", ""), f"{what} qos"),
             gres=_match(WORD_RE, data.get("gres", "gpu"), f"{what} gres"),
             time_limit=time_limit, mem=mem,
-            cpus=_int(data.get("cpus", 8), f"{what} cpus", 1, 4096),
+            # a lane on the server itself takes its cores when it says nothing: 8 threads on a 4-core machine run slower
+            cpus=_int(data.get("cpus", (os.cpu_count() or 8) if data.get("type", "local") == "local" else 8), f"{what} cpus", 1, 4096),
             extra_sbatch=lists["extra_sbatch"], setup=setup, registry=lists["registry"],
             machine=_match(NAME_RE, data["machine"], f"{what} machine") if data.get("machine") else "",
             gmx=gmx, mdrun_flags=_one_line(data.get("mdrun_flags", ""), f"{what} mdrun_flags"),

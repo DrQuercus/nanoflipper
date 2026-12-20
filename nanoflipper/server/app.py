@@ -26,7 +26,10 @@ from nanoflipper.server.auth import current_user, is_admin, public, require_admi
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Shown in the browser; anything else of a run folder is downloaded.
 MAX_STRUCTURE_BYTES = 400 * 1024**2   # a .gro of some five million atoms
-TEXT_SUFFIXES = {".gro", ".pdb", ".top", ".itp", ".mdp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".str", ".prm", ".rtf"}
+TEXT_SUFFIXES = {".gro", ".pdb", ".top", ".itp", ".mdp", ".ndx", ".log", ".sh", ".tsv", ".txt", ".str", ".prm", ".rtf"}   # shown, not downloaded
+# what is already compressed is stored as it is; everything else is deflated (topologies of AMBER, run files,
+# energies: a list of text suffixes left a 17 MB .prmtop uncompressed)
+COMPRESSED_SUFFIXES = {".xtc", ".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".png", ".jpg", ".jpeg", ".webm", ".mp4"}
 
 
 class _Chunks:
@@ -58,7 +61,7 @@ def zip_stream(files: list[tuple[Path, str]], texts: list[tuple[str, str]] | Non
         for path, name in files:
             try:
                 info = zipfile.ZipInfo.from_file(path, name)
-                info.compress_type = zipfile.ZIP_DEFLATED if path.suffix.lower() in TEXT_SUFFIXES else zipfile.ZIP_STORED
+                info.compress_type = zipfile.ZIP_STORED if path.suffix.lower() in COMPRESSED_SUFFIXES else zipfile.ZIP_DEFLATED
                 with open(path, "rb") as source, archive.open(info, "w", force_zip64=True) as target:
                     while True:
                         block = source.read(1024 * 1024)
@@ -602,7 +605,11 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
     agent_http.install(app)
 
     # ------------------------------------------------------- static files
-    if config.molstar_dir.is_dir():
+    # always served: the libraries may be installed while the server runs (nanoflipper start fetches them when missing)
+    try:
+        config.molstar_dir.mkdir(parents=True, exist_ok=True)
         app.mount("/viewer-assets", StaticFiles(directory=str(config.molstar_dir)), name="viewer-assets")
+    except OSError:
+        pass
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
     return app

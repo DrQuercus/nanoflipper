@@ -164,7 +164,8 @@ export async function mount(ctx) {
 
   setChildren(ctx.content, h('div', { class: 'page' },
     h('div', { class: 'page-head' }, h('div', { class: 'title' }, h('h2', {}, 'Resources'),
-      h('div', { class: 'sub' }, `A lane is a place where simulations run. Each person runs at most ${ctx.info.quotas.max_running_per_user} at a time.`))),
+      h('div', { class: 'sub' }, `A lane is a place where simulations run. ${ctx.info.quotas.max_running_per_user
+        ? `Each person runs at most ${ctx.info.quotas.max_running_per_user} at a time.` : 'There is no limit to the simulations a person runs at once.'}`))),
     h('div', { class: 'section', style: 'margin-top: 0' }, h('h4', {}, 'Lanes'), lanesHolder),
     h('div', { class: 'section' }, h('h4', {}, 'Queue of nanoflipper'), queueHolder),
     admin ? h('div', { class: 'section' }, h('h4', {}, 'Recent activity'), auditHolder) : null));

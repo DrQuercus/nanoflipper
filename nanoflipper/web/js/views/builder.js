@@ -242,7 +242,7 @@ export async function mount(ctx, puid) {
         state.molecule = null; state.structure = ''; state.fileName = ''; picker.value = ''; renderAll(); changed();
         if (viewer) viewer.plugin.clear();
         document.getElementById('builder-msg').hidden = false;
-      } }, 'Build without this protein')) : null) : null);
+      } }, 'Remove this protein: the membrane alone')) : null) : null);
   }
 
   function renderChoices() {

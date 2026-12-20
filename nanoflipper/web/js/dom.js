@@ -96,7 +96,8 @@ export function fmtSimTime(ps) {
   return `${trim(ps)} ps`;
 }
 
-export const STATUS_LABELS = { building: 'not queued', launched: 'starting' };
+// killed: stopped by its owner, or by its machine (a time limit): the message of the simulation says which
+export const STATUS_LABELS = { building: 'not queued', launched: 'starting', killed: 'stopped' };
 
 export function chip(status) {
   return h('span', { class: `chip ${status}` }, STATUS_LABELS[status] || status);

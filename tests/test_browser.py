@@ -305,6 +305,9 @@ def test_a_small_molecule_follows_the_protein_whose_file_holds_it(page, server):
     assert [step["name"] for step in build["steps"]] == ["ligands", "topology", "convert", "check"]
     assert recipe["objects"][1]["attached_to"] == "1vii" and recipe["ligand_charges"] == {"ben": 1}
     assert recipe["objects"][1]["position"] == pytest.approx([1.8, 1.95, 0.1], abs=0.01)
+    # the page of the build tells the recipe in words: the charge of the small molecule, the builder by its title
+    facts = page.text_content(".page dl.kv")
+    assert "ligand charges: ben +1" in facts and "[object Object]" not in facts and "All-atom scene" in facts
     # set free, it keeps its place and takes a position of its own
     page.click('a:has-text("Edit a copy of the scene")')
     page.wait_for_selector(".scene-objects li.attached")

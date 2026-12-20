@@ -101,6 +101,8 @@ def test_a_benchmark_of_a_lane_without_mdrun_options_runs_on_a_gpu(make_manager,
     assert measured["status"] == "completed", measured["error"]
     results = {one["name"]: one for one in manager.benchmark_results("P1", bench["uid"])["variants"]}
     assert results["current"]["ns_per_day"] and results["gpu_all"]["ns_per_day"], results
+    # the page shows what mdrun really ran with: the one rank the job added, not the bare setting of the lane
+    assert results["current"]["ran"] == "mdrun -ntomp 4 -ntmpi 1" and results["current"]["flags"] == ""
 
 
 def test_a_benchmark_does_not_try_what_the_gpu_backend_cannot_run(make_manager, inputs, tmp_path, monkeypatch):

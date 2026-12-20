@@ -32,6 +32,8 @@ export function fmtSpeed(nsPerDay) {
   return nsPerDay >= 100 ? `${Math.round(nsPerDay)} ns/day` : `${Number(nsPerDay.toPrecision(3))} ns/day`;
 }
 
+const BUILDER_TITLES = { all_atom_scene: 'All-atom scene', protein_in_water: 'Protein in water', martini_membrane: 'Martini 3 membrane' };
+
 /** The recipe of a build, in a line. */
 function recipeText(recipe) {
   const parts = [];
@@ -41,7 +43,12 @@ function recipeText(recipe) {
     if (key === 'objects') {
       parts.push(`objects: ${value.length ? value.map((object) => `${object.name} at (${object.position.map((v) => Number(v.toFixed(2))).join(', ')}) nm`).join(', ') : 'none'}`);
     } else if (Array.isArray(value)) parts.push(`${label}: ${value.map((lipid) => `${lipid.name} ${lipid.ratio}`).join(' + ')}`);
-    else if ((key === 'box_x' || key === 'box_y') && value === 0) continue;
+    else if (value && typeof value === 'object') {
+      // the net charges of the small molecules, by name
+      const entries = Object.entries(value);
+      if (entries.length) parts.push(`${label}: ${entries.map(([name, charge]) => `${name} ${typeof charge === 'number' && charge > 0 ? '+' : ''}${charge}`).join(', ')}`);
+    } else if ((key === 'box_x' || key === 'box_y') && value === 0) continue;
+    else if (key === 'membrane_preset' && !value) continue;
     else parts.push(`${label}: ${value === true ? 'yes' : value === false ? 'no' : value}`);
   }
   return parts.join(' · ');
@@ -191,7 +198,7 @@ export async function mount(ctx, puid, suid) {
       ] : sim.kind === 'benchmark' ? [
         ['Benchmark of', h('span', {}, h('a', { href: `#/projects/${puid}/${sim.parent}` }, sim.parent), `, step ${sim.spec.step}, ${sim.spec.seconds} s for each setting`)],
       ] : isBuild ? [
-        ['Builder', sim.spec.builder.replace(/_/g, ' ')],
+        ['Builder', BUILDER_TITLES[sim.spec.builder] || sim.spec.builder.replace(/_/g, ' ')],
         ['Built', sim.built ? `${sim.built.particles.toLocaleString('en-GB')} particles in ` + (sim.built.shape === 'triclinic'
           ? `a box that is not rectangular, ${sim.built.image_nm} nm between periodic images` : `a box of ${sim.built.box_nm.join(' × ')} nm`) : ''],
         ['Recipe', recipeText(sim.spec.recipe)],
@@ -332,7 +339,8 @@ export async function mount(ctx, puid, suid) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', { class: 'num' }, 'ns/day'), h('th', { class: 'num' }, 'Against now'), h('th', {}, ''), h('th', {}, ''))),
       h('tbody', {}, data.variants.map((one) => h('tr', {},
         h('td', {}, h('div', {}, one.name === data.best ? h('b', {}, one.title) : one.title, one.copies > 1 ? '' : ''),
-          h('div', { class: 'muted small mono' }, `mdrun ${one.flags} -ntomp ${one.threads}${one.copies > 1 ? `  × ${one.copies}` : ''}`),
+          // what mdrun really ran with (one rank added to a thread-MPI GROMACS…), else the setting as asked
+          h('div', { class: 'muted small mono' }, `${one.ran || `mdrun ${one.flags} -ntomp ${one.threads}`}${one.copies > 1 ? `  × ${one.copies}` : ''}`),
           one.state === 'failed' && one.reason ? h('div', { class: 'small', style: 'color: var(--st-failed); max-width: 560px' }, one.reason) : null),
         h('td', { class: 'num' }, speed(one)),
         h('td', { class: 'num' }, one.relative && one.name !== 'current' ? `× ${round(one.relative)}` : ''),
@@ -423,7 +431,9 @@ export async function mount(ctx, puid, suid) {
         await refreshFamily();
       } });
     analyseAll.disabled = !ready.length;
-    const spread = (n) => (n.sem === null ? fmtNumber(n.mean) : `${fmtNumber(n.mean)} ± ${fmtNumber(n.sem)}`);
+    // a mean between replicas needs two of them analysed: one value alone is that replica, not a mean
+    const spread = (n) => (n.n < 2 ? h('span', { class: 'muted' }, 'two analysed replicas needed')
+      : n.sem === null ? fmtNumber(n.mean) : `${fmtNumber(n.mean)} ± ${fmtNumber(n.sem)}`);
     const table = h('div', { class: 'box table-scroll' }, h('table', { class: 'data' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Replica'), h('th', {}, 'State'), h('th', { class: 'num' }, 'Progress'), h('th', {}, 'Analysis'),
         data.numbers.map((n) => h('th', { class: 'num', title: n.title }, `${COMPARED[n.key] || n.key} (${n.unit})`)))),

@@ -49,7 +49,8 @@ def test_steps_are_detected_in_natural_order(make_manager, inputs):
     assert sim["spec"]["structure"] == "conf.gro" and sim["spec"]["index"] == "index.ndx"
     run_dir = Path(manager.describe(sim)["folder"])
     assert (run_dir / "toppar" / "forcefield.itp").is_file()  # the whole folder is copied: topologies include files
-    assert sim["status"] == "building" and sim["resources"] == {"num_gpus": 0, "num_cpus": 8}
+    # a lane on the server without cpus takes the cores of the machine
+    assert sim["status"] == "building" and sim["resources"] == {"num_gpus": 0, "num_cpus": os.cpu_count() or 8}
 
 
 def test_inputs_outside_the_allowed_folders_are_refused(make_manager, inputs, tmp_path):
@@ -905,3 +906,14 @@ def test_a_folder_left_on_the_disk_is_never_written_into(make_manager, inputs):
     (Path(project["dir"]) / "S1" / "kept.txt").write_text("results of a deleted project\n")
     run = manager.create_simulation(project["uid"], title="Run", input_dir=str(inputs), roots=manager.import_roots([project]))
     assert run["uid"] == "S2" and (Path(project["dir"]) / "S1" / "kept.txt").read_text() == "results of a deleted project\n"
+
+
+def test_a_lane_on_the_server_takes_its_cores_when_it_says_nothing():
+    """The lane written by init gives no cpus: 8 threads on a 4-core workstation would run slower than 4."""
+    import os as _os
+
+    from nanoflipper.config import parse_config
+
+    lanes = parse_config({"lanes": [{"name": "local", "type": "local"}, {"name": "big", "type": "local", "cpus": 16},
+                                    {"name": "hpc", "type": "slurm", "partition": "gpu", "time_limit": "24:00:00"}]}).lanes
+    assert lanes[0].cpus == (_os.cpu_count() or 8) and lanes[1].cpus == 16 and lanes[2].cpus == 8

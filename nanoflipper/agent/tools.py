@@ -857,7 +857,10 @@ def compare_replicas(client: Any, args: Args) -> str:
             "an analysis is running" if member["analysing"] else "no completed analysis" + ("" if member["has_trajectory"] else " (this step has not begun)"))
         lines.append(f"  {project}/{member['uid']} {member['status']}, {member['progress'] * 100:.0f} % done; {analysis}")
     for n in data["numbers"]:
-        spread = f" ± {n['sem']:g} (standard error; standard deviation {n['sd']:g}, {n['n']} replicas)" if n["sd"] is not None else " (one replica only: no spread)"
+        if n["n"] < 2:     # one value is that replica, not a mean between replicas
+            lines.append(f"{n['title']}: {n['mean']:g} {n['unit']} for the one analysed replica; no mean between replicas before two are analysed")
+            continue
+        spread = f" ± {n['sem']:g} (standard error; standard deviation {n['sd']:g}, {n['n']} replicas)" if n["sd"] is not None else ""
         lines.append(f"{n['title']}: mean {n['mean']:g} {n['unit']}{spread}")
     if not data["numbers"]:
         lines.append("No replica has a completed analysis yet.")

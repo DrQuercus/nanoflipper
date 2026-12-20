@@ -401,7 +401,16 @@ nombre de rangs (« When using GPUs… ») ; les options de mdrun suivent mainte
 de lui-même à chaque lancement (thread-MPI ou MPI, CUDA, OpenCL ou pas de GPU), d'après les conditions lues dans les
 sources de GROMACS 2026 et reproduites par le faux `gmx` des tests ; le benchmark n'essaie plus ce qu'OpenCL ne sait
 pas faire ; `init` donne à la lane locale les cartes de la machine, et le test d'une lane dit celles qu'elle ne gère
-pas. Reste à valider au labo : l'option de `mdrun` retirée
+pas. Puis un parcours complet de l'interface dans un navigateur, sur une installation neuve faite comme celle du
+labo (`init`, lane sans options, AmberTools 25 sans `AMBERHOME`, vrais GROMACS et outils Martini) : projets, import
+d'une archive, simulation suivie, arrêtée, reprise et prolongée, les trois builders, analyse, benchmark, réplicas,
+ressources, agents, export, mode sombre, suppressions. Onze défauts corrigés : Mol* et three.js absents d'une
+installation neuve (le serveur les télécharge maintenant), 8 threads par job sur une machine de 4 cœurs, un bouton
+« Build without this protein » qui retirait la protéine, « [object Object] » dans la recette d'un build, le nom
+interne du builder, l'étiquette « killed » d'une simulation arrêtée par son propriétaire, la commande affichée par le
+benchmark (pas celle qui a tourné), une topologie AMBER stockée sans compression dans l'export, « at most 0 at a
+time » pour un quota illimité, une « moyenne entre réplicas » faite d'un seul réplica, et le compteur des simulations
+en retard d'une page. Reste à valider au labo : l'option de `mdrun` retirée
 des minimisations (`-update gpu`), qui n'a pas pu être essayée sans carte graphique. Non fait : cardiolipine, lysyl-PG et chaînes ramifiées, absents des
 champs de force installés ; CHARMM36 (construire dans CHARMM-GUI et importer).
 

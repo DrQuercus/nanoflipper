@@ -88,7 +88,8 @@ des copies : mêmes entrées, mêmes étapes, chacune dans son dossier, et lanc�
 - La page de chaque membre de la famille liste les autres (« Replicas », « Replica of »).
 - L'onglet **Replicas** les **compare** sur la dernière étape de dynamique (la production) : l'état de chacun, les
   nombres de sa dernière analyse, et en pied de tableau la **moyenne entre réplicas ± l'erreur standard** (l'écart-type
-  est dans l'infobulle). Les courbes de tous sont superposées, chaque réplica gardant sa couleur d'un graphique à
+  est dans l'infobulle), dès que deux réplicas au moins sont analysés : une seule valeur est celle d'un réplica, pas
+  une moyenne entre réplicas. Les courbes de tous sont superposées, chaque réplica gardant sa couleur d'un graphique à
   l'autre (huit courbes au plus ; au-delà, le tableau reste complet). « Analyse them all » lance l'analyse de cette
   étape pour tous ceux qui l'ont commencée. Une différence plus petite que cet écart n'est pas un effet.
 
