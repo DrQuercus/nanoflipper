@@ -694,12 +694,18 @@ def test_the_viewer_draws_a_run_with_its_topology_and_plays_its_films(page, serv
         page.click("#vw-shot")
     assert download.value.suggested_filename.startswith(f"P1-{made['uid']}-") and download.value.suggested_filename.endswith(".png")
 
-    # the films of the steps, drawn with the same topology
+    # the films of the steps, drawn with the same topology. The structure without water is asked for first and comes
+    # last (its frame held back 2.5 s): the film, asked for after it, stays on screen
     assert page.is_disabled("#vw-mode-live") and not page.is_disabled("#vw-mode-film")
+    page.evaluate("""() => { const plain = window.fetch; window.fetch = (url, ...more) => String(url).includes('/view/frame')
+      ? new Promise((done) => setTimeout(done, 2500)).then(() => plain(url, ...more)) : plain(url, ...more); }""")
     page.uncheck("#vw-water")
     page.click("#vw-mode-film")
     page.wait_for_function("window.nanoflipperScene.frameCount === 5", timeout=60000)
     viewer_idle(page)
+    page.wait_for_timeout(4000)
+    assert page.evaluate("window.nanoflipperScene.frameCount") == 5 and "Film of step10_npt" in page.text_content("#vw-badge")
+    assert page.is_hidden("#vw-busy")
     assert page.eval_on_selector_all("#vw-source option", "els => els.map(e => e.value)") == ["step2_nvt.film.xtc", "step10_npt.film.xtc"]
     assert page.input_value("#vw-source") == "step10_npt.film.xtc" and "topology grompp wrote" in page.text_content("#vw-badge")
     assert page.text_content("#vw-time") == "0 ps · frame 1 / 5"

@@ -178,18 +178,27 @@ function adoptStyles(coarseBefore) {
   renderPresets();
 }
 
-async function loadSystem(load, { keepCamera, label }) {
+// Each structure or film asked for takes a number: when the person asks for another before the first is loaded (the
+// water, then the film), only the last one asked is drawn, whichever file comes first, and only it ends the wait.
+let showTicket = 0;
+
+/** Draws a system, unless a newer one was asked for meanwhile (``ticket``): then returns false. */
+async function loadSystem(load, { keepCamera, label, ticket }) {
   const scene = state.scene;
   const camera = keepCamera ? scene.camera() : null;
   const coarseBefore = scene.structure ? scene.coarse : null;
-  await serial(async () => {
+  const drawn = await serial(async () => {
+    if (ticket !== showTicket) return false;
     await scene.load(load);
     adoptStyles(coarseBefore);
     await drawAll();
+    return true;
   });
+  if (!drawn) return false;
   say('');
   await scene.restoreCamera(camera);
   document.title = `${label} · 3D view · nanoflipper`;
+  return true;
 }
 
 /** A structure of the run folder: with the topology when they hold the same atoms, else from the file alone. */
@@ -198,6 +207,7 @@ async function showStructure(item, keepCamera) {
   const water = state.water;
   const names = state.info.names;
   const version = Math.round(item.modified);
+  const ticket = ++showTicket;
   let how = '';
   let note = null;
   busy(`Loading ${item.path}…`);
@@ -206,9 +216,11 @@ async function showStructure(item, keepCamera) {
       try {
         const [text, frame] = await Promise.all([topology(water),
           fetchData(`${viewPath}/frame?path=${enc(item.path)}&water=${water}&v=${version}`, true)]);
-        await loadSystem({ topology: text, coordinates: { data: frame, format: 'dcd' }, coarse: topo.coarse, names }, { keepCamera, label: item.path });
+        if (!await loadSystem({ topology: text, coordinates: { data: frame, format: 'dcd' }, coarse: topo.coarse, names },
+          { keepCamera, label: item.path, ticket })) return;
         how = 'topology';
       } catch (error) {
+        if (ticket !== showTicket) return;
         note = { text: 'The topology could not be used: bonds guessed from distances.', why: error.message };
       }
     } else if (topo.source) {
@@ -219,13 +231,15 @@ async function showStructure(item, keepCamera) {
     }
     if (!how) {
       const text = await fetchData(structureUrl(project, sim, item.path, water, version), false);
-      await loadSystem({ model: { data: text, format: item.path.toLowerCase().endsWith('.pdb') ? 'pdb' : 'gro' }, coarse: topo.source ? topo.coarse : null, names },
-        { keepCamera, label: item.path });
+      if (!await loadSystem({ model: { data: text, format: item.path.toLowerCase().endsWith('.pdb') ? 'pdb' : 'gro' }, coarse: topo.source ? topo.coarse : null, names },
+        { keepCamera, label: item.path, ticket })) return;
     }
     state.shown = { key: `structure:${item.path}:${water}`, modified: item.modified, item };
     renderBadge(item.label, how, note);
+  } catch (error) {
+    if (ticket === showTicket) throw error;     // the failure of what was asked before is no longer news
   } finally {
-    busy('');
+    if (ticket === showTicket) busy('');
   }
 }
 
@@ -233,6 +247,7 @@ async function showStructure(item, keepCamera) {
 async function showFilm(film, { keepCamera, frame = 0 }) {
   const topo = state.info.topology;
   const names = state.info.names;
+  const ticket = ++showTicket;
   let how = '';
   let note = null;
   busy(`Loading the film (${(film.size / 1e6).toFixed(film.size > 1e7 ? 0 : 1)} MB)…`);
@@ -240,13 +255,14 @@ async function showFilm(film, { keepCamera, frame = 0 }) {
     const data = await fetchData(`${fileUrl(project, sim, film.path)}&v=${Math.round(film.modified)}`, true);
     const coordinates = { data, format: 'xtc' };
     if (topo.source && film.atoms === topo.dry_atoms) {
-      await loadSystem({ topology: await topology(false), coordinates, coarse: topo.coarse, names }, { keepCamera, label: film.path });
+      if (!await loadSystem({ topology: await topology(false), coordinates, coarse: topo.coarse, names }, { keepCamera, label: film.path, ticket })) return;
       how = 'topology';
     } else if (film.model) {
       if (topo.source) note = { text: 'Not the atoms of the topology: bonds guessed from distances.', why: `The film holds ${fmtAtoms(film.atoms)}, the topology ${fmtAtoms(topo.dry_atoms)} without water; read with ${film.model}.` };
       else note = { text: 'No topology: bonds guessed from distances, no partial charges.', why: `${topo.note || 'No topology found in the run folder'}. Read with ${film.model}.` };
       const text = await fetchData(structureUrl(project, sim, film.model, false, Math.round(film.modified)), false);
-      await loadSystem({ model: { data: text, format: 'gro' }, coordinates, coarse: topo.source ? topo.coarse : null, names }, { keepCamera, label: film.path });
+      if (!await loadSystem({ model: { data: text, format: 'gro' }, coordinates, coarse: topo.source ? topo.coarse : null, names },
+        { keepCamera, label: film.path, ticket })) return;
     } else {
       throw new Error('Neither a topology nor a structure of the system to read this film with.');
     }
@@ -255,8 +271,10 @@ async function showFilm(film, { keepCamera, frame = 0 }) {
     await serial(() => state.scene.setFrame(frame < 0 ? last : Math.min(frame, last)));
     updatePlayer();
     renderBadge(film.kind === 'live' ? `${film.step}: as it runs` : `Film of ${film.step || 'the trajectory'}`, how, note);
+  } catch (error) {
+    if (ticket === showTicket) throw error;
   } finally {
-    busy('');
+    if (ticket === showTicket) busy('');
   }
 }
 
@@ -294,6 +312,8 @@ async function showCurrent(keepCamera = false) {
 }
 
 async function clearScene(text) {
+  showTicket += 1;       // what was being loaded is no longer wanted
+  busy('');
   await serial(async () => { await state.scene.plugin.clear(); state.scene.clearState(); });
   state.shown = null;
   renderComponents();
