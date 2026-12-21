@@ -12,17 +12,85 @@
   <header class="vw-top">
     <a id="vw-home" href="./" title="Back to the simulation"><img src="favicon.svg" alt="" width="22" height="22"><span>nanoflipper</span></a>
     <span class="vw-title" id="vw-title"></span>
+    <nav class="vw-modes" role="tablist" aria-label="What to show">
+      <button type="button" role="tab" id="vw-mode-structure" data-mode="structure" aria-selected="true"
+        title="A structure of the run: the end of a step, the last checkpoint, the starting structure">Structure</button>
+      <button type="button" role="tab" id="vw-mode-film" data-mode="film" aria-selected="false"
+        title="The film of a step: its trajectory without water, molecules made whole">Film</button>
+      <button type="button" role="tab" id="vw-mode-live" data-mode="live" aria-selected="false"
+        title="The step that runs, one frame per checkpoint, brought up to date by itself">Live</button>
+    </nav>
     <span class="grow"></span>
-    <label class="vw-check small"><input type="checkbox" id="vw-water"> Water</label>
-    <button class="btn small" id="vw-side" type="button" title="Look from the side, the z axis up">Side</button>
-    <button class="btn small" id="vw-top" type="button" title="Look down the z axis">Top</button>
-    <label for="vw-file" class="small">Structure</label>
-    <select id="vw-file"></select>
+    <div class="vw-tools" role="toolbar" aria-label="View">
+      <button class="vw-tool" id="vw-side" type="button" title="Look from the side, the z axis up (S)">Side</button>
+      <button class="vw-tool" id="vw-topview" type="button" title="Look down the z axis (T)">Top</button>
+      <button class="vw-tool" id="vw-reset" type="button" title="Frame the whole system again (R)">Reset</button>
+      <button class="vw-tool" id="vw-shot" type="button" title="Save the view as a PNG image, twice the size of the screen">Image</button>
+      <button class="vw-tool" id="vw-full" type="button" title="Full screen (F)">Full screen</button>
+      <button class="vw-tool" id="vw-panel-toggle" type="button" aria-controls="vw-panel" aria-expanded="true" title="Show or hide the settings (P)">Settings</button>
+    </div>
   </header>
-  <main class="vw-stage">
-    <div id="vw-canvas" class="vw-canvas"></div>
-    <div class="vw-msg" id="vw-msg" role="status">Loading the viewer…</div>
-  </main>
+  <div class="vw-body">
+    <main class="vw-stage" id="vw-stage">
+      <div id="vw-canvas" class="vw-canvas"></div>
+      <div class="vw-badge" id="vw-badge" hidden></div>
+      <div class="vw-hover" id="vw-hover" hidden></div>
+      <div class="vw-legend" id="vw-legend" hidden></div>
+      <div class="vw-player" id="vw-player" hidden>
+        <button type="button" class="vw-play" id="vw-play" title="Play or pause (space)" aria-label="Play">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="vw-play-icon" d="M8 5.5v13l11-6.5z"/></svg>
+        </button>
+        <button type="button" class="vw-step" id="vw-prev" title="Previous frame (←)" aria-label="Previous frame">‹</button>
+        <input type="range" id="vw-slider" min="0" max="0" value="0" step="1" aria-label="Frame">
+        <button type="button" class="vw-step" id="vw-next" title="Next frame (→)" aria-label="Next frame">›</button>
+        <span class="vw-time" id="vw-time"></span>
+        <label class="vw-speed" title="Frames shown each second, at most: a large system takes longer to draw">
+          <select id="vw-fps">
+            <option value="2">2 frames/s</option>
+            <option value="5">5 frames/s</option>
+            <option value="10" selected>10 frames/s</option>
+            <option value="20">20 frames/s</option>
+            <option value="30">30 frames/s</option>
+          </select>
+        </label>
+        <label class="vw-loop" title="Start again from the first frame at the end"><input type="checkbox" id="vw-loop" checked> Loop</label>
+      </div>
+      <div class="vw-msg" id="vw-msg" role="status">Loading the viewer…</div>
+      <div class="vw-busy" id="vw-busy" hidden><span class="vw-spinner"></span><span id="vw-busy-text">Loading…</span></div>
+    </main>
+    <aside class="vw-panel" id="vw-panel" aria-label="Settings of the view">
+      <section class="vw-section">
+        <h3 id="vw-source-title">Structure</h3>
+        <select id="vw-source" aria-labelledby="vw-source-title"></select>
+        <div class="vw-meta" id="vw-meta"></div>
+        <label class="vw-switch" id="vw-water-row"><input type="checkbox" id="vw-water"> <span>Water</span>
+          <small>Most of the atoms of a solvated system: shown only when asked for</small></label>
+        <div class="vw-live" id="vw-live" hidden></div>
+      </section>
+      <section class="vw-section">
+        <h3>Look</h3>
+        <div class="vw-presets" id="vw-presets"></div>
+      </section>
+      <section class="vw-section">
+        <h3>Molecules</h3>
+        <div class="vw-components" id="vw-components"></div>
+      </section>
+      <section class="vw-section">
+        <h3>Scene</h3>
+        <div class="vw-row"><span>Background</span>
+          <div class="vw-seg" id="vw-background" role="radiogroup" aria-label="Background">
+            <button type="button" role="radio" data-value="auto" title="That of the interface, light or dark">Auto</button>
+            <button type="button" role="radio" data-value="white">White</button>
+            <button type="button" role="radio" data-value="black">Black</button>
+          </div>
+        </div>
+        <label class="vw-switch"><input type="checkbox" id="vw-outline"> <span>Outlines</span></label>
+        <label class="vw-switch"><input type="checkbox" id="vw-shadows"> <span>Shadows</span>
+          <small>Ambient occlusion: the molecules darken each other where they pack; slower on a large system</small></label>
+      </section>
+      <p class="vw-help">Drag to turn, right-drag or Ctrl-drag to move, scroll to zoom. Click an atom to centre on its residue; click the background to go back.</p>
+    </aside>
+  </div>
   <script type="module" src="js/viewer.js"></script>
 </body>
 </html>

@@ -517,7 +517,7 @@ stage_index() {{
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
   cp ./*.itp ../system/ 2>/dev/null || true
-  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
+  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp -pp ../work/topol.processed.top){check_fast}
 }}
 """
 
@@ -773,7 +773,7 @@ stage_index() {{
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
   cp ./*.itp ../system/
-  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp)
+  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp -pp ../work/topol.processed.top)
 }}
 """
 
@@ -1435,7 +1435,7 @@ stage_convert() {{
 }}
 stage_check() {{
   cp system.gro topol.top index.ndx ../system/
-  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp){check_fast}
+  (cd ../system && nf_gmx grompp -f step1_minimization.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/check.tpr -po ../work/check.mdp -pp ../work/topol.processed.top){check_fast}
   # can a minimization start from this system? Its forces are computed once: an infinite one means atoms on top of each other
   (cd ../system && nf_gmx grompp -f ../probe.mdp -c system.gro -r system.gro -p topol.top -n index.ndx -o ../work/probe.tpr -po ../work/probe.out.mdp)
   nf_gmx mdrun -s probe.tpr -deffnm probe -nb cpu      # on the CPU: a build takes no GPU, and needs none for this

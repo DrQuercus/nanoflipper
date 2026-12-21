@@ -514,6 +514,26 @@ def create_app(config: Config | None = None, start_scheduler: bool = True) -> Fa
             text = gmxfiles.without_water(text, suffix)
         return Response(text, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "private, max-age=3600"})
 
+    @app.get("/api/projects/{puid}/simulations/{suid}/view")
+    def simulation_view(request: Request, puid: str, suid: str) -> dict[str, Any]:
+        """What the 3D view can show: structures, films of the steps, live film, topology (bonds and charges)."""
+        project_for(request, puid)
+        return manager.view_info(puid, suid)
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/view/topology")
+    def simulation_view_topology(request: Request, puid: str, suid: str, water: bool = True) -> Response:
+        """The topology of the system reduced to its molecules, atoms and bonds, in the GROMACS format Mol* reads."""
+        project_for(request, puid)
+        return Response(manager.view_topology(puid, suid, water), media_type="text/plain; charset=utf-8",
+                        headers={"Cache-Control": "private, max-age=60"})
+
+    @app.get("/api/projects/{puid}/simulations/{suid}/view/frame")
+    def simulation_view_frame(request: Request, puid: str, suid: str, path: str, water: bool = True) -> Response:
+        """A .gro file of the run as one frame of a DCD file, to read beside the topology."""
+        project_for(request, puid)
+        return Response(manager.view_frame(puid, suid, path, water), media_type="application/octet-stream",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
     @app.get("/api/projects/{puid}/simulations/{suid}/energies")
     def simulation_energies(request: Request, puid: str, suid: str, step: str, terms: str = "") -> dict[str, Any]:
         """Energy terms of a step over time (``terms``: names separated by commas; all of them when empty)."""

@@ -60,8 +60,65 @@ La page d'une simulation montre :
 - **Log** : la sortie de grompp et de mdrun ;
 - **Files** : les fichiers du dossier, à ouvrir ou télécharger un par un, ou tous ensemble en un zip (sans les
   trajectoires par défaut) ;
-- **3D view** : la dernière structure. Pendant une étape, c'est le dernier point de reprise écrit par mdrun (toutes
-  les 5 minutes). L'eau est masquée par défaut ; « Side » et « Top » orientent la vue.
+- **3D view** : le système en 3D, ses structures, les films de ses étapes et le direct (voir [La vue 3D](#la-vue-3d)).
+
+## La vue 3D
+
+L'onglet **3D view** d'une simulation montre le système avec Mol\* ; le bouton plein écran ou « Open in a new tab »
+l'ouvre seul dans la page. En haut, trois modes :
+
+- **Structure** : les structures du dossier (de départ, construite, fin de chaque étape, dernier point de reprise de
+  l'étape en cours). « Latest » suit la simulation : la vue se recharge quand un nouveau point de reprise est écrit
+  (vérifié toutes les 20 s).
+- **Film** : le film de chaque étape terminée, fait par le job à la fin de l'étape. Il est sans l'eau, les
+  molécules entières, centré sur les phosphates des lipides (une bicouche reste d'un seul tenant), sinon sur la
+  protéine. Il garde 300 images au plus, prises à intervalles réguliers dans la trajectoire ; pour un gros système,
+  moins, pour tenir dans la mémoire du navigateur (6 millions de positions au plus, environ 72 Mo), et 25 au moins.
+  Lecture, image par image, vitesse (2 à 30 images par seconde), boucle ; le temps simulé de chaque image est affiché.
+- **Live** (semi-direct) : pendant une étape, le job ajoute une image à un film « live » à chaque point de reprise
+  de mdrun (toutes les 5 minutes) ; la vue le relit toutes les 30 s et se place sur la dernière image. Au-delà de 300
+  images, une sur deux est gardée. Ce film disparaît quand celui de l'étape est fait.
+
+**Avec la topologie.** À sa première étape, le job demande à grompp la topologie complète, tous les includes en place
+(`topol.processed.top`). La vue en tire les vraies liaisons, les charges partielles et les types de billes Martini.
+À défaut, elle lit `topol.top` et ses includes s'ils sont dans le dossier (une archive CHARMM-GUI les y met ; les
+fichiers du champ de force installé avec GROMACS ne sont pas sur le serveur). Sans topologie, Mol\* devine les
+liaisons d'après les distances et il n'y a pas de charges : le bandeau en haut à gauche le dit. Une simulation lancée
+avant cette version n'a ni topologie complète ni films ; ses structures restent visibles.
+
+**Les molécules** sont rangées par sorte : protéine, acides nucléiques, lipides, stérols, autres molécules (ligands,
+sucres, cofacteurs), ions, eau (masquée par défaut, case « Water »). Chaque carte a son œil (montrer, cacher), sa
+représentation, sa couleur et son opacité :
+
+| Représentation | |
+|---|---|
+| Cartoon, Backbone | protéines et acides nucléiques, y compris le squelette Martini (billes BB) |
+| Sticks, Ball and stick, Spheres, Lines, Points | atomes ; Spheres = rayons de van der Waals |
+| Beads and bonds, Beads | Martini : billes à leur taille (R, S, T : 0,235, 0,205 et 0,17 nm, la moitié du σ de Lennard-Jones de chaque taille, Souza et al. 2021, [doi:10.1038/s41592-021-01098-3](https://doi.org/10.1038/s41592-021-01098-3) ; une convention de dessin, pas un volume) |
+| Molecular surface, Smooth surface | surface moléculaire (exclue du solvant, sonde de 1,4 Å) ; surface gaussienne, plus rapide à calculer |
+
+| Couleur | |
+|---|---|
+| Element | carbones d'une couleur propre à chaque sorte de molécule |
+| Ion | les ions par leur nom de résidu (Na+, CLA… que Mol\* lit mal comme azote ou carbone) |
+| Secondary structure, Chain, Rainbow, Residue name | |
+| Hydrophobicity | ΔG de transfert de l'eau à l'interface d'une bicouche de POPC, échelle de Wimley et White ([doi:10.1038/nsb1096-842](https://doi.org/10.1038/nsb1096-842)), de −1,85 (Trp) à +2,02 kcal/mol (Glu⁻) |
+| Hydrophobicity (octanol) | ΔG de transfert de l'eau à l'octanol, Wimley, Creamer et White ([doi:10.1021/bi9600153](https://doi.org/10.1021/bi9600153)), de −2,09 à +3,64 kcal/mol |
+| Charge of residues | d'après le nom du résidu, qui dit l'état de protonation choisi (AMBER, CHARMM, GROMOS, OPLS-AA) : Arg, Lys, His doublement protonée positifs ; Asp, Glu, Cys déprotonée (CYM) négatifs ; formes neutres (ASH, GLH, LYN, HID…) neutres ; HIS seul ne dit pas sa forme |
+| Partial charges | la charge de chaque atome dans la topologie (le champ de force), de −1 à +1 e, au-delà couleur pleine |
+| Martini bead type | la classe de chaque bille Martini 3 (Q, P, N, C, X, W, D), les Q par le signe de leur charge |
+| Illustration, Uniform | une couleur plate, au choix |
+
+Une légende, repliable, dit ce que chaque couleur montre et d'où vient l'échelle.
+
+**Les styles prêts à l'emploi** (« Look ») : vue d'ensemble, surface hydrophobe de la protéine (la membrane en
+transparence), charges, membrane compacte (lipides en sphères), tous les atomes, illustration (sphères, contours et
+ombres). La scène : fond (auto, blanc, noir), contours, ombres.
+
+**Outils** : Side et Top orientent la vue, Reset recadre, l'appareil photo enregistre une image PNG deux fois plus
+fine que l'écran, plein écran, panneau. Clavier : espace (lecture), ← → (image), S, T, R, F (plein écran), P
+(panneau). Le survol d'un atome donne son résidu, son numéro (pour les lipides, les ions et l'eau, son rang dans le
+système, `#12`, la topologie les numérotant molécule par molécule), l'atome, le type de bille et la charge.
 
 ## Arrêter, reprendre, prolonger
 
@@ -110,7 +167,7 @@ L'onglet **Results** de l'analyse donne, selon ce que le système contient :
 | Aire par phospholipide | l'aire de la boîte divisée par les phospholipides d'un feuillet : une protéine ou du cholestérol dans la bicouche sont comptés avec eux |
 
 Chaque nombre est donné sur l'ensemble et sur la seconde moitié de la trajectoire. L'onglet **Film** rejoue la
-trajectoire dans le navigateur, sans l'eau, molécules entières et centrées (250 images au plus). Les fichiers
+trajectoire dans la vue 3D, sans l'eau, molécules entières et centrées (250 images au plus). Les fichiers
 (`results/*.xvg`, `film.xtc`) se téléchargent depuis l'onglet Files.
 
 ## Aller plus vite

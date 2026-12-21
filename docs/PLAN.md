@@ -6,7 +6,7 @@
 > externe (Elsa en premier).
 >
 > Statut : plan d'origine (version 2 du 18/12/2026), conservé pour ses choix de conception. **Les phases 0 à 5
-> sont réalisées dans la version 1.0.0rc5, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
+> sont réalisées dans la version 1.0.0rc6, la phase 6 aussi et l'essentiel de la phase 7** : l'état est en §11, l'usage dans le [guide](GUIDE.md), la validation sur
 > les serveurs dans la [mise en service](MISE-EN-SERVICE.md).
 ---
 
@@ -320,7 +320,8 @@ requêtes qui modifient quelque chose, pas sur un `GET`. Rien à changer dans Cr
   membrane, RMSD ; plus tard paramètres d'ordre des chaînes.
 - **3D en direct** : dernière frame extraite toutes les N minutes et affichée dans Mol\* ; lecture d'une trajectoire
   allégée (sans eau, ~1 frame/ns) pendant que le run tourne. Le stockage étant partagé, le serveur lit les fichiers
-  directement.
+  directement. Fait (version 1.0.0rc6) : film de chaque étape (300 images au plus) et film semi-direct, une image par
+  point de reprise ; voir la refonte du visualisateur en §11.
 - **Alertes** : job en échec, avertissements LINCS, NaN, dérive de température, boîte qui s'effondre → bandeau,
   notification et réponse claire à l'IA.
 - **Téléchargement** : la recette, les entrées, les sorties, et un script pour tout relancer à la main sans l'app.
@@ -356,7 +357,7 @@ quoi corriger) et ses conventions de noms.
 
 ## 11. Feuille de route
 
-### État à la version 1.0.0rc5
+### État à la version 1.0.0rc6
 
 | Phase | Contenu | État |
 |---|---|---|
@@ -368,6 +369,23 @@ quoi corriger) et ses conventions de noms.
 | 5 | Builder natif Martini (martinize2, insane), assistant avec aperçu | fait, vérifié avec les vrais outils ; plus un builder de protéine soluble tout-atome |
 | 6 | Builder natif tout-atome | fait : éditeur de scène 3D (protéines et petites molécules placées librement, bicouche, eau, ions) construit par AmberTools (packmol-memgen, tleap) et converti pour GROMACS ; vérifié avec les vrais outils. Champs de force AMBER seulement (CHARMM36 par CHARMM-GUI) ; petites molécules en GAFF2 (antechamber, charges AM1-BCC), états de protonation par pKa (PROPKA), coiffes ACE/NME |
 | 7 | Analyses à la demande, figures, export complet d'un projet | fait : analyses (RMSD, RMSF, rayon de giration, densité, épaisseur, aire par lipide, film de la trajectoire), réplicas et leur comparaison (moyenne ± erreur standard), notifications, figures exportables en SVG, export complet d'un projet en zip avec sa description |
+
+**Refonte du visualisateur 3D (21/12/2026, version 1.0.0rc6).** À la demande : une vue plus simple à prendre en
+main, d'autres représentations (bâtons, surfaces, rubans, hydrophobicité, charges), la lecture des films des
+simulations et un mode direct. Fait : une page en trois modes (structure, film, direct) avec un panneau par sorte de
+molécule (protéine, acides nucléiques, lipides, stérols, autres, ions, eau), chacune avec sa représentation (dont les
+billes Martini à leur taille), sa couleur et son opacité ; six styles prêts à l'emploi ; une légende qui donne l'échelle
+et sa source (Wimley–White pour l'hydrophobicité, Martini 3 pour les billes) ; image PNG, plein écran, raccourcis
+clavier, survol qui nomme l'atome, sa bille et sa charge. Les liaisons et les charges partielles viennent de la
+topologie que grompp écrit en entier à la première étape (`-pp`), réduite par le serveur au format que Mol\* lit ; à
+défaut, de `topol.top` et de ses includes du dossier. Le job fait le film de chaque étape à sa fin (sans l'eau,
+molécules entières, centré sur les phosphates) et, pendant l'étape, ajoute une image au film direct à chaque point de
+reprise. Vérifié dans un navigateur sur des films faits par GROMACS 2026.3 : une protéine dans une bicouche Martini, un
+peptide dans une bicouche tout-atome (26 211 atomes). Deux défauts trouvés en chemin et corrigés : un film centré sur un peptide
+coupait la bicouche en deux (le centrage se fait d'abord sur les lipides) ; et le lecteur de topologie de Mol\*
+fusionnait deux molécules voisines d'un seul résidu quand elles portaient le même numéro (un ion après un ion) : le
+serveur renumérote ces molécules, les protéines gardent leurs numéros. Les simulations lancées avant cette version
+n'ont pas de films ; leurs structures restent visibles.
 
 **Refonte des builders (19/12/2026, version 1.0.0rc5).** À la demande : un éditeur plus intuitif et plus de
 réglages, « avec toute la précision qu'un outil scientifique demande ». Fait : un build qui ne peut pas tourner dit

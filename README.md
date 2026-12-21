@@ -3,7 +3,7 @@
 Dynamique moléculaire dans le navigateur, sur les machines Slurm du labo : construire un système, lancer et suivre
 des simulations GROMACS, voir les machines et leurs GPU, et piloter le tout depuis une IA par MCP.
 
-Version **1.0.0rc5** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
+Version **1.0.0rc6** : tout est développé et testé hors du labo ; elle devient 1.0.0 une fois validée sur les
 serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 
 - [Guide d'utilisation](docs/GUIDE.md)
@@ -18,7 +18,7 @@ serveurs avec la [check-list de mise en service](docs/MISE-EN-SERVICE.md).
 | **Importer** | Une archive CHARMM-GUI déposée dans le navigateur, ou un dossier du serveur : structure, topologie, index et étapes sont reconnus. |
 | **Lancer** | Une lane par machine, par `ssh` puis `sbatch`, avec les logiciels du registre du labo. Placement automatique sur la machine qui a de la place, quota par personne. |
 | **Durer** | Les longues simulations se découpent en jobs sous la limite de temps et s'enchaînent seules. Arrêt propre, reprise au point de contrôle, prolongation. |
-| **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal ; dernière image en 3D pendant le calcul. |
+| **Suivre** | Avancement, ns/jour, temps restant ; courbes de température, pression, énergie, densité, boîte ; journal. Une **vue 3D** avec un panneau par sorte de molécule : rubans, bâtons, sphères, surfaces, billes Martini à leur taille ; couleurs par hydrophobicité (Wimley–White), charge des résidus, charges partielles du champ de force, type de bille Martini, avec leur légende ; le **film** de chaque étape et un mode **direct** qui ajoute une image à chaque point de reprise ; image PNG. |
 | **Analyser** | Un bouton lance l'analyse d'une trajectoire comme un job : RMSD (protéine, ligands), fluctuation par résidu, rayon de giration, densité à travers la bicouche et son épaisseur, aire par lipide, et un **film** de la trajectoire lu dans le navigateur. |
 | **Répéter** | Des **réplicas** d'une simulation en un clic : mêmes entrées, vitesses de départ tirées indépendamment (les graines fixées dans les `.mdp` sont libérées). Un onglet les **compare** : courbes superposées, moyenne et erreur standard de chaque grandeur entre réplicas. |
 | **Aller plus vite** | Un **benchmark** mesure sur la machine les réglages de `mdrun` (ce qui va sur le GPU, threads, plusieurs simulations par carte) et garde le meilleur. Un **pas de 4 fs** (masses des hydrogènes réparties) double presque le temps simulé par jour. Une boîte en **octaèdre tronqué** enlève un quart de l'eau des systèmes solubles. Les lanes peuvent **partager une carte** entre plusieurs jobs. |

@@ -23,10 +23,16 @@ from pathlib import Path
 from typing import Any
 
 from nanoflipper.config import LaneConfig, time_to_seconds
+from nanoflipper.gmxfiles import WATER_NAMES, mdp_value
+from nanoflipper.viewdata import PROCESSED
 
 SCRIPT, EVENTS, LOG = "job.sh", "events.tsv", "job.log"
 PREVIEW_SECONDS = 60        # how often the job looks for a newer checkpoint to show
 CHECKPOINT_MINUTES = 5      # mdrun -cpt
+FILM_FRAMES = 300           # at most, in the film of a step for the 3D view
+FILM_MIN_FRAMES = 25        # at least, however large the system
+FILM_VALUES = 6_000_000     # positions at most (atoms × frames): about 72 MB in the memory of the browser
+LIVE_FRAMES = 300           # in the live film of a running step: past this, one frame out of two is kept
 MIN_SLICE_SECONDS = 60      # a step is not started in a job that has less than this left
 GMX_REMEDY = ("GROMACS must be in the PATH of the jobs of this lane: start nanoflipper where it is, or give the lane a 'setup' "
               "line that makes it available, a 'registry' entry, or the full path of the command as 'gmx'")
@@ -266,8 +272,74 @@ nf_preview() {
       if echo 0 | %(gmx)s trjconv -f "$name.cpt" -s "$name.tpr" -o "$name.preview.tmp.gro" -pbc mol -ur compact -novel >/dev/null 2>&1; then
         mv -f "$name.preview.tmp.gro" "$name.preview.gro" || true
       fi
+      nf_live "$name" || true
     fi
   done
+}
+
+# The films of the 3D view show the system without its water ("View"), molecules whole, one group in the middle of
+# the box ("Centre": the phosphates of the lipids, so that a bilayer stays whole across the box, else the protein,
+# else all of View). The groups are chosen from the run file of the step, once per step. Nothing here can stop
+# the job.
+nf_view_group() {
+  rm -f view.one.ndx
+  %(gmx)s select -s "$1.tpr" -on view.one.ndx -select "$2" > /dev/null 2>&1 || return 1
+  cat view.one.ndx >> view.tmp.ndx && rm -f view.one.ndx
+}
+nf_view_index() {
+  if [ -s view.ndx ] && [ view.ndx -nt "$1.tpr" ]; then return 0; fi
+  rm -f view.tmp.ndx
+  nf_view_group "$1" %(view_select)s || return 1
+  nf_view_group "$1" %(centre_lipids)s || nf_view_group "$1" %(centre_protein)s || nf_view_group "$1" %(centre_all)s || return 1
+  mv -f view.tmp.ndx view.ndx
+}
+# The live film of a running step: each new checkpoint adds a frame to NAME.live.xtc; past %(live_frames)d
+# frames, one out of two is kept.
+nf_live() {
+  local name=$1 count=0
+  [ -s view.ndx ] || return 0
+  rm -f "$name.live.frame.xtc" "$name.live.tmp.xtc"
+  printf 'Centre\nView\n' | %(gmx)s trjconv -f "$name.cpt" -s "$name.tpr" -n view.ndx -o "$name.live.frame.xtc" -pbc mol -ur compact -center > /dev/null 2>&1 || return 0
+  if [ -f "$name.live.xtc" ]; then
+    %(gmx)s trjcat -f "$name.live.xtc" "$name.live.frame.xtc" -o "$name.live.tmp.xtc" -cat > /dev/null 2>&1 || return 0
+    mv -f "$name.live.tmp.xtc" "$name.live.xtc" || return 0
+    rm -f "$name.live.frame.xtc"
+  else
+    mv -f "$name.live.frame.xtc" "$name.live.xtc" || return 0
+  fi
+  if [ -f "$name.live.count" ]; then read -r count < "$name.live.count" || count=0; fi
+  count=$(( count + 1 ))
+  if [ "$count" -ge %(live_frames)d ] && %(gmx)s trjconv -f "$name.live.xtc" -o "$name.live.tmp.xtc" -skip 2 < /dev/null > /dev/null 2>&1; then
+    mv -f "$name.live.tmp.xtc" "$name.live.xtc" || return 0
+    count=$(( (count + 1) / 2 ))
+  fi
+  echo "$count" > "$name.live.count"
+}
+# nf_film NAME FRAMES: the film of a finished step, from its trajectory of FRAMES frames: one frame out of
+# several, for the film to hold at most %(film_frames)d frames and %(film_values)d positions (what a browser keeps in
+# memory), and %(film_min)d frames at least. Once made, the live film of the step goes.
+nf_film() {
+  local name=$1 frames=${2:-0} atoms=0 wanted=%(film_frames)d skip=1
+  if [ ! -f "$name.xtc" ] || [ -f "$name.film.xtc" ]; then return 0; fi
+  if ! nf_view_index "$name"; then
+    nf_warn "No film of $name for the 3D view: the atoms to show could not be chosen (gmx select)"
+    return 0
+  fi
+  awk '/^\[/ { on = ($2 == "View"); next } on { n += NF } END { print n + 0 }' view.ndx > view.atoms || return 0
+  read -r atoms < view.atoms || atoms=0
+  rm -f view.atoms
+  if [ "$atoms" -gt 0 ] && [ $(( %(film_values)d / atoms )) -lt "$wanted" ]; then wanted=$(( %(film_values)d / atoms )); fi
+  if [ "$wanted" -lt %(film_min)d ]; then wanted=%(film_min)d; fi
+  if [ "$frames" -gt "$wanted" ]; then skip=$(( (frames + wanted - 1) / wanted )); fi
+  rm -f "$name.film.tmp.xtc"
+  if printf 'Centre\nView\n' | nf_gmx trjconv -s "$name.tpr" -f "$name.xtc" -n view.ndx -o "$name.film.tmp.xtc" -pbc mol -ur compact -center -skip "$skip" > "$name.film.log" 2>&1 \
+      && mv -f "$name.film.tmp.xtc" "$name.film.xtc"; then
+    rm -f "$name.live.xtc" "$name.live.count" "$name.film.log"
+    echo "== film of $name for the 3D view: one frame out of $skip of its trajectory"
+  else
+    rm -f "$name.film.tmp.xtc"
+    nf_warn "No film of $name for the 3D view: gmx trjconv failed (its messages are in $name.film.log)"
+  fi
 }
 
 # nf_step NAME MDP STRUCTURE [CHECKPOINT]: grompp then mdrun, skipped when NAME.gro exists, continued from NAME.cpt
@@ -284,6 +356,7 @@ nf_step() {
   fi
   if [ -f "$name.gro" ]; then
     nf_event step skipped "$name"
+    nf_film "$name" "${NF_FILM_FRAMES:-0}"     # a step done before the films were made has its film now
     return 0
   fi
   nf_event step running "$name"
@@ -292,8 +365,11 @@ nf_step() {
     local args=(-f "$mdp" -c "$conf" -r "$NF_REF" -p "$NF_TOP" -o "$name.tpr" -po "$name.mdout.mdp" -maxwarn "$NF_MAXWARN")
     if [ -n "$NF_NDX" ]; then args+=(-n "$NF_NDX"); fi
     if [ -n "$cpt" ] && [ -f "$cpt" ]; then args+=(-t "$cpt"); fi
+    # the topology as grompp reads it, every include in place: what the 3D view draws bonds and charges from
+    if [ "$NF_TOP" -nt %(processed)s ]; then args+=(-pp %(processed)s); fi
     nf_gmx grompp "${args[@]}"
   fi
+  nf_view_index "$name" || true
   local maxh=()
   if [ "$NF_LIMIT" -gt 0 ]; then
     # mdrun stops by itself before the time limit of the job, with a checkpoint: the simulation continues in a new job
@@ -333,6 +409,7 @@ nf_step() {
   if [ -f "$name.gro" ]; then
     rm -f "$name.preview.gro"
     nf_event step completed "$name"
+    nf_film "$name" "${NF_FILM_FRAMES:-0}"
   else
     nf_event step incomplete "$name"
     echo "== step $name stopped before its end: it continues from $name.cpt in the next job"
@@ -495,6 +572,27 @@ def adapt_lines(mdrun_flags: str, cpu_update_flags: str) -> str:
     return "\n".join(lines)
 
 
+def film_frames(step: dict[str, Any], run_dir: Path) -> int:
+    """How many frames the trajectory of a step will hold (nsteps / nstxout-compressed, and the first one): 0 when it
+    writes none."""
+    try:
+        every = int(float(mdp_value((run_dir / step["mdp"]).read_text(errors="replace"), ("nstxout-compressed", "nstxtcout")) or 0))
+    except (OSError, ValueError, KeyError):
+        return 0
+    nsteps = int(step.get("nsteps") or 0)
+    return nsteps // every + 1 if every > 0 and nsteps > 0 else 0
+
+
+def view_selections() -> dict[str, str]:
+    """The selections of gmx select that make the groups of the films (quoted for the shell)."""
+    from nanoflipper.analysis import AMINO_ACIDS, PHOSPHATES
+
+    water = " ".join(sorted(WATER_NAMES))
+    return {"view_select": shlex.quote(f'"View" not resname {water}'), "centre_protein": shlex.quote(f'"Centre" resname {AMINO_ACIDS}'),
+            "centre_lipids": shlex.quote(f'"Centre" name {PHOSPHATES} and not resname {AMINO_ACIDS}'),
+            "centre_all": shlex.quote(f'"Centre" not resname {water}')}
+
+
 def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict[str, Any], registry_lines: str = "") -> str:
     """The bash script that runs the steps of ``sim`` in ``run_dir`` on ``lane``."""
     spec = sim["spec"]
@@ -512,6 +610,9 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
             call = f"NF_MAXWARN={int(step['maxwarn'])} {call}"      # the warnings this step is known to raise, for it alone
         if not gpu_can_integrate(step, run_dir):
             call = f"NF_CPU_UPDATE=1 {call}"        # GROMACS would refuse -update gpu for this step: it runs without it
+        frames = film_frames(step, run_dir)
+        if frames:
+            call = f"NF_FILM_FRAMES={frames} {call}"  # how many frames its trajectory will hold, for its film to keep some
         calls.append(call)
         previous = f"{step['name']}.gro"
         previous_cpt = f"{step['name']}.cpt" if step.get("kind") == "md" else ""
@@ -535,6 +636,8 @@ def render(sim: dict[str, Any], run_dir: Path, lane: LaneConfig, resources: dict
         "gmx": lane.gmx, "mdrun_flags": mdrun_flags, "cpu_update_flags": cpu_update_flags, "threads": threads,
         "adapt": adapt_lines(mdrun_flags, cpu_update_flags),
         "preview_seconds": PREVIEW_SECONDS, "limit": limit, "margin": margin, "min_slice": MIN_SLICE_SECONDS,
+        "processed": PROCESSED, "live_frames": LIVE_FRAMES, "film_frames": FILM_FRAMES, "film_values": FILM_VALUES,
+        "film_min": FILM_MIN_FRAMES, **view_selections(),
         "structure": q(spec["structure"]), "topology": q(spec["topology"]), "index": q(spec.get("index") or ""),
         "maxwarn": int(spec.get("maxwarn", 0)), "incomplete": EXIT_INCOMPLETE, "steps": "\n".join(calls),
         "needs": need_lines([(lane.gmx, "GROMACS", GMX_REMEDY)]) or ":",

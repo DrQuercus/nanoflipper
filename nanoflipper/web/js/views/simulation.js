@@ -7,7 +7,7 @@ import { simulationActions } from './project.js';
 import { newSimulationDialog } from './new-simulation.js';
 
 const ACTIVE = ['queued', 'launched', 'running'];
-const STRUCTURES = /\.(gro|pdb)$/i;
+const STRUCTURES = /(\.(gro|pdb)|\.film\.xtc|\.live\.xtc|^results\/film\.xtc)$/i;   // what the 3D view opens: structures and films
 const STEP_STATES = { pending: 'waiting', running: 'running', completed: 'done', incomplete: 'interrupted', failed: 'failed' };
 // The curves shown first, when the step wrote them. The three sides of the box share one chart (same unit).
 const CHARTS = [
@@ -107,17 +107,22 @@ export async function mount(ctx, puid, suid) {
       // the film the analysis made of the trajectory, once it is there
       const ready = sim.steps.some((step) => step.name === 'film' && step.state === 'completed');
       if (ready && !tabs.view.querySelector('iframe')) {
-        const address = `${viewerUrl(puid, suid, '')}&film=1`;
-        setChildren(tabs.view, h('iframe', { class: 'viewer-frame', src: `${address}&embed=1`, title: 'Film of the trajectory' }),
-          h('div', { class: 'muted small', style: 'margin-top: 6px' }, 'The trajectory without its water, molecules made whole: play it with the controls of the viewer. ',
+        const address = `${viewerUrl(puid, suid, '')}&mode=film`;
+        setChildren(tabs.view, h('iframe', { class: 'viewer-frame', src: `${address}&embed=1`, title: 'Film of the trajectory', allow: 'fullscreen' }),
+          h('div', { class: 'muted small', style: 'margin-top: 6px' }, 'The trajectory without its water, molecules made whole. ',
             h('a', { href: address, target: '_blank', rel: 'noopener' }, 'Open in its own tab')));
       } else if (!ready) setChildren(tabs.view, h('div', { class: 'empty' }, 'The film comes with the last stage of the analysis.'));
     } else if (name === 'view' && !tabs.view.firstChild) {
+      // a running simulation opens on its live film; the others on their latest structure, with the films of
+      // their steps a click away
+      const live = ['running', 'launched'].includes(sim.status);
+      const address = `${viewerUrl(puid, suid, '')}${live ? '&mode=live' : ''}`;
       tabs.view.append(
-        h('iframe', { class: 'viewer-frame', src: `${viewerUrl(puid, suid, '')}&embed=1`, title: '3D view of the latest structure' }),
+        h('iframe', { class: 'viewer-frame', src: `${address}&embed=1`, title: '3D view of the simulation', allow: 'fullscreen' }),
         h('div', { class: 'muted small', style: 'margin-top: 6px' },
-          'The latest structure the simulation wrote; while a step runs, its last checkpoint. ',
-          h('a', { href: viewerUrl(puid, suid, ''), target: '_blank', rel: 'noopener' }, 'Open in its own tab')));
+          'Structure: the latest the simulation wrote (while a step runs, its last checkpoint). Film: each step, once done. ',
+          'Live: the step that runs, a frame per checkpoint. ',
+          h('a', { href: address, target: '_blank', rel: 'noopener' }, 'Open in its own tab')));
     }
     refreshTab(true).catch(() => {});
   }

@@ -59,7 +59,7 @@ jobs:
       - run: pytest -q -m gromacs -rs
 
   browser:
-    name: The scene editor in Chromium (Playwright)
+    name: The scene editor and the 3D viewer in Chromium (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

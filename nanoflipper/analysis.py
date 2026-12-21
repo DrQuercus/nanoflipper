@@ -14,9 +14,11 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from nanoflipper.gmxfiles import WATER_NAMES
+
 AMINO_ACIDS = ("ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL "
                "HID HIE HIP HSD HSE HSP CYX CYM ASH GLH LYN ACE NME")
-WATER = "SOL WAT HOH TIP3 TIP4 W PW"
+WATER = " ".join(sorted(WATER_NAMES))   # the same names as the 3D view: its films and this one hold the same atoms
 PHOSPHATES = "P P31 PO4"            # the phosphorus of CHARMM and of Lipid21, the phosphate bead of Martini
 FILM_FRAMES = 250                   # at most, in the film of the 3D viewer
 MAX_POINTS = 2000                   # of a curve sent to the browser

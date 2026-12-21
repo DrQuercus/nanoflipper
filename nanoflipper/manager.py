@@ -20,7 +20,7 @@ from nanoflipper import analysis as analysismod
 from nanoflipper import benchmark as benchmod
 from nanoflipper import builder as buildermod
 from nanoflipper import ligands, structures
-from nanoflipper import gmxfiles, jobscript
+from nanoflipper import gmxfiles, jobscript, viewdata
 from nanoflipper.config import Config, ConfigError
 from nanoflipper.db import Database
 from nanoflipper.jobscript import EVENTS, FILE_RE, LOG, SAFE_PATH_RE, SCRIPT, SpecError
@@ -46,7 +46,8 @@ INPUTS = ".inputs"          # the files a simulation was created from, one relat
 MAX_REPLICAS = 20
 # What a job writes for a step, beside its .mdp: none of it is an input of a replica.
 STEP_PRODUCTS = ("tpr", "gro", "cpt", "edr", "log", "xtc", "trr", "tng", "mdout.mdp", "preview.gro", "preview.tmp.gro",
-                 "before-extension.gro", "extend")
+                 "before-extension.gro", "extend", "film.xtc", "film.tmp.xtc", "film.log", "live.xtc", "live.tmp.xtc",
+                 "live.frame.xtc", "live.count")
 
 
 class ManagerError(ValueError):
@@ -1241,6 +1242,129 @@ class Manager:
                     if len(files) >= 5000:
                         return files
         return files
+
+    # ------------------------------------------------------------ the 3D view
+    def _view_places(self, project_uid: str, uid: str) -> tuple[dict[str, Any], Path, list[Path], list[str], Path]:
+        """The simulation, its run folder, the folders where a topology of its system may be, the topologies it was
+        given (relative to the last item: the folder their includes are looked for in)."""
+        sim = self.simulation(project_uid, uid)
+        run_dir = self.sim_dir(self.project(project_uid), uid)
+        spec = sim.get("spec") or {}
+        kind = spec.get("kind") or "simulation"
+        if kind in ("analysis", "benchmark") and spec.get("parent_dir"):
+            parent = Path(str(spec["parent_dir"]))
+            return sim, run_dir, [run_dir, parent], ["topol.top"], parent
+        if kind == "build":
+            return sim, run_dir, [run_dir], ["system/topol.top"], run_dir
+        return sim, run_dir, [run_dir], [str(spec.get("topology") or "topol.top")], run_dir
+
+    def _view_topology(self, project_uid: str, uid: str, water: bool) -> tuple[viewdata.ViewTopology | None, str, str]:
+        """The reduced topology of the system, where it comes from ("grompp", "topology") and, without one, why."""
+        _, _, folders, given, root = self._view_places(project_uid, uid)
+        found = viewdata.find_topology(folders, given, root)
+        if found is None:
+            return None, "", "no topology in the run folder"
+        path, source = found
+        try:
+            return viewdata.read_topology(path, source, root, water), source, ""
+        except (viewdata.TopologyError, OSError, ValueError, UnicodeError) as exc:
+            return None, source, f"{path.name}: {exc}"
+
+    def view_info(self, project_uid: str, uid: str) -> dict[str, Any]:
+        """What the 3D view can show of a simulation: its structures, the films of its steps (and the live film of
+        the step that runs), the topology that gives bonds and charges, the names that tell its molecules apart."""
+        sim, run_dir, _, _, _ = self._view_places(project_uid, uid)
+        spec = sim.get("spec") or {}
+        kind = spec.get("kind") or "simulation"
+        steps = sim.get("steps") or []
+        names = [step["name"] for step in steps]
+        files = {entry["path"]: entry for entry in self.list_files(project_uid, uid)}
+        active = sim["status"] in ACTIVE
+        running = next((step["name"] for step in steps if step.get("state") == "running"), "") if active else ""
+        start = str(spec.get("structure") or "")
+
+        def entry(path: str, label: str, what: str, order: int) -> dict[str, Any]:
+            item = files[path]
+            out = {"path": path, "label": label, "kind": what, "order": order, "modified": item["modified_at"], "size": item["size"]}
+            if path.endswith(".gro"):
+                out["atoms"] = viewdata.gro_atoms(run_dir / path)
+            return out
+
+        structures = []
+        for path in files:
+            if not path.lower().endswith((".gro", ".pdb")) or path.endswith(".preview.tmp.gro"):
+                continue
+            stem = path[:-4]
+            if stem in names:
+                structures.append(entry(path, f"{stem}: end of the step", "step", 100 + names.index(stem)))
+            elif path.endswith(".preview.gro") and path[:-12] in names:
+                step = path[:-12]
+                structures.append(entry(path, f"{step}: last checkpoint{' (running)' if step == running else ''}", "checkpoint",
+                                        100 + names.index(step)))
+            elif path == "system/system.gro" and kind == "build":
+                structures.append(entry(path, "The built system", "built", 20))
+            elif path == start:
+                structures.append(entry(path, f"Starting structure ({path})", "input", 10))
+            elif path == "results/film.gro":
+                structures.append(entry(path, "First frame of the film", "film", 30))
+            else:
+                structures.append(entry(path, path, "file", 1000))
+        structures.sort(key=lambda item: (item["order"], item["path"]))
+        # a structure of the whole system, to read a film with when there is no topology: the film holds the same atoms
+        # without the water
+        model = next((item["path"] for item in structures if item["kind"] in ("input", "built", "step") and item["path"].endswith(".gro")), "")
+
+        films = []
+        for name in names:
+            for suffix, what in (("film.xtc", "film"), ("live.xtc", "live")):
+                path = f"{name}.{suffix}"
+                if path in files:
+                    films.append({"path": path, "step": name, "kind": what, "modified": files[path]["modified_at"], "size": files[path]["size"],
+                                  "atoms": viewdata.xtc_atoms(run_dir / path), "model": model, "running": name == running,
+                                  "label": f"{name}{': as it runs, one frame per checkpoint' if what == 'live' else ''}"})
+        if kind == "analysis" and "results/film.xtc" in files:
+            films.append({"path": "results/film.xtc", "step": spec.get("step") or "", "kind": "analysis", "model": "results/film.gro",
+                          "modified": files["results/film.xtc"]["modified_at"], "size": files["results/film.xtc"]["size"],
+                          "atoms": viewdata.xtc_atoms(run_dir / "results/film.xtc"), "running": False,
+                          "label": f"{spec.get('step') or 'trajectory'}, from the analysis"})
+
+        dry, source, note = self._view_topology(project_uid, uid, False)
+        topology: dict[str, Any] = {"source": source if dry else None, "note": note}
+        if dry:
+            full = self._view_topology(project_uid, uid, True)[0]
+            topology.update(dry_atoms=dry.atoms, atoms=full.atoms if full else dry.atoms, coarse=dry.coarse)
+
+        # the structure that is the latest state of the run
+        done = [step["name"] for step in steps if step.get("state") == "completed"]
+        known = {item["path"] for item in structures}
+        latest = next((path for path in (running and f"{running}.preview.gro", done and f"{done[-1]}.gro", start) if path and path in known),
+                      structures[-1]["path"] if structures else "")
+        return {"kind": kind, "status": sim["status"], "running": running, "latest": latest, "structures": structures, "films": films,
+                "topology": topology, "names": viewdata.names()}
+
+    def view_topology(self, project_uid: str, uid: str, water: bool) -> str:
+        topology, _, note = self._view_topology(project_uid, uid, water)
+        if topology is None:
+            raise ManagerError(f"No topology to show this system with: {note}", 404)
+        return topology.text
+
+    def view_frame(self, project_uid: str, uid: str, path: Any, water: bool) -> bytes:
+        """A .gro file of the run as one DCD frame, for the view that draws the system from its topology: only when
+        the two hold the same atoms."""
+        target = self.run_file(project_uid, uid, path)
+        if target.suffix.lower() != ".gro":
+            raise ManagerError("Only a .gro file is read with the topology")
+        topology, _, note = self._view_topology(project_uid, uid, water)
+        if topology is None:
+            raise ManagerError(f"No topology to show this system with: {note}", 404)
+        try:
+            data, atoms = viewdata.gro_frame(target, water)
+        except (OSError, ValueError, IndexError) as exc:
+            raise ManagerError(f"{target.name} cannot be read: {exc}") from exc
+        if atoms != topology.atoms:
+            raise ManagerError(f"{target.name} holds {atoms} atoms{'' if water else ' without its water'}, the topology "
+                               f"{topology.atoms}: not the same system", 409)
+        return data
 
     def archive_files(self, project_uid: str, uid: str, trajectories: bool = False) -> list[tuple[Path, str]]:
         """The files of a run folder to download together, with their names in the archive. Without

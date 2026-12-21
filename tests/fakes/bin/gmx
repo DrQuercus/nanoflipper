@@ -11,6 +11,7 @@ limit), FAKE_GMX_CALLS (file that records every call), FAKE_GMX_BENCH_FAIL (an o
 import json
 import os
 import signal
+import struct
 import sys
 import time
 from pathlib import Path
@@ -94,6 +95,8 @@ def main():
                   file=sys.stderr)
             return 1
         tpr.write_text(json.dumps({"mdp": option(args, "-f"), "conf": option(args, "-c"), "checkpoint": option(args, "-t")}))
+        if option(args, "-pp"):    # the topology with its includes in place: here, the file as it is
+            Path(option(args, "-pp")).write_text(Path(option(args, "-p")).read_text())
         print(f"gmx grompp (fake): wrote {tpr}", file=sys.stderr)
         return 0
     if args[0] == "mdrun" and "-noconfout" in args and option(args, "-s"):
@@ -295,12 +298,37 @@ def main():
         target.write_text(json.dumps({**json.loads(source.read_text()), "until_ps": float(option(args, "-until"))}))
         print(f"gmx convert-tpr (fake): {target} now ends at {option(args, '-until')} ps", file=sys.stderr)
         return 0
-    if args[0] == "trjconv":  # one frame out of a checkpoint
+    if args[0] == "trjconv":  # a frame out of a checkpoint, a film out of a trajectory
         source, target = Path(option(args, "-f")), Path(option(args, "-o"))
-        if not source.is_file() or not Path(option(args, "-s")).is_file():
+        if not source.is_file() or (option(args, "-s") and not Path(option(args, "-s")).is_file()):
             fatal(f"{source} not found", file=sys.stderr)
             return 1
-        target.write_text(f"frame of {source.name}\n")
+        if option(args, "-n") and not Path(option(args, "-n")).is_file():
+            fatal(f"{option(args, '-n')} not found", file=sys.stderr)
+            return 1
+        if os.environ.get("FAKE_GMX_FILM_FAIL") and target.name.endswith("film.tmp.xtc"):
+            fatal("Index[12] 5000 is larger than the number of atoms in the trajectory file (1000)", file=sys.stderr)
+            return 1
+        if target.suffix == ".xtc":
+            # the head of an .xtc frame (its magic number and its atoms: those of the group shown), then the source
+            atoms = 0
+            if option(args, "-n"):
+                group = ""
+                for line in Path(option(args, "-n")).read_text().splitlines():
+                    if line.startswith("["):
+                        group = line.strip("[] ")
+                    elif group == "View":
+                        atoms += len(line.split())
+            target.write_bytes(struct.pack(">ii", 1995, atoms) + f" frames of {source.name}\n".encode())
+        else:
+            target.write_text(f"frame of {source.name}\n")
+        return 0
+    if args[0] == "trjcat":  # films put end to end
+        sources = args[args.index("-f") + 1:args.index("-o")] if "-o" in args[args.index("-f"):] else []
+        if not sources or not all(Path(source).is_file() for source in sources):
+            fatal("trjcat: a trajectory is missing", file=sys.stderr)
+            return 1
+        Path(option(args, "-o")).write_bytes(b"".join(Path(source).read_bytes() for source in sources))
         return 0
     print(f"fake gmx: unknown command {args[0]}", file=sys.stderr)
     return 2

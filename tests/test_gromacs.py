@@ -68,6 +68,13 @@ def test_a_toy_bilayer_runs_from_minimization_to_npt(manager, tmp_path):
     final = (folder / "step3_npt.gro").read_text().splitlines()
     assert int(final[1]) == 600 and len(final[-1].split()) == 3
     assert "GROMACS" in manager.log_tail("P1", sim["uid"])["text"]
+    # the 3D view: the topology grompp wrote whole, and a film of each step with a trajectory, without the water
+    info = manager.view_info("P1", sim["uid"])
+    assert info["topology"] == {"source": "grompp", "note": "", "dry_atoms": 216, "atoms": 600, "coarse": True}
+    films = {film["step"]: film for film in info["films"] if film["kind"] == "film"}
+    assert {"step2_nvt", "step3_npt"} <= set(films) and all(film["atoms"] == 216 for film in films.values())
+    assert not list(folder.glob("*.live.xtc")) and not (folder / "view.atoms").exists()
+    assert manager.view_frame("P1", sim["uid"], "step3_npt.gro", False)[4:8] == b"CORD"
 
 
 def test_a_stopped_simulation_continues_from_its_checkpoint(manager, tmp_path, steps_for):

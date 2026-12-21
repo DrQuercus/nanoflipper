@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -20,6 +21,7 @@ import pytest
 
 from conftest import make_config
 from nanoflipper import ligands, structures
+from test_viewdata import MARTINI_TOP, gro
 
 VILLIN = Path(__file__).parent / "data" / "1vii.pdb"
 WEB = Path(structures.__file__).parent / "web" / "js"
@@ -353,7 +355,7 @@ def test_a_simulation_is_analysed_from_its_page(page, server, inputs):
     assert "between its two layers of phosphates" in page.text_content(".alert.info") and "Analysis of" in page.text_content(".page")
     page.click('button[role=tab]:has-text("Film")')
     page.wait_for_selector("iframe.viewer-frame")
-    assert "film=1" in page.get_attribute("iframe.viewer-frame", "src")
+    assert "mode=film" in page.get_attribute("iframe.viewer-frame", "src")
     # its simulation lists it
     page.goto(f"{server}/#/projects/P1/{made['uid']}")
     page.wait_for_function("document.querySelector('.page') && document.querySelector('.page').textContent.includes('Analyses')")
@@ -631,3 +633,81 @@ def test_the_wizard_describes_its_settings_and_checks_the_recipe(page, server):
     page.eval_on_selector("#ns-mdrun", "el => { el.value = 'one_rank'; el.dispatchEvent(new Event('change')); }")
     assert "One process with all its threads" in page.text_content("#ns-mdrun ~ .help") and "(mdrun -ntmpi 1 -ntomp " in page.text_content("#ns-mdrun ~ .help")
     assert page.errors == []
+
+
+# ------------------------------------------------------------------ the 3D viewer
+def xtc(frames: list[list[tuple[float, float, float]]], every_ps: float) -> bytes:
+    """A trajectory in the .xtc format, as GROMACS writes it for nine atoms or fewer: coordinates not compressed."""
+    out = b""
+    for i, atoms in enumerate(frames):
+        out += struct.pack(">iiif", 1995, len(atoms), i * 5000, i * every_ps) + struct.pack(">9f", 6, 0, 0, 0, 6, 0, 0, 0, 6)
+        out += struct.pack(">i", len(atoms)) + struct.pack(f">{3 * len(atoms)}f", *(value for atom in atoms for value in atom))
+    return out
+
+
+def viewer_idle(page) -> None:
+    page.wait_for_function("window.nanoflipperScene && window.nanoflipperScene.components.size > 0 "
+                           "&& document.getElementById('vw-busy').hidden", timeout=90000)
+
+
+@browser
+@pytest.mark.skipif(not VIEWER or not (Path(VIEWER) / "molstar.js").is_file(), reason="needs Mol* in NANOFLIPPER_VIEWER_DIR")
+def test_the_viewer_draws_a_run_with_its_topology_and_plays_its_films(page, server, inputs):
+    import httpx
+
+    made = httpx.post(f"{server}/api/projects/P1/simulations", json={"title": "Run", "input_dir": str(inputs), "queue": True}).json()
+    for _ in range(200):
+        if httpx.get(f"{server}/api/projects/P1/simulations/{made['uid']}").json()["status"] == "completed":
+            break
+        time.sleep(0.1)
+    # a small Martini system in place of what the fake GROMACS wrote: two lipids, two ions, four waters
+    folder = Path(made["folder"])
+    (folder / "topol.processed.top").write_text(MARTINI_TOP.replace("POPE 3\nNA 2\nCL 1\nW 4", "POPE 2\nNA 1\nCL 1\nW 4"))
+    system = [("POPE", "PO4"), ("POPE", "GL1"), ("POPE", "C1A")] * 2 + [("NA", "NA"), ("CL", "CL")] + [("W", "W")] * 4
+    for step in ("step1_em", "step2_nvt", "step10_npt"):
+        (folder / f"{step}.gro").write_text(gro(system, box=13.0))
+    dry = [(1.0 + i, 1.5 + i, 1.25 + i) for i in range(8)]
+    for step in ("step2_nvt", "step10_npt"):
+        (folder / f"{step}.film.xtc").write_bytes(xtc([[(x + 0.1 * k, y, z) for x, y, z in dry] for k in range(5)], 100.0))
+    (folder / "step1_em.film.xtc").unlink()
+
+    page.goto(f"{server}/viewer.html?project=P1&sim={made['uid']}")
+    viewer_idle(page)
+    badge = page.text_content("#vw-badge")
+    assert "8 atoms (Martini beads)" in badge and "topology grompp wrote" in badge
+    cards = page.eval_on_selector_all(".vw-comp .vw-comp-name", "els => els.map(e => e.firstChild.textContent)")
+    assert cards == ["Lipids", "Ions"]
+    assert page.eval_on_selector_all(".vw-comp .vw-comp-count", "els => els.map(e => e.textContent)") == ["2", "2"]
+    assert "Martini 3 bead types" in page.text_content("#vw-legend")
+    # the water, then the colours of the partial charges, then another way of drawing the lipids
+    page.check("#vw-water")
+    page.wait_for_function("window.nanoflipperScene.components.has('water')", timeout=60000)
+    viewer_idle(page)
+    assert page.eval_on_selector_all(".vw-comp .vw-comp-name", "els => els.map(e => e.firstChild.textContent)") == ["Lipids", "Ions", "Water"]
+    page.click('.vw-preset:has-text("Charges")')
+    page.wait_for_function("document.getElementById('vw-legend').textContent.includes('Partial charges')", timeout=60000)
+    page.select_option(".vw-comp:has-text('Lipids') select >> nth=0", "beads")
+    page.wait_for_function("window.nanoflipperScene.components.get('lipid').shown.repr === 'beads'", timeout=60000)
+    assert page.get_attribute('.vw-preset:has-text("Charges")', "aria-pressed") == "false"
+    # an image of the view
+    with page.expect_download(timeout=60000) as download:
+        page.click("#vw-shot")
+    assert download.value.suggested_filename.startswith(f"P1-{made['uid']}-") and download.value.suggested_filename.endswith(".png")
+
+    # the films of the steps, drawn with the same topology
+    assert page.is_disabled("#vw-mode-live") and not page.is_disabled("#vw-mode-film")
+    page.uncheck("#vw-water")
+    page.click("#vw-mode-film")
+    page.wait_for_function("window.nanoflipperScene.frameCount === 5", timeout=60000)
+    viewer_idle(page)
+    assert page.eval_on_selector_all("#vw-source option", "els => els.map(e => e.value)") == ["step2_nvt.film.xtc", "step10_npt.film.xtc"]
+    assert page.input_value("#vw-source") == "step10_npt.film.xtc" and "topology grompp wrote" in page.text_content("#vw-badge")
+    assert page.text_content("#vw-time") == "0 ps · frame 1 / 5"
+    page.click("#vw-next")
+    page.wait_for_function("document.getElementById('vw-time').textContent === '100 ps · frame 2 / 5'", timeout=60000)
+    page.click("#vw-play")
+    page.wait_for_function("window.nanoflipperScene.frame >= 3", timeout=60000)
+    page.click("#vw-play")
+    page.select_option("#vw-source", "step2_nvt.film.xtc")
+    page.wait_for_function("document.getElementById('vw-badge').textContent.includes('step2_nvt')", timeout=60000)
+    assert not [error for error in page.errors if "favicon" not in error], page.errors

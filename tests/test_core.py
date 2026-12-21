@@ -179,10 +179,18 @@ def test_a_simulation_runs_its_steps_in_order_on_the_local_lane(make_manager, in
     assert [s["state"] for s in sim["steps"]] == ["completed"] * 3
     calls = [c["args"] for c in gmx_calls(tmp_path)]
     # GROMACS is first asked what it is built for: what mdrun may be asked depends on it
-    assert calls[0] == ["--version"] and [c[0] for c in calls[1:]] == ["grompp", "mdrun"] * 3
-    calls = calls[1:]
-    first, _, _, _, third, _ = calls
+    assert calls[0] == ["--version"]
+    main = [c for c in calls[1:] if c[0] in ("grompp", "mdrun")]
+    assert [c[0] for c in main] == ["grompp", "mdrun"] * 3
+    first, _, second, _, third, _ = main
     assert first[first.index("-c") + 1] == "conf.gro" and "-t" not in first       # nothing to continue from
+    # the topology as grompp reads it is written once, for the 3D view; each step then leaves its film
+    assert first[first.index("-pp") + 1] == "topol.processed.top" and "-pp" not in second and "-pp" not in third
+    run_dir = Path(manager.describe(sim)["folder"])
+    assert (run_dir / "topol.processed.top").is_file() and (run_dir / "view.ndx").is_file()
+    assert all((run_dir / f"{step['name']}.film.xtc").is_file() for step in sim["steps"])
+    films = [c for c in calls if c[0] == "trjconv" and c[c.index("-o") + 1].endswith("film.tmp.xtc")]
+    assert len(films) == 3 and all({"-pbc", "-center", "-n"} <= set(c) for c in films)
     assert third[third.index("-c") + 1] == "step2_nvt.gro" and third[third.index("-t") + 1] == "step2_nvt.cpt"
     assert third[third.index("-r") + 1] == "conf.gro" and third[third.index("-n") + 1] == "index.ndx"
     log = manager.log_tail("P1", sim["uid"])["text"]
